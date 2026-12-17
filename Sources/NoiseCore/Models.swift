@@ -1,0 +1,167 @@
+import Foundation
+
+public struct Track: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public var title: String
+    public var artist: String
+    public var artists: [String]?
+    public var album: String?
+    public var albumArtist: String?
+    public var duration: Double
+    public var trackNumber: Int?
+    public var discNumber: Int?
+    public var coverKey: String?
+    public var cover: String?
+    public var sources: [String: String]
+    public var quality: String?
+    public var createdAt: String?
+    public var genres: [String]?
+    public var year: Int?
+    public var explicit_lyrics: Bool?
+    public var visible: Bool?
+    public var localPath: String?
+
+    public init(id: String, title: String, artist: String, album: String? = nil, duration: Double, sources: [String: String] = [:], localPath: String? = nil) {
+        self.id = id; self.title = title; self.artist = artist; self.album = album
+        self.duration = duration.isFinite ? max(0, duration) : 0; self.sources = sources; self.localPath = localPath
+    }
+    public init?(remote: JSONValue) {
+        guard let id = remote["id"].string, UUID(uuidString: id) != nil,
+              let title = remote["title"].string, let artist = remote["artist"].string, remote["visible"].bool != false,
+              let sources = remote["sources"].object else { return nil }
+        self.init(id: id, title: title, artist: artist, album: remote["album"].string,
+                  duration: remote["duration"].number ?? 0, sources: sources.compactMapValues(\.string))
+        artists = remote["artists"].array?.compactMap(\.string)
+        albumArtist = remote["albumArtist"].string
+        trackNumber = Self.integer(remote["trackNumber"]); discNumber = Self.integer(remote["discNumber"])
+        coverKey = remote["coverKey"].string; cover = remote["cover"].string
+        quality = remote["quality"].string; createdAt = remote["createdAt"].string
+        genres = remote["genres"].array?.compactMap(\.string)
+        year = Self.integer(remote["year"]); explicit_lyrics = remote["explicit_lyrics"].bool ?? remote["explicit_content_lyrics"].bool
+        visible = remote["visible"].bool
+    }
+    private static func integer(_ value: JSONValue) -> Int? {
+        guard let n = value.number, n.isFinite, n >= 0, n < Double(Int32.max) else { return nil }; return Int(n)
+    }
+    public var artistLabel: String { (artists?.isEmpty == false) ? artists!.joined(separator: ", ") : artist }
+    public var albumLabel: String { album?.isEmpty == false ? album! : "Sencillo" }
+    public var albumKey: String { (albumArtist ?? artist).folded + "\u{001F}" + albumLabel.folded }
+    public var source: String? { sources["128"] ?? sources["original"] ?? sources.sorted(by: { $0.key < $1.key }).first?.value }
+    public var isLocal: Bool { localPath != nil }
+    public func matches(_ query: String) -> Bool {
+        query.folded.split(separator: " ").allSatisfy { (title + " " + artistLabel + " " + albumLabel + " " + (genres ?? []).joined(separator: " ")).folded.contains($0) }
+    }
+    public func withoutEphemeralCover() -> Track { var t = self; if t.cover?.hasPrefix("https:") == true { t.cover = nil }; return t }
+}
+
+public extension String {
+    var folded: String { folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "es")).lowercased() }
+}
+public struct CatalogPage: Sendable {
+    public var tracks: [Track]; public var cursor: String?
+    public init(_ response: JSONValue) throws {
+        guard let rows = response["tracks"].array else { throw NoiseError.invalidResponse }
+        tracks = rows.compactMap(Track.init(remote:)); cursor = response["cursor"].string
+    }
+}
+public struct CatalogAccumulator {
+    private var byID: [String: Track] = [:]
+    private var seen: Set<String> = []
+    private var genres: [String: JSONValue] = [:], metadata: [String: JSONValue] = [:]
+    public init() {}
+    public mutating func append(_ response: JSONValue) throws -> String? {
+        let page = try CatalogPage(response)
+        if let index = response["genreIndex"].object { genres.merge(index) { _, new in new } }
+        if let index = response["metadataIndex"].object { metadata.merge(index) { _, new in new } }
+        for var track in page.tracks {
+            if let gs = genres[track.id]?.array?.compactMap(\.string), !gs.isEmpty { track.genres = Array(gs.prefix(8)) }
+            if let m = metadata[track.id]?["metadata"] {
+                if let y = m["year"].number, y.isFinite, y >= 0, y < 10000 { track.year = Int(y) }
+                track.explicit_lyrics = m["explicit_lyrics"].bool ?? m["explicit_content_lyrics"].bool ?? track.explicit_lyrics
+            }
+            if byID[track.id]?.quality != "128" || track.quality == "128" { byID[track.id] = track }
+        }
+        if let cursor = page.cursor, !seen.insert(cursor).inserted { throw NoiseError.invalidResponse }
+        return page.cursor
+    }
+    public var tracks: [Track] { byID.values.sorted { ($0.createdAt ?? "", $0.id) > ($1.createdAt ?? "", $1.id) } }
+}
+
+public struct Playlist: Identifiable, Equatable, Sendable {
+    public var raw: JSONValue
+    public var id: String { raw["id"].string ?? "" }
+    public var name: String { raw["name"].string ?? "Playlist" }
+    public var trackIDs: [String] { raw["tracks"].array?.compactMap(\.string) ?? [] }
+    public var isPublic: Bool { raw["isPublic"].bool ?? false }
+    public var pinned: Bool { (raw["libraryOrder"]["pinAt"].number ?? 0) > 0 && (raw["libraryOrder"]["pinned"].bool ?? false) }
+    public var lastPlayed: Double { raw["libraryOrder"]["playedAt"].number ?? 0 }
+    public init(_ raw: JSONValue) { self.raw = raw }
+}
+
+public struct LibrarySnapshot: Codable, Equatable, Sendable {
+    public var raw: JSONValue
+    public init(raw: JSONValue = .object(["playlists": .array([]), "favorites": .array([])])) { self.raw = raw }
+    public var favorites: [String] { raw["favorites"].array?.compactMap(\.string) ?? [] }
+    public var playlists: [Playlist] { (raw["playlists"].array ?? []).map(Playlist.init).filter { !$0.id.isEmpty } }
+    public mutating func apply(_ operation: LibraryOperation) {
+        var object = raw.object ?? [:]
+        switch operation.action {
+        case .favorite:
+            var list = favorites
+            if operation.flag == true { if !list.contains(operation.target) { list.append(operation.target) } }
+            else { list.removeAll { $0 == operation.target } }
+            object["favorites"] = .array(list.map(JSONValue.string))
+        case .createPlaylist:
+            var list = playlists.map(\.raw)
+            if !playlists.contains(where: { $0.id == operation.target }), let name = operation.text {
+                list.append(.object(["id": .string(operation.target), "name": .string(name), "tracks": .array([]), "isPublic": .bool(false), "created": .number(operation.created)]))
+            }
+            object["playlists"] = .array(list)
+        case .renamePlaylist, .addTrack, .removeTrack, .visibility:
+            object["playlists"] = .array(playlists.map { p in
+                guard p.id == operation.target else { return p.raw }
+                var fields = p.raw.object ?? [:]
+                if operation.action == .renamePlaylist, let text = operation.text { fields["name"] = .string(text) }
+                else if operation.action == .visibility {
+                    fields["isPublic"] = .bool(operation.flag == true)
+                    fields["visibilityUpdatedAt"] = .number(max(operation.created.rounded(.down), (fields["visibilityUpdatedAt"]?.number ?? 0) + 1))
+                } else if let id = operation.text {
+                    var ids = p.trackIDs
+                    if operation.action == .addTrack, !ids.contains(id), ids.count < 999 { ids.append(id) }
+                    if operation.action == .removeTrack { ids.removeAll { $0 == id } }
+                    fields["tracks"] = .array(ids.map(JSONValue.string))
+                }
+                return .object(fields)
+            })
+        case .deletePlaylist:
+            object["playlists"] = .array(playlists.filter { $0.id != operation.target }.map(\.raw))
+        }
+        if object["playlists"]?.array == nil { object["playlists"] = .array([]) }
+        if object["favorites"]?.array == nil { object["favorites"] = .array([]) }
+        raw = .object(object)
+    }
+}
+public struct LibraryOperation: Codable, Equatable, Identifiable, Sendable {
+    public enum Action: String, Codable, Sendable { case favorite, createPlaylist, renamePlaylist, deletePlaylist, addTrack, removeTrack, visibility }
+    public var id = UUID()
+    public var action: Action; public var target: String
+    public var text: String?; public var flag: Bool?
+    public var created: Double
+    public init(_ action: Action, target: String, text: String? = nil, flag: Bool? = nil, created: Double = Date().timeIntervalSince1970 * 1000) {
+        self.action = action; self.target = target; self.text = text; self.flag = flag; self.created = created
+    }
+}
+public struct VersionedLibrary: Sendable {
+    public var snapshot: LibrarySnapshot
+    public var version: String?
+    public init(snapshot: LibrarySnapshot, version: String?) { self.snapshot = snapshot; self.version = version }
+}
+public struct LibraryJournal: Codable, Sendable {
+    public var base = LibrarySnapshot()
+    public var pending: [LibraryOperation] = []
+    public init() {}
+    public var view: LibrarySnapshot { var value = base; for op in pending { value.apply(op) }; return value }
+    public mutating func acknowledge(_ ids: Set<UUID>, remote: LibrarySnapshot) {
+        base = remote; pending.removeAll { ids.contains($0.id) }
+    }
+}

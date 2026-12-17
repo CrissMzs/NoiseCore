@@ -1,0 +1,40 @@
+# Matriz de paridad con Nøise 4.2.12
+
+Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
+"Implementado" significa código inicial escrito, no validado en hardware real.
+
+| Área | Estado | Observaciones |
+|---|---|---|
+| Shell de escritorio y logo | Implementado | SwiftUI, medidas/colores de la PWA; no comparación visual en Mac todavía. |
+| Cuenta | Implementado | Email + contraseña, /me, Keychain, renovación, credenciales importables. |
+| Catálogo R2 | Implementado | Paginación 100, metadatos y género, deduplicación, caché. |
+| Bibliotecas | Implementado parcial | Favoritos, playlist crear/editar/borrar/ańadir/quitar/privacidad, lectura de marcas de orden. |
+| Playlists fijadas, portadas personalizadas, compartir | Pendiente | Fijación, recencia sincronizada, cover r2j, perfiles públicos, follows. |
+| Inicio | Parcial | Actual, recientes por canción, últimos añadidos, playlists; faltan módulos dinámicos de PWA. |
+| Búsqueda | Parcial | Local, títulos/álbumes/artistas/playlist. Falta integración Spotify/Deezer y sugerencias. |
+| Reproductor básico | Implementado | AVPlayer, URL firmada, archivo local primero, controles macOS, seek, cola. |
+| Audio preciso | Pendiente | Reproducción continua, crossfade sobre reloj común, EQ, normalización, Mix Mode, Noise K. |
+| Mix Mode | Parcial | Modelo de marcas y curvas migrado; no hay reproducción ni editor de mezclas aún. |
+| Descargas | Parcial | Archivo completo y cancelación; falta cola persistente, auto-descargas, calidad, almacenamiento global. |
+| Local sin cuenta | Implementado | Selección de carpeta, extracción de metadatos y portada. |
+| Letras | Parcial | LRC, caché local, búsqueda Worker, scroll por tiempo. Falta palabra por palabra, kanji, roles y compartir. |
+| Portada animada | Pendiente | AVPlayer/Metal y sincronización con audio, renovación de caché. |
+| Nøise Moments / Connections / Universe | Pendiente | Port completo de visualizaciones y gestos. |
+| ADN, Flow, DJ, autoplay | Pendiente | Migrar algoritmos y reglas de PWA; las opciones pendientes no muestran una simulación. |
+| Wrapped / Sessions / Capsule | Pendiente | Estadísticas R2, sesión local, mapas de calor e historias. |
+| Chat, Blends y social | Pendiente | Amistades, perfiles, mensajes, invitaciones y unión del ADN. |
+| Nøise Share / Party / control remoto | Pendiente | Realtime, sincronización de posición, votos, sesiones. |
+| Tienda | Pendiente | Integración Spotify/Deezer y flujos de importación autorizados. |
+| Moderación/administración | Pendiente | Permisos, aprobaciones, usuario y mantenimiento. |
+| Ajustes avanzados | Pendiente | Dynamic palette, Liquid Glass, idioma, rendimiento, audio, tutoriales y avisos de versión. |
+| Pruebas de regresión iOS/macOS | Pendiente | iOS será otro target; la PWA no cambia. |
+
+## Puertas de calidad
+1. Compilar y ejecutar en macOS 14/15+ Apple Silicon; CI macOS debe estar verde.
+2. Validar con una cuenta de prueba real: lectura de catálogo, reproducción,
+   renovación de token, cierre de sesión, y pérdida/recuperación de conexión.
+3. Confirmar sincronización concurrente con PWA sin perder campos ni cambios.
+4. Verificar capturas de cada pantalla lado a lado contra la PWA de referencia.
+5. Migrar motor avanzado y medir continuidad a distintos sample rates,
+   cambios de dispositivo, seek, pausas, sleep/wake y red intermitente.
+6. Incorporar módulos restantes siguiendo sus contratos y pruebas originales.

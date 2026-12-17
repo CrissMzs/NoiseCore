@@ -1,0 +1,201 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+public struct Member: Codable, Equatable, Sendable {
+    public var id: String
+    public var email: String?
+}
+public struct AuthSession: Codable, Sendable {
+    public var access_token: String
+    public var refresh_token: String
+    public var expires_at: Double?
+    public var expires_in: Double?
+    public var user: Member
+    public var expiry: Double { expires_at ?? 0 }
+    public func validated(for config: Deployment) -> Bool {
+        let claims = Deployment.claims(access_token)
+        return !refresh_token.isEmpty && UUID(uuidString: user.id) != nil &&
+            claims?["iss"].string == config.supabaseUrl + "/auth/v1" && claims?["sub"].string == user.id
+    }
+}
+public protocol SessionVault: Sendable {
+    func read() throws -> AuthSession?
+    func save(_ session: AuthSession) throws
+    func remove() throws
+}
+
+/// Authenticated calls never follow redirects: an unexpected server response
+/// cannot forward a bearer token or project API key to another origin.
+final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+}
+
+public actor CloudClient {
+    public let config: Deployment
+    private let network: URLSession
+    private let vault: SessionVault
+    private var session: AuthSession?
+    private var generation = UUID()
+    private var refreshFlight: (UUID, Task<AuthSession, Error>)?
+    public init(config: Deployment, vault: SessionVault, network: URLSession? = nil) throws {
+        self.config = try config.validated(); self.vault = vault
+        let settings = URLSessionConfiguration.ephemeral
+        settings.timeoutIntervalForRequest = 25
+        settings.timeoutIntervalForResource = 90
+        self.network = network ?? URLSession(configuration: settings, delegate: NoRedirect(), delegateQueue: nil)
+    }
+    public func restore() throws -> Member? {
+        guard let old = try vault.read(), old.validated(for: config) else { return nil }
+        session = old; return old.user
+    }
+    public func member() -> Member? { session?.user }
+    public func signIn(email: String, password: String) async throws -> Member {
+        let epoch = UUID(); generation = epoch
+        refreshFlight?.1.cancel(); refreshFlight = nil
+        let next = try await auth(grant: "password", body: .object(["email": .string(email), "password": .string(password)]))
+        guard generation == epoch, next.validated(for: config) else { throw NoiseError.changedAccount }
+        let answer = try await direct(path: "/me", worker: true, credential: next.access_token)
+        guard answer["id"].string == next.user.id else { throw NoiseError.unauthorized }
+        guard generation == epoch else { throw NoiseError.changedAccount }
+        try vault.save(next); session = next; return next.user
+    }
+    public func signOut() throws {
+        generation = UUID(); refreshFlight?.1.cancel(); refreshFlight = nil
+        try vault.remove(); session = nil
+    }
+    private func auth(grant: String, body: JSONValue) async throws -> AuthSession {
+        let result = try await direct(path: "/auth/v1/token", worker: false, query: [URLQueryItem(name: "grant_type", value: grant)], method: "POST", body: body)
+        var value = try JSONDecoder().decode(AuthSession.self, from: JSONEncoder().encode(result))
+        if value.expires_at == nil { value.expires_at = Date().timeIntervalSince1970 + (value.expires_in ?? 0) }
+        return value
+    }
+    private func token(rejected: String? = nil) async throws -> String {
+        guard let old = session else { throw NoiseError.noSession }
+        if old.expiry > Date().timeIntervalSince1970 + 60, rejected != old.access_token { return old.access_token }
+        let epoch = generation
+        if let current = refreshFlight {
+            let value = try await current.1.value
+            guard generation == epoch else { throw NoiseError.changedAccount }
+            return value.access_token
+        }
+        let id = UUID()
+        // The task owns persistence; every waiter receives the same committed refresh.
+        let task = Task<AuthSession, Error> {
+            let next = try await self.auth(grant: "refresh_token", body: .object(["refresh_token": .string(old.refresh_token)]))
+            guard self.generation == epoch, next.user.id == old.user.id, next.validated(for: self.config) else { throw NoiseError.changedAccount }
+            try self.vault.save(next)
+            self.session = next
+            return next
+        }
+        refreshFlight = (id, task)
+        defer { if refreshFlight?.0 == id { refreshFlight = nil } }
+        return try await task.value.access_token
+    }
+    private func direct(path: String, worker: Bool, query: [URLQueryItem] = [], method: String = "GET", body: JSONValue? = nil, credential: String? = nil) async throws -> JSONValue {
+        let url = try config.url(path, worker: worker, query: query)
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if !worker { request.setValue(config.supabaseKey, forHTTPHeaderField: "apikey") }
+        if let credential { request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization") }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(body)
+        }
+        let (bytes, response) = try await network.data(for: request)
+        try Task.checkCancellation()
+        guard let h = response as? HTTPURLResponse else { throw NoiseError.invalidResponse }
+        guard (200..<300).contains(h.statusCode) else { throw NoiseError.remote(h.statusCode) }
+        if bytes.isEmpty { return .null }
+        return try JSONDecoder().decode(JSONValue.self, from: bytes)
+    }
+    private func authorized(path: String, worker: Bool, query: [URLQueryItem] = [], method: String = "GET", body: JSONValue? = nil) async throws -> JSONValue {
+        let epoch = generation
+        let credential = try await token()
+        guard generation == epoch else { throw NoiseError.changedAccount }
+        let result: JSONValue
+        do { result = try await direct(path: path, worker: worker, query: query, method: method, body: body, credential: credential) }
+        catch NoiseError.remote(401) {
+            let renewed = try await token(rejected: credential)
+            guard generation == epoch else { throw NoiseError.changedAccount }
+            result = try await direct(path: path, worker: worker, query: query, method: method, body: body, credential: renewed)
+        }
+        guard generation == epoch else { throw NoiseError.changedAccount }
+        return result
+    }
+    public func verifyMembership() async throws -> JSONValue {
+        let result = try await authorized(path: "/me", worker: true)
+        guard result["id"].string == session?.user.id else { throw NoiseError.unauthorized }
+        return result
+    }
+    public func catalog(progress: (@Sendable (Int) async -> Void)? = nil) async throws -> [Track] {
+        let epoch = generation
+        var accumulator = CatalogAccumulator()
+        var cursor: String?
+        var pages = 0
+        repeat {
+            try Task.checkCancellation()
+            guard generation == epoch else { throw NoiseError.changedAccount }
+            let query = cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? []
+            let response = try await authorized(path: "/catalog", worker: true, query: query)
+            cursor = try accumulator.append(response)
+            pages += 1
+            if let progress { await progress(accumulator.tracks.count) }
+            guard pages < 10000 else { throw NoiseError.invalidResponse }
+        } while cursor != nil
+        guard generation == epoch else { throw NoiseError.changedAccount }
+        return accumulator.tracks
+    }
+    public func sign(_ source: String) async throws -> URL {
+        guard source.hasPrefix("r2:"), source.count > 3 else { throw NoiseError.missingAudio }
+        let response = try await authorized(path: "/sign", worker: true, query: [URLQueryItem(name: "key", value: String(source.dropFirst(3)))])
+        guard let value = response["url"].string, let url = URL(string: value),
+              config.validatesSignedURL(url) else { throw NoiseError.invalidResponse }
+        return url
+    }
+    public func readLibrary() async throws -> VersionedLibrary {
+        guard let uid = session?.user.id else { throw NoiseError.noSession }
+        let result = try await authorized(path: "/rest/v1/sonora_library", worker: false,
+            query: [URLQueryItem(name: "select", value: "data,updated_at"), URLQueryItem(name: "user_id", value: "eq." + uid)])
+        guard let rows = result.array else { throw NoiseError.invalidResponse }
+        if rows.isEmpty { return VersionedLibrary(snapshot: LibrarySnapshot(), version: nil) }
+        guard rows.count == 1, let row = rows.first, row["data"].object != nil, let version = row["updated_at"].string else { throw NoiseError.invalidResponse }
+        return VersionedLibrary(snapshot: LibrarySnapshot(raw: row["data"]), version: version)
+    }
+    /// CAS against the existing PWA RPC. Never overwrite unmerged remote
+    /// changes and never send listening counters to the legacy DB.
+    public func flush(_ operations: [LibraryOperation]) async throws -> LibrarySnapshot {
+        let epoch = generation
+        var remote = try await readLibrary()
+        if operations.isEmpty { return remote.snapshot }
+        for _ in 0..<8 {
+            try Task.checkCancellation()
+            guard generation == epoch else { throw NoiseError.changedAccount }
+            var merged = remote.snapshot
+            operations.forEach { merged.apply($0) }
+            let result = try await authorized(path: "/rest/v1/rpc/noise_library_sync", worker: false, method: "POST",
+                body: .object(["p_version": remote.version.map(JSONValue.string) ?? .null,
+                               "p_stats": .array([]), "p_library": merged.raw]))
+            guard let object = result.object, object.keys.contains("version") else { throw NoiseError.invalidResponse }
+            if let snapshot = object["snapshot"] {
+                guard snapshot.object != nil else { throw NoiseError.invalidResponse }
+                remote = VersionedLibrary(snapshot: LibrarySnapshot(raw: snapshot), version: result["version"].string)
+                continue
+            }
+            return merged
+        }
+        throw NoiseError.conflict
+    }
+    public func lyrics(_ track: Track) async throws -> LyricsDocument? {
+        let args = [URLQueryItem(name: "title", value: track.title), URLQueryItem(name: "artist", value: track.artist),
+                    URLQueryItem(name: "album", value: track.album ?? ""), URLQueryItem(name: "duration", value: String(max(1, min(7200, track.duration))))]
+        let result = try await authorized(path: "/lyrics", worker: true, query: args)
+        if let best = LyricsDocument.bestMatch(result.array ?? [], track: track) { return best }
+        let search = try await authorized(path: "/lyrics", worker: true, query: args + [URLQueryItem(name: "search", value: "1")])
+        return LyricsDocument.bestMatch(search.array ?? [], track: track)
+    }
+}

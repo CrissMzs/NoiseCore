@@ -1,0 +1,32 @@
+import Foundation
+import Security
+
+public struct KeychainVault: SessionVault {
+    private let scope: String
+    public init(config: Deployment) { scope = config.supabaseUrl + "|" + config.workerUrl + "|" + config.ownerId }
+    private var query: [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.crissmzs.noisecore.auth", kSecAttrAccount as String: scope] }
+    public func read() throws -> AuthSession? {
+        var q = query
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else { throw VaultError(status: status) }
+        return try JSONDecoder().decode(AuthSession.self, from: data)
+    }
+    public func save(_ session: AuthSession) throws {
+        let data = try JSONEncoder().encode(session)
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var q = query; q[kSecValueData as String] = data
+            let add = SecItemAdd(q as CFDictionary, nil)
+            guard add == errSecSuccess else { throw VaultError(status: add) }
+        } else if status != errSecSuccess { throw VaultError(status: status) }
+    }
+    public func remove() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw VaultError(status: status) }
+    }
+}
+private struct VaultError: LocalizedError { var status: OSStatus; var errorDescription: String? { "No se pudo acceder al llavero de macOS (\(status))." } }

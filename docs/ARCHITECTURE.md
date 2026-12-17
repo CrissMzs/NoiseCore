@@ -1,0 +1,58 @@
+# Arquitectura
+
+## Separación
+
+- `Sources/NoiseCore`: modelos Swift Codable, configuración, REST,
+  sincronización, almacenamiento con namespace, parsing LRC y reglas Mix.
+  Biblioteca Swift para reutilizar en un futuro target iOS.
+- `Sources/NoiseMac`: SwiftUI, AppKit (selección de archivos y NSImage),
+  AVFoundation/MediaPlayer, estado de navegación.
+- No hay cambios de esquema, SQL ni Worker en este repositorio.
+
+## Contratos reales
+
+Basados en js/config.js, js/cloud.js, js/library-sync.js, js/playlist-mix.js,
+js/playlist-visibility.js, js/appearance.js, cloud/worker.js y
+cloud/noise-library-incremental.sql.
+
+| Servicio | Contrato |
+|---|---|
+| Supabase Auth | /auth/v1/token?grant_type=password y refresh_token |
+| Worker R2 | GET /me, GET /catalog?cursor=..., GET /sign?key=... |
+| Biblioteca | GET /rest/v1/sonora_library?select=data,updated_at&user_id=eq.<uid> |
+| Escritura biblioteca | POST /rest/v1/rpc/noise_library_sync {p_version,p_stats:[],p_library} |
+| Letras | GET /lyrics?title=...&artist=...&album=...&duration=... |
+| R2 estadísticas | /personal-stats; reservado para el futuro port, no se escribe en Postgres |
+
+Las URLs firmadas deben ser HTTPS, de la misma autoridad del Worker y ruta
+/audio. No se persisten las URLs firmadas del catálogo. Se renueva el token
+mediante una sola operación compartida; la generación de sesión evita respuestas
+tardías después de cambiar de usuario. Los tokens no se imprimen.
+
+La biblioteca emplea un diario de operaciones idempotentes. Se lee el
+snapshot más reciente, se reaplican operaciones explícitas sin reconstruir
+toda la playlist, se intenta CAS por updated_at y se repite cuando Supabase
+devuelve un snapshot por conflicto. Se conservan claves desconocidas (mix,
+visibilidad, portadas, integraciones). No se escribe una biblioteca vacía al
+arrancar. La escritura local del diario es atómica y la confirmación solo
+retira los identificadores que efectivamente se enviaron.
+
+## Reproducción
+
+El checkpoint usa AVPlayer para reproducción nativa remota por rango y local.
+Prioriza archivos seleccionados/descargados antes de cualquier solicitud a la
+red. Una nueva selección cancela la anterior y valida su generación; no se
+realiza una transición audible falsa ni se declara "mix" funcional.
+
+Próximo motor: AVAudioEngine/AudioUnit con dos buses, reloj común de muestras,
+decodificación en buffers acotados y automatización de volumen/EQ, manteniendo
+streaming nativo cuando falten buffers. Portar las reglas de continuidad desde
+playlist-mix.js y cubrir las ventanas con pruebas antes de conectar el editor.
+La planificación `MixPlan` ya usa segundos fuente, 1–25s, velocidad .75–1.25,
+curvas y restricción consecutiva de 5s.
+
+## Limitación de verificación inicial
+
+El código se construye en un entorno Linux sin Xcode ni SDK de Apple. La
+compilación nativa y las pruebas necesitan macOS. El workflow ejecuta Swift
+tests y genera una .app firmada ad hoc; no equivale a QA en un Mac real.

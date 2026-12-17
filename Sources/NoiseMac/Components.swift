@@ -1,0 +1,191 @@
+import SwiftUI
+import AppKit
+import NoiseCore
+
+@MainActor
+struct NoiseColors {
+    var dark: Bool
+    var oled: Bool
+    var accent: Color
+    var background: Color { Color(hex: oled ? 0x000000 : dark ? 0x171520 : 0xfaf9fd) }
+    var panel: Color { Color(hex: oled ? 0x000000 : dark ? 0x211e2c : 0xffffff) }
+    var raised: Color { Color(hex: oled ? 0x101010 : dark ? 0x252132 : 0xffffff) }
+    var soft: Color { Color(hex: oled ? 0x151515 : dark ? 0x282435 : 0xf0edf7) }
+    var line: Color { Color(hex: oled ? 0x292929 : dark ? 0x353041 : 0xe9e5f0) }
+    var text: Color { Color(hex: dark ? 0xf9f7ff : 0x171521) }
+    var muted: Color { Color(hex: dark ? 0xb6b0c2 : 0x696576) }
+    var selected: Color { Color(hex: oled ? 0x251c3b : dark ? 0x3b315c : 0xece7ff) }
+    init(model: AppModel, scheme: ColorScheme) {
+        oled = model.theme == .oled
+        dark = oled || model.theme == .dark || (model.theme == .system && scheme == .dark)
+        accent = dark && model.paletteID == "lavender" ? Color(hex: 0xb5a3ff) : model.color
+    }
+}
+@MainActor
+struct NoiseMark: View {
+    var body: some View {
+        GeometryReader { g in
+            HStack(spacing: g.size.width * 0.052) {
+                ForEach([0.30, 0.56, 0.86, 0.56, 0.30].indices, id: \.self) { i in
+                    Capsule().frame(width: g.size.width * 0.085, height: g.size.height * [0.30, 0.56, 0.86, 0.56, 0.30][i])
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.accessibilityHidden(true)
+    }
+}
+@MainActor
+struct SongArt: View {
+    @ObservedObject var model: AppModel
+    var track: Track?
+    var radius: CGFloat = 10
+    @State private var image: NSImage?
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: radius).fill(LinearGradient(colors: [model.color.opacity(0.38), model.color.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            if let image { GeometryReader { g in Image(nsImage: image).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped() } }
+            else { NoiseMark().padding(15).foregroundStyle(model.color.opacity(0.62)) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: radius))
+        .aspectRatio(1, contentMode: .fit)
+        .task(id: (model.account?.id ?? "local") + (track?.id ?? "") + (track?.coverKey ?? "")) {
+            image = nil
+            if let track { let result = await model.artwork(track); if !Task.isCancelled { image = result } }
+        }
+    }
+}
+@MainActor
+struct IconButton: View {
+    var symbol: String
+    var label: String
+    var color: Color = .secondary
+    var size: CGFloat = 16
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) { Image(systemName: symbol).font(.system(size: size, weight: .medium)).frame(width: 32, height: 32).contentShape(Rectangle()) }
+            .buttonStyle(.plain).foregroundStyle(color).help(label).accessibilityLabel(label)
+    }
+}
+@MainActor
+struct SectionTitle: View {
+    var title: String
+    var body: some View { Text(title).font(.system(size: 20, weight: .bold)).frame(maxWidth: .infinity, alignment: .leading) }
+}
+@MainActor
+struct EmptyMessage: View {
+    var icon: String
+    var title: String
+    var detail: String
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
+            Text(title).font(.title3.bold())
+            Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }.frame(maxWidth: .infinity).padding(36)
+    }
+}
+func durationLabel(_ time: Double) -> String {
+    guard time.isFinite && time >= 0 && time < Double(Int.max / 2) else { return "0:00" }
+    let seconds = Int(time)
+    return seconds >= 3600 ? String(format: "%d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60) : String(format: "%d:%02d", seconds/60, seconds%60)
+}
+@MainActor
+struct TrackRow: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var player: NativePlayer
+    var song: Track
+    var context: [Track]
+    var showNumber: Bool = false
+    var removableFrom: String? = nil
+    @State private var hover = false
+    var body: some View {
+        HStack(spacing: 11) {
+            Button {
+                model.play(song, in: context)
+            } label: {
+                HStack(spacing: 10) {
+                    if showNumber { Text(song.trackNumber.map { String($0) } ?? "—").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 23) }
+                    ZStack {
+                        SongArt(model: model, track: song, radius: 8).frame(width: 45, height: 45)
+                        if player.track?.id == song.id {
+                            RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.38))
+                            NoiseMark().padding(9).foregroundStyle(.white)
+                        } else if hover { Image(systemName: "play.fill").foregroundStyle(.white).shadow(radius: 4) }
+                    }.frame(width: 45, height: 45)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 5) {
+                            Text(song.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                            if song.explicit_lyrics == true {
+                                Text("E").font(.system(size: 9, weight: .bold)).padding(.horizontal, 3).padding(.vertical, 2)
+                                    .background(.secondary.opacity(0.2), in: RoundedRectangle(cornerRadius: 3)).help("Contenido explícito")
+                            }
+                        }
+                        HStack(spacing: 4) {
+                            if model.downloadIDs.contains(song.id) { Image(systemName: "arrow.down.circle.fill").foregroundStyle(model.color) }
+                            Text(song.artistLabel + " · " + song.albumLabel).lineLimit(1)
+                        }.font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Text(durationLabel(song.duration)).monospacedDigit().font(.system(size: 12)).foregroundStyle(.secondary)
+            IconButton(symbol: model.isLiked(song) ? "heart.fill" : "heart", label: "Favorito", color: model.isLiked(song) ? model.color : .secondary) { model.toggleFavorite(song) }
+            if !song.isLocal {
+                if model.downloading.contains(song.id) {
+                    Button { model.toggleDownload(song) } label: { ProgressView().controlSize(.small).frame(width: 32, height: 32) }.buttonStyle(.plain).help("Cancelar descarga")
+                } else {
+                    IconButton(symbol: model.downloadIDs.contains(song.id) ? "checkmark.circle.fill" : "arrow.down.circle", label: model.downloadIDs.contains(song.id) ? "Quitar descarga" : "Descargar", color: model.downloadIDs.contains(song.id) ? model.color : .secondary) { model.toggleDownload(song) }
+                }
+            }
+            Menu {
+                Button("Reproducir a continuación") { player.addNext(song) }
+                Button("Añadir a la cola") { player.enqueue(song) }
+                Button("Ver álbum") { model.navigate(.album(song.albumKey)) }
+                Button("Ver artista") { model.navigate(.artist(song.artist.folded)) }
+                if !model.playlists.isEmpty {
+                    Menu("Añadir a playlist") {
+                        ForEach(model.playlists) { p in
+                            Button(p.name) { model.edit(LibraryOperation(.addTrack, target: p.id, text: song.id)) }
+                                .disabled(p.trackIDs.contains(song.id) || p.trackIDs.count >= 999)
+                        }
+                    }
+                }
+                if let id = removableFrom { Button("Quitar de la playlist", role: .destructive) { model.edit(LibraryOperation(.removeTrack, target: id, text: song.id)) } }
+            } label: { Image(systemName: "ellipsis").frame(width: 22, height: 32) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Opciones")
+        }.padding(.horizontal, 8).padding(.vertical, 6)
+            .background(hover || player.track?.id == song.id ? model.color.opacity(0.085) : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .onHover { hover = $0 }
+    }
+}
+@MainActor
+struct TrackList: View {
+    @ObservedObject var model: AppModel
+    var tracks: [Track]
+    var numbered: Bool = false
+    var playlistID: String? = nil
+    var body: some View {
+        if tracks.isEmpty { EmptyMessage(icon: "music.note", title: "No hay canciones", detail: "Las canciones disponibles aparecerán aquí.") }
+        else {
+            LazyVStack(spacing: 1) {
+                ForEach(tracks) { song in TrackRow(model: model, player: model.player, song: song, context: tracks, showNumber: numbered, removableFrom: playlistID) }
+            }
+        }
+    }
+}
+@MainActor
+struct CoverCard: View {
+    @ObservedObject var model: AppModel
+    var song: Track?
+    var title: String
+    var subtitle: String
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 7) {
+                SongArt(model: model, track: song, radius: 13)
+                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }.frame(width: 140, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}

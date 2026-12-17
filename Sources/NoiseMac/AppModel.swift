@@ -1,0 +1,368 @@
+import SwiftUI
+import AppKit
+import AVFoundation
+import NoiseCore
+
+enum Route: Hashable {
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue
+    var title: String {
+        switch self {
+        case .home: return "Inicio"
+        case .search: return "Buscar"
+        case .library: return "Biblioteca"
+        case .favorites: return "Favoritas"
+        case .downloads: return "Descargadas"
+        case .storage: return "Almacenamiento"
+        case .album: return "Álbum"
+        case .artist: return "Artista"
+        case .playlist: return "Playlist"
+        case .queue: return "Cola"
+        }
+    }
+}
+enum ThemeMode: String, CaseIterable, Identifiable {
+    case light, dark, oled, system
+    var id: String { rawValue }
+    var label: String { switch self { case .light: return "Claro"; case .dark: return "Oscuro"; case .oled: return "OLED"; case .system: return "Sistema" } }
+}
+struct Palette: Identifiable, Hashable {
+    var id: String; var label: String; var rgb: UInt32
+    var color: Color { Color(hex: rgb) }
+    static let all = [
+        Palette(id: "lavender", label: "Lavanda", rgb: 0x7761cc),
+        Palette(id: "rose", label: "Rosa", rgb: 0xbe6491),
+        Palette(id: "peach", label: "Durazno", rgb: 0xbc7758),
+        Palette(id: "sage", label: "Salvia", rgb: 0x638e70),
+        Palette(id: "sky", label: "Azul cielo", rgb: 0x5b8ec0),
+        Palette(id: "mint", label: "Menta", rgb: 0x43978f),
+        Palette(id: "butter", label: "Vainilla", rgb: 0xa48946),
+        Palette(id: "mauve", label: "Malva", rgb: 0x9969af)
+    ]
+}
+extension Color {
+    init(hex: UInt32) { self.init(red: Double((hex >> 16) & 255)/255, green: Double((hex >> 8) & 255)/255, blue: Double(hex & 255)/255) }
+}
+@MainActor
+final class AppModel: ObservableObject {
+    let player = NativePlayer()
+    @Published private(set) var catalog: [Track] = []
+    @Published private(set) var local: [Track] = []
+    @Published private(set) var journal = LibraryJournal()
+    @Published private(set) var account: Member?
+    @Published private(set) var config: Deployment?
+    @Published private(set) var downloadIDs = Set<String>()
+    @Published private(set) var downloading = Set<String>()
+    @Published private(set) var recentIDs: [String] = []
+    @Published private(set) var online = false
+    @Published private(set) var busy = false
+    @Published private(set) var syncStatus = "Modo local"
+    @Published var notification: String?
+    @Published var route: Route = .home
+    @Published var search = ""
+    @Published var settings = false
+    @Published var expandedPlayer = false
+    @Published var theme: ThemeMode {
+        didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") }
+    }
+    @Published var paletteID: String {
+        didSet { UserDefaults.standard.set(paletteID, forKey: "palette") }
+    }
+    @Published var lyrics: LyricsDocument?
+    @Published var lyricsLoading = false
+    @Published var folderName = ""
+    @Published var scanningFolder = false
+    private let root: URL
+    private var client: CloudClient?
+    private(set) var store: OfflineStore
+    private var byID: [String: Track] = [:]
+    private var generation = UUID()
+    private var syncTask: Task<Void, Never>?
+    private var loadTask: Task<Void, Never>?
+    private var lyricsTask: Task<Void, Never>?
+    private var folderTask: Task<Void, Never>?
+    private var downloadTasks: [String: Task<Void, Never>] = [:]
+    private var autoSync: Task<Void, Never>?
+    private var history: [Route] = []
+
+    init() {
+        root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("NøiseCore", isDirectory: true)
+        store = OfflineStore(root: root.appendingPathComponent("guest"))
+        theme = ThemeMode(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "light") ?? .light
+        paletteID = UserDefaults.standard.string(forKey: "palette") ?? "lavender"
+        player.resolve = { [weak self] song in
+            guard let self else { throw NoiseError.changedAccount }
+            return try await self.resolveAudio(song)
+        }
+        player.onStarted = { [weak self] song in self?.recordRecent(song) }
+    }
+    var color: Color { (Palette.all.first(where: { $0.id == paletteID }) ?? Palette.all[0]).color }
+    var library: LibrarySnapshot { journal.view }
+    var tracks: [Track] { account == nil ? local : catalog }
+    var favorites: [Track] { library.favorites.compactMap { byID[$0] } }
+    var playlists: [Playlist] {
+        library.playlists.enumerated().sorted { a,b in
+            if a.element.pinned != b.element.pinned { return a.element.pinned }
+            let x = a.element.pinned ? (a.element.raw["libraryOrder"]["pinAt"].number ?? 0) : a.element.lastPlayed
+            let y = b.element.pinned ? (b.element.raw["libraryOrder"]["pinAt"].number ?? 0) : b.element.lastPlayed
+            return x != y ? x > y : a.offset < b.offset
+        }.map(\.element)
+    }
+    var downloaded: [Track] { tracks.filter { downloadIDs.contains($0.id) } }
+    var recents: [Track] { recentIDs.compactMap { byID[$0] } }
+    var canBack: Bool { !history.isEmpty }
+    func track(_ id: String) -> Track? { byID[id] }
+    func playlist(_ id: String) -> Playlist? { library.playlists.first { $0.id == id } }
+    func items(_ playlist: Playlist) -> [Track] { playlist.trackIDs.compactMap { byID[$0] } }
+    func album(_ key: String) -> [Track] {
+        tracks.filter { $0.albumKey == key }.sorted {
+            if ($0.discNumber ?? 1) != ($1.discNumber ?? 1) { return ($0.discNumber ?? 1) < ($1.discNumber ?? 1) }
+            if ($0.trackNumber ?? 0) != ($1.trackNumber ?? 0) { return ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0) }
+            return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+        }
+    }
+    func artist(_ key: String) -> [Track] { tracks.filter { ([$0.artist] + ($0.artists ?? [])).contains { $0.folded == key } } }
+    func navigate(_ next: Route, topLevel: Bool = false) {
+        if route == next { return }
+        if topLevel { history = [] } else { history.append(route) }
+        route = next
+    }
+    func back() { if let previous = history.popLast() { route = previous } }
+    func startup() async {
+        if client != nil || account != nil { return }
+        do {
+            let deploymentStore = OfflineStore(root: root)
+            if let c = try deploymentStore.read(Deployment.self, name: "deployment") {
+                let validated = try c.validated()
+                config = validated
+                let cloud = try CloudClient(config: validated, vault: KeychainVault(config: validated))
+                client = cloud
+                if let member = try await cloud.restore() {
+                    activate(member, config: validated)
+                    refresh()
+                } else { loadDisk() }
+            } else { loadDisk() }
+        } catch { notification = error.localizedDescription; loadDisk() }
+        scheduleAutoSync()
+    }
+    private func scheduleAutoSync() {
+        autoSync?.cancel()
+        autoSync = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(300))
+                if Task.isCancelled { break }
+                if let self, self.account != nil { self.sync() }
+            }
+        }
+    }
+    func configure(_ proposed: Deployment) throws {
+        let validated = try proposed.validated()
+        if account != nil, let config,
+           config.supabaseUrl != validated.supabaseUrl || config.workerUrl != validated.workerUrl || config.ownerId != validated.ownerId {
+            throw NoiseError.invalidConfiguration("Cierra sesión antes de cambiar de despliegue.")
+        }
+        if account != nil, validated == config { return }
+        guard account == nil else { throw NoiseError.invalidConfiguration("Cierra sesión antes de cambiar la configuración.") }
+        let cloud = try CloudClient(config: validated, vault: KeychainVault(config: validated))
+        try OfflineStore(root: root).write(validated, name: "deployment")
+        config = validated; client = cloud
+    }
+    func importConfiguration(_ url: URL) throws {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let config = try Deployment.importJSON(Data(contentsOf: url))
+        try configure(config)
+    }
+    func signIn(email: String, password: String) async throws {
+        guard account == nil, let client, let config else { throw NoiseError.noSession }
+        let epoch = generation
+        let member = try await client.signIn(email: email, password: password)
+        guard generation == epoch, self.config == config else { throw NoiseError.changedAccount }
+        resetWork()
+        activate(member, config: config)
+        refresh()
+    }
+    func signOut() async {
+        guard let client else { return }
+        do {
+            try await client.signOut()
+            resetWork()
+            account = nil; catalog = []; recentIDs = []; journal = LibraryJournal(); downloadIDs = []
+            store = OfflineStore(root: root.appendingPathComponent("guest"))
+            loadDisk(); syncStatus = "Modo local"; online = false
+            route = .home; history = []
+        } catch { notification = error.localizedDescription }
+    }
+    private func resetWork() {
+        generation = UUID()
+        loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil; lyricsTask?.cancel(); folderTask?.cancel()
+        downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloading = []; lyrics = nil
+        player.stop(); busy = false; scanningFolder = false
+    }
+    private func activate(_ member: Member, config: Deployment) {
+        account = member
+        local = []; folderName = ""
+        catalog = []; journal = LibraryJournal(); recentIDs = []; downloadIDs = []
+        store = OfflineStore.scoped(root: root, deployment: config, userID: member.id)
+        loadDisk(); syncStatus = "Biblioteca local"
+    }
+    private func loadDisk() {
+        do {
+            if account != nil { catalog = try store.read([Track].self, name: "catalog") ?? [] }
+            journal = try store.read(LibraryJournal.self, name: "library") ?? LibraryJournal()
+            recentIDs = try store.read([String].self, name: "recents") ?? []
+            rebuildIndex()
+        } catch { notification = "No se pudo leer la copia local: " + error.localizedDescription }
+    }
+    private func rebuildIndex() {
+        byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        downloadIDs = Set(tracks.filter { store.audio($0) != nil }.map(\.id))
+    }
+    func refresh() {
+        guard account != nil, let client, loadTask == nil else { return }
+        let epoch = generation, currentStore = store
+        busy = true
+        sync()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if generation == epoch { busy = false; loadTask = nil } }
+            do {
+                _ = try await client.verifyMembership()
+                let remote = try await client.catalog { [weak self] count in
+                    await MainActor.run { if self?.generation == epoch { self?.syncStatus = "Catálogo · \(count) canciones" } }
+                }
+                guard generation == epoch else { return }
+                try currentStore.write(remote.map { $0.withoutEphemeralCover() }, name: "catalog")
+                catalog = remote; rebuildIndex(); online = true
+                syncStatus = journal.pending.isEmpty ? "En línea" : "Cambios pendientes"
+            } catch {
+                guard generation == epoch, !Task.isCancelled else { return }
+                online = false; syncStatus = "Modo local"
+                notification = "No se pudo actualizar el catálogo. Se mantiene la copia local."
+            }
+        }
+    }
+    func isLiked(_ song: Track) -> Bool { library.favorites.contains(song.id) }
+    func toggleFavorite(_ song: Track) { edit(LibraryOperation(.favorite, target: song.id, flag: !isLiked(song))) }
+    func createPlaylist(_ name: String) {
+        let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        edit(LibraryOperation(.createPlaylist, target: UUID().uuidString.lowercased(), text: String(text.prefix(120))))
+    }
+    func edit(_ operation: LibraryOperation) {
+        var updated = journal
+        if account == nil { updated.base.apply(operation) } else { updated.pending.append(operation) }
+        do {
+            try store.write(updated, name: "library")
+            journal = updated
+            if account != nil { syncStatus = "Cambios pendientes"; sync() }
+        } catch { notification = "No se pudo guardar el cambio: " + error.localizedDescription }
+    }
+    func sync() {
+        guard account != nil, let client, syncTask == nil else { return }
+        let epoch = generation, currentStore = store
+        syncTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if generation == epoch { syncTask = nil } }
+            do {
+                repeat {
+                    guard generation == epoch else { return }
+                    let pending = journal.pending
+                    let snapshot = try await client.flush(pending)
+                    guard generation == epoch else { return }
+                    var updated = journal
+                    updated.acknowledge(Set(pending.map(\.id)), remote: snapshot)
+                    try currentStore.write(updated, name: "library")
+                    journal = updated
+                    online = true
+                } while !journal.pending.isEmpty
+                syncStatus = "En línea"
+            } catch {
+                guard generation == epoch, !Task.isCancelled else { return }
+                online = false
+                syncStatus = journal.pending.isEmpty ? "Biblioteca local" : "Cambios pendientes · sin sincronizar"
+            }
+        }
+    }
+    func chooseFolder() {
+        guard account == nil, let folder = LocalMusic.chooseFolder() else { return }
+        let epoch = generation
+        folderTask?.cancel(); scanningFolder = true; folderName = folder.lastPathComponent
+        folderTask = Task { [weak self] in
+            let result = await LocalMusic.scan(folder)
+            guard let self, generation == epoch, !Task.isCancelled, account == nil else { return }
+            local = result; rebuildIndex(); scanningFolder = false
+            if result.isEmpty { notification = "No se encontraron audios compatibles en esta carpeta." }
+        }
+    }
+    func clearFolder() { folderTask?.cancel(); player.stop(); scanningFolder = false; local = []; folderName = ""; rebuildIndex() }
+    func play(_ song: Track, in rows: [Track]) { player.start(rows, at: song.id) }
+    func recordRecent(_ track: Track) {
+        var next = recentIDs.filter { $0 != track.id }; next.insert(track.id, at: 0)
+        recentIDs = Array(next.prefix(100)); try? store.write(recentIDs, name: "recents")
+    }
+    private func resolveAudio(_ track: Track) async throws -> URL {
+        if let path = track.localPath, FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
+        if let file = store.audio(track) { return file }
+        guard let client, let source = track.source else { throw NoiseError.missingAudio }
+        return try await client.sign(source)
+    }
+    func toggleDownload(_ track: Track) {
+        if downloading.contains(track.id) { downloadTasks[track.id]?.cancel(); return }
+        if downloadIDs.contains(track.id) {
+            do { try store.removeAudio(track); downloadIDs.remove(track.id) }
+            catch { notification = error.localizedDescription }
+            return
+        }
+        guard let client, let source = track.source, !track.isLocal else { return }
+        let epoch = generation, currentStore = store
+        downloading.insert(track.id)
+        downloadTasks[track.id] = Task { [weak self] in
+            guard let self else { return }
+            defer { if generation == epoch { downloading.remove(track.id); downloadTasks[track.id] = nil } }
+            do {
+                let url = try await client.sign(source)
+                _ = try await currentStore.download(track, url: url)
+                guard generation == epoch else { return }
+                downloadIDs.insert(track.id)
+                _ = await artwork(track)
+            } catch {
+                guard generation == epoch, !Task.isCancelled else { return }
+                notification = "No se pudo descargar " + track.title + ". " + error.localizedDescription
+            }
+        }
+    }
+    func artwork(_ track: Track) async -> NSImage? {
+        if let cover = track.cover, cover.hasPrefix("data:"), let comma = cover.firstIndex(of: ","),
+           let bytes = Data(base64Encoded: String(cover[cover.index(after: comma)...])) { return NSImage(data: bytes) }
+        guard let key = track.coverKey else { return nil }
+        let currentStore = store, epoch = generation
+        if let cached = currentStore.artwork(key), let image = NSImage(contentsOf: cached) { return image }
+        guard let client else { return nil }
+        do {
+            let url = try await client.sign("r2:" + key)
+            try Task.checkCancellation()
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard generation == epoch, (response as? HTTPURLResponse)?.statusCode == 200, let image = NSImage(data: data) else { return nil }
+            _ = try? currentStore.cacheArtwork(data, key: key); return image
+        } catch { return nil }
+    }
+    func loadLyrics(for track: Track?) {
+        lyricsTask?.cancel(); lyrics = nil; lyricsLoading = false
+        guard let track else { return }
+        let epoch = generation, currentStore = store
+        let key = "lyrics-" + OfflineStore.digest(track.id)
+        if let cached = try? currentStore.read(LyricsDocument.self, name: key) { lyrics = cached; return }
+        guard let client, account != nil else { return }
+        lyricsLoading = true
+        lyricsTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if generation == epoch && player.track?.id == track.id { lyricsLoading = false } }
+            do {
+                let result = try await client.lyrics(track)
+                guard generation == epoch, player.track?.id == track.id, !Task.isCancelled else { return }
+                lyrics = result
+                if let result { try? currentStore.write(result, name: key) }
+            } catch { }
+        }
+    }
+}

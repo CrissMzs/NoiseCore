@@ -1,0 +1,371 @@
+import SwiftUI
+import NoiseCore
+
+@MainActor
+struct MainView: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.colorScheme) private var scheme
+    @State private var playlistName = ""
+    @State private var editingPlaylist: String?
+    @State private var playlistEditor = false
+    @State private var deleteID: String?
+    @State private var showDelete = false
+    @State private var searchFilter = "Todo"
+    @FocusState private var searchFocused: Bool
+    private var colors: NoiseColors { NoiseColors(model: model, scheme: scheme) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                sidebar
+                Rectangle().fill(colors.line).frame(width: 1)
+                VStack(spacing: 0) {
+                    topbar
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 22) { page }
+                            .frame(maxWidth: 1160, alignment: .leading)
+                            .padding(.horizontal, 30).padding(.bottom, 30)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }.defaultScrollAnchor(.top)
+                }.background(colors.background)
+            }
+            Rectangle().fill(colors.line).frame(height: 1)
+            MiniPlayer(model: model, player: model.player, colors: colors)
+        }
+        .foregroundStyle(colors.text)
+        .background(colors.background)
+        .sheet(isPresented: $model.settings) { SettingsView(model: model) }
+        .sheet(isPresented: $model.expandedPlayer) { FullPlayer(model: model, player: model.player).frame(minWidth: 770, minHeight: 560) }
+        .sheet(isPresented: $playlistEditor) {
+            VStack(alignment: .leading, spacing: 17) {
+                Text(editingPlaylist == nil ? "Nueva playlist" : "Editar playlist").font(.title2.bold())
+                TextField("Nombre", text: $playlistName).textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button("Cancelar") { playlistEditor = false }.keyboardShortcut(.cancelAction)
+                    Button("Guardar") {
+                        if let id = editingPlaylist { model.edit(LibraryOperation(.renamePlaylist, target: id, text: String(playlistName.prefix(120)))) }
+                        else { model.createPlaylist(playlistName) }
+                        playlistEditor = false
+                    }.buttonStyle(.borderedProminent).disabled(playlistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).keyboardShortcut(.defaultAction)
+                }
+            }.padding(24).frame(width: 390)
+        }
+        .confirmationDialog("¿Eliminar esta playlist?", isPresented: $showDelete, titleVisibility: .visible) {
+            Button("Eliminar", role: .destructive) {
+                if let id = deleteID { model.edit(LibraryOperation(.deletePlaylist, target: id)); model.navigate(.library, topLevel: true) }
+            }
+        } message: { Text("Se eliminará de tu biblioteca y, si iniciaste sesión, de los demás dispositivos sincronizados.") }
+        .alert("Nøise", isPresented: Binding(get: { model.notification != nil }, set: { if !$0 { model.notification = nil } })) {
+            Button("Aceptar", role: .cancel) { model.notification = nil }
+        } message: { Text(model.notification ?? "") }
+        .onChange(of: model.route) { _, value in if value == .search { searchFocused = true } }
+    }
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 9) {
+                NoiseMark().frame(width: 31, height: 31).foregroundStyle(colors.accent)
+                Text("Nøise").font(.system(size: 30, weight: .heavy)).tracking(-1.8)
+            }.padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 22)
+            smallLabel("EXPLORAR")
+            nav(.search, icon: "magnifyingglass", title: "Buscar música")
+            nav(.home, icon: "house", title: "Inicio")
+            nav(.library, icon: "square.stack", title: "Biblioteca")
+            smallLabel("BIBLIOTECA").padding(.top, 20)
+            nav(.favorites, icon: "heart", title: "Favoritas")
+            nav(.downloads, icon: "arrow.down.circle", title: "Descargadas")
+            if model.account == nil { nav(.storage, icon: "externaldrive", title: "Almacenamiento") }
+            HStack {
+                smallLabel("TU COLECCIÓN")
+                Spacer()
+                IconButton(symbol: "plus", label: "Nueva playlist") { openPlaylistEditor(nil) }
+            }.padding(.top, 12)
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(model.playlists) { p in
+                        nav(.playlist(p.id), icon: p.pinned ? "pin.fill" : "music.note.list", title: p.name)
+                    }
+                }
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 7) {
+                Circle().fill(model.online ? Color.green : colors.muted).frame(width: 7, height: 7)
+                Text(model.syncStatus).font(.system(size: 11)).lineLimit(1).foregroundStyle(colors.muted)
+                Spacer(minLength: 0)
+                IconButton(symbol: "arrow.clockwise", label: "Sincronizar") { model.refresh() }.disabled(model.account == nil || model.busy)
+            }.padding(.horizontal, 9)
+        }.padding(.horizontal, 14).padding(.bottom, 10).frame(width: 236).background(colors.panel)
+    }
+    private func smallLabel(_ label: String) -> some View {
+        Text(label).font(.system(size: 10, weight: .bold)).tracking(1.05).foregroundStyle(colors.muted).padding(.horizontal, 10)
+    }
+    private func nav(_ route: Route, icon: String, title: String) -> some View {
+        Button { model.navigate(route, topLevel: true) } label: {
+            HStack(spacing: 11) {
+                Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 23)
+                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: 0)
+            }.padding(.horizontal, 10).frame(height: 40).contentShape(Rectangle())
+                .foregroundStyle(model.route == route ? colors.accent : colors.muted)
+                .background(model.route == route ? colors.selected : .clear, in: RoundedRectangle(cornerRadius: 10))
+        }.buttonStyle(.plain)
+    }
+    private var topbar: some View {
+        HStack {
+            IconButton(symbol: "chevron.left", label: "Atrás") { model.back() }.disabled(!model.canBack)
+            Text(model.route.title).font(.system(size: 13, weight: .medium)).foregroundStyle(colors.muted)
+            Spacer()
+            if model.busy { ProgressView().controlSize(.small) }
+            if model.account == nil {
+                Button("Iniciar sesión") { model.settings = true }.buttonStyle(.bordered)
+            }
+            IconButton(symbol: "person.crop.circle", label: "Perfil y ajustes", color: colors.accent, size: 24) { model.settings = true }
+        }.padding(.horizontal, 27).padding(.vertical, 9)
+    }
+    @ViewBuilder private var page: some View {
+        switch model.route {
+        case .home: home
+        case .search: searchPage
+        case .library: libraryPage
+        case .favorites: heading("Favoritas", "\(model.favorites.count) canciones"); collectionActions(model.favorites); TrackList(model: model, tracks: model.favorites)
+        case .downloads: heading("Descargadas", "\(model.downloaded.count) canciones disponibles sin internet"); collectionActions(model.downloaded); TrackList(model: model, tracks: model.downloaded)
+        case .storage: storagePage
+        case .album(let key):
+            let rows = model.album(key)
+            detailHeader(rows.first?.albumLabel ?? "Álbum", subtitle: rows.first?.albumArtist ?? rows.first?.artistLabel ?? "", rows: rows)
+            TrackList(model: model, tracks: rows, numbered: true)
+        case .artist(let key):
+            let rows = model.artist(key)
+            detailHeader(rows.first?.artistLabel ?? "Artista", subtitle: "\(rows.count) canciones", rows: rows)
+            let albums = albumGroups(rows)
+            if !albums.isEmpty { SectionTitle(title: "Álbumes"); albumCards(albums) }
+            SectionTitle(title: "Canciones"); TrackList(model: model, tracks: rows)
+        case .playlist(let id):
+            if let playlist = model.playlist(id) {
+                let rows = model.items(playlist)
+                HStack(alignment: .top) {
+                    detailHeader(playlist.name, subtitle: "\(playlist.trackIDs.count) canciones · " + (playlist.isPublic ? "Pública" : "Privada"), rows: rows)
+                    Menu {
+                        Button("Editar nombre") { openPlaylistEditor(playlist) }
+                        Button(playlist.isPublic ? "Hacer privada" : "Hacer pública") { model.edit(LibraryOperation(.visibility, target: id, flag: !playlist.isPublic)) }
+                        Button("Eliminar", role: .destructive) { deleteID = id; showDelete = true }
+                    } label: { Image(systemName: "ellipsis.circle").font(.title2) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                }
+                TrackList(model: model, tracks: rows, playlistID: id)
+            } else { EmptyMessage(icon: "music.note.list", title: "Playlist no disponible", detail: "Es posible que haya sido eliminada en otro dispositivo.") }
+        case .queue: QueueView(model: model, player: model.player)
+        }
+    }
+    private func heading(_ title: String, _ subtitle: String = "") -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 31, weight: .bold)).tracking(-0.8)
+            if !subtitle.isEmpty { Text(subtitle).font(.system(size: 13)).foregroundStyle(colors.muted) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    @ViewBuilder private var home: some View {
+        heading("Inicio")
+        if model.tracks.isEmpty {
+            VStack(spacing: 11) {
+                NoiseMark().frame(width: 76, height: 67).foregroundStyle(colors.accent)
+                Text("Tu música, tu mundo.").font(.title.bold())
+                Text(model.account != nil ? "Actualiza el catálogo o abre tu biblioteca." : "Inicia sesión o elige tu música local.").foregroundStyle(colors.muted)
+                HStack {
+                    if model.account == nil {
+                        Button("Iniciar sesión") { model.settings = true }.buttonStyle(.borderedProminent)
+                        Button("Almacenamiento") { model.navigate(.storage) }.buttonStyle(.bordered)
+                    } else { Button("Actualizar catálogo") { model.refresh() }.buttonStyle(.borderedProminent) }
+                }.controlSize(.large)
+            }.frame(maxWidth: .infinity).padding(45).background(colors.panel, in: RoundedRectangle(cornerRadius: 20))
+        } else {
+            HomeHero(model: model, player: model.player, colors: colors)
+            if !model.recents.isEmpty {
+                SectionTitle(title: "Recientes")
+                songCards(Array(model.recents.prefix(12)))
+            }
+            SectionTitle(title: "Añadido recientemente")
+            songCards(Array(model.tracks.prefix(12)))
+            if !model.playlists.isEmpty {
+                SectionTitle(title: "Tus playlists")
+                playlistCards(model.playlists)
+            }
+        }
+    }
+    private func songCards(_ rows: [Track]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 13) {
+                ForEach(rows) { song in CoverCard(model: model, song: song, title: song.title, subtitle: song.artistLabel) { model.play(song, in: [song]) } }
+            }
+        }
+    }
+    private func playlistCards(_ rows: [Playlist]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 13) {
+                ForEach(rows) { p in CoverCard(model: model, song: model.items(p).first, title: p.name, subtitle: "\(p.trackIDs.count) canciones") { model.navigate(.playlist(p.id)) } }
+            }
+        }
+    }
+    private func albumGroups(_ rows: [Track]) -> [Track] {
+        var seen = Set<String>()
+        return rows.filter { seen.insert($0.albumKey).inserted }
+    }
+    private func albumCards(_ albums: [Track]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14)], alignment: .leading, spacing: 18) {
+            ForEach(albums) { t in CoverCard(model: model, song: t, title: t.albumLabel, subtitle: t.albumArtist ?? t.artistLabel) { model.navigate(.album(t.albumKey)) } }
+        }
+    }
+    @ViewBuilder private var searchPage: some View {
+        heading("Buscar")
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(colors.muted)
+            TextField("Buscar música", text: $model.search).textFieldStyle(.plain).font(.system(size: 16)).focused($searchFocused)
+            if !model.search.isEmpty { IconButton(symbol: "xmark.circle.fill", label: "Limpiar") { model.search = "" } }
+        }.padding(12).background(colors.panel, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+        HStack(spacing: 7) {
+            ForEach(["Todo","Canciones","Artistas","Álbumes","Playlists"], id: \.self) { filter in
+                Button { searchFilter = filter } label: { Text(filter).font(.system(size: 13, weight: .medium)).padding(.horizontal, 13).padding(.vertical, 8).background(searchFilter == filter ? colors.selected : colors.soft, in: Capsule()) }
+                    .buttonStyle(.plain).foregroundStyle(searchFilter == filter ? colors.accent : colors.muted)
+            }
+        }
+        let rows = model.tracks.filter { $0.matches(model.search) }
+        if searchFilter == "Todo" || searchFilter == "Canciones" {
+            SectionTitle(title: "Canciones")
+            TrackList(model: model, tracks: searchFilter == "Todo" ? Array(rows.prefix(30)) : rows)
+        }
+        if searchFilter == "Todo" || searchFilter == "Álbumes" {
+            let albums = albumGroups(rows)
+            if !albums.isEmpty { SectionTitle(title: "Álbumes"); albumCards(searchFilter == "Todo" ? Array(albums.prefix(12)) : albums) }
+        }
+        if searchFilter == "Todo" || searchFilter == "Artistas" {
+            let artists = Array(Set(rows.flatMap { $0.artists ?? [$0.artist] })).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            if !artists.isEmpty {
+                SectionTitle(title: "Artistas")
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 12)], alignment: .leading) {
+                    ForEach(searchFilter == "Todo" ? Array(artists.prefix(12)) : artists, id: \.self) { artist in
+                        Button { model.navigate(.artist(artist.folded)) } label: {
+                            HStack { Image(systemName: "person.crop.circle").font(.title2); Text(artist).font(.callout).lineLimit(1); Spacer(minLength: 0) }.padding(10).background(colors.soft, in: RoundedRectangle(cornerRadius: 10))
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        if searchFilter == "Todo" || searchFilter == "Playlists" {
+            let rows = model.playlists.filter { model.search.isEmpty || $0.name.folded.contains(model.search.folded) }
+            if !rows.isEmpty { SectionTitle(title: "Playlists"); playlistCards(rows) }
+        }
+    }
+    private var libraryPage: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            heading("Biblioteca", "Tu espacio musical")
+            Button { model.navigate(.favorites) } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Image(systemName: "heart.fill").font(.title2)
+                        Text("Favoritas").font(.title2.bold())
+                        Text("\(model.favorites.count) canciones · Tu selección personal").font(.subheadline).lineLimit(1)
+                    }
+                    Spacer()
+                    HStack(spacing: 4) { ForEach(Array(model.favorites.prefix(3))) { song in SongArt(model: model, track: song).frame(width: 61) } }
+                    Image(systemName: "chevron.right")
+                }.padding(21).frame(maxWidth: .infinity, alignment: .leading).background(LinearGradient(colors: [colors.selected, colors.soft], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
+            }.buttonStyle(.plain)
+            HStack {
+                shortcut("Descargadas", "\(model.downloaded.count) canciones", "arrow.down.circle", .downloads)
+                if model.account == nil { shortcut("Almacenamiento", model.folderName.isEmpty ? "Elegir carpeta" : model.folderName, "externaldrive", .storage) }
+            }
+            HStack {
+                SectionTitle(title: "Tus playlists")
+                IconButton(symbol: "plus.circle.fill", label: "Nueva playlist", color: colors.accent, size: 23) { openPlaylistEditor(nil) }
+            }
+            if model.playlists.isEmpty {
+                EmptyMessage(icon: "music.note.list", title: "Tu primera playlist", detail: "Organiza tu música favorita.")
+            } else {
+                ForEach(model.playlists) { playlist in
+                    HStack {
+                        Button { model.navigate(.playlist(playlist.id)) } label: {
+                            HStack(spacing: 12) {
+                                SongArt(model: model, track: model.items(playlist).first).frame(width: 52)
+                                VStack(alignment: .leading, spacing: 4) { Text(playlist.name).font(.headline); Text("\(playlist.trackIDs.count) canciones").font(.caption).foregroundStyle(colors.muted) }
+                                Spacer()
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        Menu {
+                            Button("Editar nombre") { openPlaylistEditor(playlist) }
+                            Button(playlist.isPublic ? "Hacer privada" : "Hacer pública") { model.edit(LibraryOperation(.visibility, target: playlist.id, flag: !playlist.isPublic)) }
+                            Button("Eliminar", role: .destructive) { deleteID = playlist.id; showDelete = true }
+                        } label: { Image(systemName: "ellipsis").frame(width: 26) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    }.padding(8).background(colors.panel, in: RoundedRectangle(cornerRadius: 11))
+                }
+            }
+        }
+    }
+    private func shortcut(_ title: String, _ subtitle: String, _ icon: String, _ route: Route) -> some View {
+        Button { model.navigate(route) } label: {
+            HStack(spacing: 11) {
+                Image(systemName: icon).font(.title3).foregroundStyle(colors.accent)
+                VStack(alignment: .leading, spacing: 4) { Text(title).font(.headline); Text(subtitle).font(.caption).foregroundStyle(colors.muted) }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(colors.muted)
+            }.padding(16).background(colors.panel, in: RoundedRectangle(cornerRadius: 13))
+        }.buttonStyle(.plain)
+    }
+    private var storagePage: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            heading("Almacenamiento", "Música de este dispositivo")
+            VStack(alignment: .leading, spacing: 10) {
+                Text(model.folderName.isEmpty ? "Tu música local" : model.folderName).font(.title2.bold())
+                Text("Los audios se leen directamente desde tu carpeta. No se suben ni se copian.").foregroundStyle(colors.muted)
+                HStack {
+                    Button(model.folderName.isEmpty ? "Elegir carpeta" : "Cambiar carpeta") { model.chooseFolder() }.buttonStyle(.borderedProminent)
+                    if !model.folderName.isEmpty { Button("Desvincular") { model.clearFolder() }.buttonStyle(.bordered) }
+                    if model.scanningFolder { ProgressView().controlSize(.small) }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(22).background(colors.panel, in: RoundedRectangle(cornerRadius: 16))
+            collectionActions(model.local); TrackList(model: model, tracks: model.local)
+        }
+    }
+    private func detailHeader(_ title: String, subtitle: String, rows: [Track]) -> some View {
+        HStack(alignment: .bottom, spacing: 24) {
+            SongArt(model: model, track: rows.first, radius: 17).frame(width: 180, height: 180)
+            VStack(alignment: .leading, spacing: 9) {
+                heading(title, subtitle)
+                Text("\(rows.count) canciones · " + durationLabel(rows.reduce(0) { $0 + $1.duration })).foregroundStyle(colors.muted)
+                collectionActions(rows)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func collectionActions(_ rows: [Track]) -> some View {
+        HStack(spacing: 10) {
+            Button { if let first = rows.first { model.player.shuffle = false; model.play(first, in: rows) } } label: { Label("Reproducir", systemImage: "play.fill") }.buttonStyle(.borderedProminent).controlSize(.large)
+            Button { if let first = rows.randomElement() { model.player.shuffle = true; model.play(first, in: rows) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large)
+        }.disabled(rows.isEmpty)
+    }
+    private func openPlaylistEditor(_ p: Playlist?) {
+        editingPlaylist = p?.id; playlistName = p?.name ?? ""; playlistEditor = true
+    }
+}
+
+@MainActor
+struct HomeHero: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var player: NativePlayer
+    var colors: NoiseColors
+    var body: some View {
+        if let song = player.track ?? model.tracks.first {
+            HStack(spacing: 24) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(player.track == nil ? "Añadido recientemente" : "Escuchando ahora").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                    Text(song.title).font(.system(size: 31, weight: .bold)).lineLimit(2)
+                    Text(song.artistLabel).font(.subheadline).lineLimit(1).foregroundStyle(.white.opacity(0.85))
+                    Button { if player.track?.id == song.id { player.toggle() } else { model.play(song, in: [song]) } } label: {
+                        Label(player.track?.id == song.id && player.playing ? "Pausar" : "Reproducir", systemImage: player.track?.id == song.id && player.playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 18).padding(.vertical, 10)
+                            .foregroundStyle(colors.accent).background(.white, in: Capsule())
+                    }.buttonStyle(.plain)
+                }
+                Spacer(minLength: 12)
+                SongArt(model: model, track: song, radius: 17).frame(width: 145, height: 145)
+            }.padding(25).foregroundStyle(.white)
+            .background(LinearGradient(colors: [colors.accent, Color(hex: 0x3b315c)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
+        }
+    }
+}

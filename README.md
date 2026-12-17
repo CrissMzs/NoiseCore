@@ -1,1 +1,71 @@
-# NoiseCore
+# NøiseCore · 0.1.0
+
+Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
+[sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
+HTML, JavaScript ni una capa de navegación web.
+
+Estado: **primer checkpoint de desarrollo**. No es todavía una versión 1:1
+terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## Primer hito
+
+- SwiftUI de escritorio: navegación, inicio, búsqueda local, biblioteca,
+  favoritos, playlists, álbumes y artistas, mini-player y reproductor expandido.
+- Reproducción nativa AVPlayer de archivos locales, descargas y URLs firmadas
+  del Worker; controles multimedia de macOS, cola, repetición y aleatorio.
+- Acceso con email, validación de membresía del Worker, sesión cifrada por el
+  llavero, catálogo paginado y caché separada por despliegue/cuenta.
+- Cambios de favoritos y playlists mediante diario local y sincronización CAS
+  con el RPC existente; letras LRCLIB y almacenamiento local, además de la
+  primera migración de las reglas de tiempo y curvas de Mix Mode (sin conectar
+  aún a un motor de mezclas).
+- Apariencia clara, oscura, OLED y sistema con ocho acentos de la PWA.
+
+## Tu MacBook Air M2
+
+Requisitos: macOS 14 o posterior y Xcode/Command Line Tools con Swift 5.9+.
+No se necesita Node, Docker ni una dependencia externa.
+
+```bash
+git clone https://github.com/CrissMzs/NoiseCore.git
+cd NoiseCore
+open Package.swift
+```
+
+En Xcode selecciona el esquema **NoiseMac** y ejecuta con ⌘R.
+Alternativamente, compila y empaqueta de forma local:
+
+```bash
+swift test
+bash scripts/build-app.sh
+open 'dist/Nøise.app'
+```
+
+La aplicación de desarrollo se firma ad hoc de forma local; todavía no se
+distribuye con Developer ID ni notarización. El workflow macOS compila las
+pruebas y genera el ZIP de la aplicación cuando puede ejecutarse.
+
+## Conectar con Nøise
+
+1. En la PWA actual, exporta el archivo JSON de configuración de Credenciales.
+2. En NøiseCore entra a Perfil → Ajustes → Cuenta → Importar configuración.
+3. Inicia sesión con el mismo correo y contraseña. No hay que crear otro usuario,
+   bucket o base de datos.
+4. La aplicación conserva el catálogo y los cambios pendientes en Application
+   Support; los tokens se guardan en el llavero de la cuenta de macOS. Sin
+   credenciales se puede elegir una carpeta local desde Biblioteca/Almacenamiento.
+
+El JSON de configuración contiene únicamente `supabaseUrl`, `supabaseKey`
+(clave anon o publishable), `workerUrl` y `ownerId`. Nunca utilices una clave
+service_role, una clave secreta de R2 ni guardes un token en el repositorio.
+No se han ejecutado migraciones ni escrituras administrativas contra
+producción; las operaciones de biblioteca solo se envían por acciones del
+usuario autenticado.
+
+## Novedades 0.1.0
+- Núcleo Swift, arquitectura independiente y proyecto nativo.
+- Catálogo, sesión, reproducción, descarga y almacenamiento local.
+- Biblioteca y letras con compatibilidad inicial con los datos reales.
+- Pruebas de reglas de mezclas y pipeline de compilación macOS.
+
+Consulta [el avance por función](docs/PARITY.md) y [contratos y validación](docs/ARCHITECTURE.md).
