@@ -80,7 +80,7 @@ final class AppModel: ObservableObject {
     private var byID: [String: Track] = [:]
     private var downloadManifest: [Track] = []
     private let imageMemory = NSCache<NSString, NSImage>()
-    private var imageJobs: [String: Task<NSImage?, Never>] = [:]
+    private var imageJobs: [String: Task<Data?, Never>] = [:]
     private var generation = UUID()
     private var syncTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
@@ -396,28 +396,34 @@ final class AppModel: ObservableObject {
         guard let key = track.coverKey else { return nil }
         let currentStore = store, epoch = generation
         if let image = imageMemory.object(forKey: key as NSString) { return image }
-        if let job = imageJobs[key] { return await job.value }
-        let job = Task<NSImage?, Never> { [weak self] in
+        if let job = imageJobs[key] {
+            let data = await job.value
+            guard generation == epoch else { return nil }
+            return imageMemory.object(forKey: key as NSString) ?? data.flatMap { NSImage(data: $0) }
+        }
+        let job = Task<Data?, Never> { [weak self] in
             guard let self else { return nil }
-            let image: NSImage?
-            if let cached = currentStore.artwork(key), let cachedImage = NSImage(contentsOf: cached) { image = cachedImage }
-            else if let client = self.client {
+            let data: Data
+            if let cached = currentStore.artwork(key), let bytes = try? Data(contentsOf: cached), NSImage(data: bytes) != nil {
+                data = bytes
+            } else if let client = self.client {
                 do {
-                    let data = try await client.artwork(key)
+                    let bytes = try await client.artwork(key)
                     try Task.checkCancellation()
-                    guard self.generation == epoch, let decoded = NSImage(data: data) else { return nil }
-                    _ = try? currentStore.cacheArtwork(data, key: key); image = decoded
+                    guard self.generation == epoch, NSImage(data: bytes) != nil else { return nil }
+                    _ = try? currentStore.cacheArtwork(bytes, key: key); data = bytes
                 } catch { return nil }
             } else { return nil }
-            guard self.generation == epoch, let image else { return nil }
+            guard self.generation == epoch, let image = NSImage(data: data) else { return nil }
             let cost = Int(min(16_000_000, max(1, image.size.width * image.size.height * 4)))
             self.imageMemory.setObject(image, forKey: key as NSString, cost: cost)
-            return image
+            return data
         }
         imageJobs[key] = job
-        let image = await job.value
-        if generation == epoch { imageJobs[key] = nil; return image }
-        return nil
+        let data = await job.value
+        guard generation == epoch else { return nil }
+        imageJobs[key] = nil
+        return imageMemory.object(forKey: key as NSString) ?? data.flatMap { NSImage(data: $0) }
     }
     func loadLyrics(for track: Track?) {
         lyricsTask?.cancel(); lyrics = nil; lyricsLoading = false

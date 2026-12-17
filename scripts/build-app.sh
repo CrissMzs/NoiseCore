@@ -10,7 +10,7 @@ out="$(pwd)/dist"
 app="$out/Nøise.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/NoiseMac" "$app/Contents/MacOS/NoiseMac"
-lipo -verify_arch arm64 "$app/Contents/MacOS/NoiseMac"
+lipo "$app/Contents/MacOS/NoiseMac" -verify_arch arm64
 cp Assets/Info.plist "$app/Contents/Info.plist"
 iconset="$(mktemp -d)/Noise.iconset"
 mkdir -p "$iconset"
