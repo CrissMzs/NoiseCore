@@ -49,10 +49,13 @@ decodificación en buffers acotados y automatización de volumen/EQ, manteniendo
 streaming nativo cuando falten buffers. Portar las reglas de continuidad desde
 playlist-mix.js y cubrir las ventanas con pruebas antes de conectar el editor.
 La planificación `MixPlan` ya usa segundos fuente, 1–25s, velocidad .75–1.25,
-curvas y restricción consecutiva de 5s.
+curvas y restricción consecutiva de 5s. `TransitionFrames` calcula la posición
+por frame y `PCMTransitionRenderer` decodifica rangos acotados de AVAudioFile,
+prepara un buffer estéreo y un filtro low-shelf de 160 Hz. Aún no se ha
+conectado este renderer al transporte para no simular una entrega continua.
 
 ## Limitación de verificación inicial
 
-El código se construye en un entorno Linux sin Xcode ni SDK de Apple. La
-compilación nativa y las pruebas necesitan macOS. El workflow ejecuta Swift
-tests y genera una .app firmada ad hoc; no equivale a QA en un Mac real.
+El código se escribe en Linux sin Xcode. El workflow sí corre en un runner
+macOS 15 arm64 de GitHub Actions: el checkpoint 0.1.0 compiló, pasó las ocho
+pruebas y generó un artefacto. Esto no equivale a QA interactivo en tu Mac.

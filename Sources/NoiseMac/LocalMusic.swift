@@ -9,7 +9,7 @@ enum LocalMusic {
         panel.allowsMultipleSelection = false; panel.prompt = "Elegir carpeta"
         return panel.runModal() == .OK ? panel.url : nil
     }
-    static func scan(_ directory: URL) async -> [Track] {
+    private static func files(in directory: URL) -> [URL] {
         let allowed = Set(["mp3","m4a","aac","wav","flac","aif","aiff","caf","mp4"])
         guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
         var files: [URL] = []
@@ -20,6 +20,10 @@ enum LocalMusic {
                   values.isRegularFile == true, values.isSymbolicLink != true else { continue }
             files.append(url)
         }
+        return files
+    }
+    static func scan(_ directory: URL) async -> [Track] {
+        let files = files(in: directory)
         var tracks: [Track] = []
         for url in files {
             if Task.isCancelled { return [] }

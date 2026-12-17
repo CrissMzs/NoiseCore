@@ -103,6 +103,9 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     public init(raw: JSONValue = .object(["playlists": .array([]), "favorites": .array([])])) { self.raw = raw }
     public var favorites: [String] { raw["favorites"].array?.compactMap(\.string) ?? [] }
     public var playlists: [Playlist] { (raw["playlists"].array ?? []).map(Playlist.init).filter { !$0.id.isEmpty } }
+    /// This client changes only playlists and favorites. Do not send legacy
+    /// wrapped statistics or bookmarks that this checkpoint does not edit.
+    public var payload: JSONValue { .object(["playlists": .array(playlists.map(\.raw)), "favorites": .array(favorites.map(JSONValue.string))]) }
     public mutating func apply(_ operation: LibraryOperation) {
         var object = raw.object ?? [:]
         switch operation.action {
@@ -117,14 +120,32 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
                 list.append(.object(["id": .string(operation.target), "name": .string(name), "tracks": .array([]), "isPublic": .bool(false), "created": .number(operation.created)]))
             }
             object["playlists"] = .array(list)
-        case .renamePlaylist, .addTrack, .removeTrack, .visibility:
+        case .renamePlaylist, .addTrack, .removeTrack, .visibility, .pin, .played:
             object["playlists"] = .array(playlists.map { p in
                 guard p.id == operation.target else { return p.raw }
                 var fields = p.raw.object ?? [:]
                 if operation.action == .renamePlaylist, let text = operation.text { fields["name"] = .string(text) }
                 else if operation.action == .visibility {
-                    fields["isPublic"] = .bool(operation.flag == true)
-                    fields["visibilityUpdatedAt"] = .number(max(operation.created.rounded(.down), (fields["visibilityUpdatedAt"]?.number ?? 0) + 1))
+                    let stamp = fields["visibilityUpdatedAt"]?.number ?? 0
+                    let revision = operation.created.rounded(.down)
+                    if revision > stamp || (revision == stamp && operation.flag == false) {
+                        fields["isPublic"] = .bool(operation.flag == true)
+                        fields["visibilityUpdatedAt"] = .number(revision)
+                    }
+                } else if operation.action == .pin || operation.action == .played {
+                    var order = fields["libraryOrder"]?.object ?? [:]
+                    if operation.action == .played {
+                        order["playedAt"] = .number(max(order["playedAt"]?.number ?? 0, operation.created.rounded(.down)))
+                    } else {
+                        let revision = operation.created.rounded(.down)
+                        let stamp = order["pinAt"]?.number ?? 0
+                        let capacity = playlists.filter { $0.pinned && $0.id != p.id }.count < 4
+                        if (revision > stamp || (revision == stamp && operation.flag == false)) && (operation.flag != true || capacity) {
+                            order["pinAt"] = .number(revision)
+                            order["pinned"] = .bool(operation.flag == true)
+                        }
+                    }
+                    fields["libraryOrder"] = .object(order)
                 } else if let id = operation.text {
                     var ids = p.trackIDs
                     if operation.action == .addTrack, !ids.contains(id), ids.count < 999 { ids.append(id) }
@@ -142,7 +163,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     }
 }
 public struct LibraryOperation: Codable, Equatable, Identifiable, Sendable {
-    public enum Action: String, Codable, Sendable { case favorite, createPlaylist, renamePlaylist, deletePlaylist, addTrack, removeTrack, visibility }
+    public enum Action: String, Codable, Sendable { case favorite, createPlaylist, renamePlaylist, deletePlaylist, addTrack, removeTrack, visibility, pin, played }
     public var id = UUID()
     public var action: Action; public var target: String
     public var text: String?; public var flag: Bool?
@@ -163,5 +184,18 @@ public struct LibraryJournal: Codable, Sendable {
     public var view: LibrarySnapshot { var value = base; for op in pending { value.apply(op) }; return value }
     public mutating func acknowledge(_ ids: Set<UUID>, remote: LibrarySnapshot) {
         base = remote; pending.removeAll { ids.contains($0.id) }
+    }
+}
+
+public struct PlaybackSnapshot: Codable, Equatable, Sendable {
+    public var trackIDs: [String]
+    public var index: Int
+    public var position: Double
+    public var shuffle: Bool
+    public var repeatMode: String
+    public var volume: Double
+    public init(trackIDs: [String], index: Int, position: Double, shuffle: Bool, repeatMode: String, volume: Double) {
+        self.trackIDs = trackIDs; self.index = index; self.position = position
+        self.shuffle = shuffle; self.repeatMode = repeatMode; self.volume = volume
     }
 }

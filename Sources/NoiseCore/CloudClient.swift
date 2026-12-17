@@ -40,6 +40,8 @@ public actor CloudClient {
     private var session: AuthSession?
     private var generation = UUID()
     private var refreshFlight: (UUID, Task<AuthSession, Error>)?
+    private var signedURLs: [String: (url: URL, expiry: Double)] = [:]
+    private var signing: [String: Task<URL, Error>] = [:]
     public init(config: Deployment, vault: SessionVault, network: URLSession? = nil) throws {
         self.config = try config.validated(); self.vault = vault
         let settings = URLSessionConfiguration.ephemeral
@@ -55,6 +57,7 @@ public actor CloudClient {
     public func signIn(email: String, password: String) async throws -> Member {
         let epoch = UUID(); generation = epoch
         refreshFlight?.1.cancel(); refreshFlight = nil
+        signing.values.forEach { $0.cancel() }; signing = [:]; signedURLs = [:]
         let next = try await auth(grant: "password", body: .object(["email": .string(email), "password": .string(password)]))
         guard generation == epoch, next.validated(for: config) else { throw NoiseError.changedAccount }
         let answer = try await direct(path: "/me", worker: true, credential: next.access_token)
@@ -63,8 +66,15 @@ public actor CloudClient {
         try vault.save(next); session = next; return next.user
     }
     public func signOut() throws {
+        let original = session
         generation = UUID(); refreshFlight?.1.cancel(); refreshFlight = nil
+        signing.values.forEach { $0.cancel() }; signing = [:]; signedURLs = [:]
         try vault.remove(); session = nil
+        // Local sign-out never waits on a slow or disconnected network.
+        if let original {
+            Task { _ = try? await self.direct(path: "/auth/v1/logout", worker: false,
+                query: [URLQueryItem(name: "scope", value: "local")], method: "POST", credential: original.access_token) }
+        }
     }
     private func auth(grant: String, body: JSONValue) async throws -> AuthSession {
         let result = try await direct(path: "/auth/v1/token", worker: false, query: [URLQueryItem(name: "grant_type", value: grant)], method: "POST", body: body)
@@ -152,10 +162,39 @@ public actor CloudClient {
     }
     public func sign(_ source: String) async throws -> URL {
         guard source.hasPrefix("r2:"), source.count > 3 else { throw NoiseError.missingAudio }
-        let response = try await authorized(path: "/sign", worker: true, query: [URLQueryItem(name: "key", value: String(source.dropFirst(3)))])
-        guard let value = response["url"].string, let url = URL(string: value),
-              config.validatesSignedURL(url) else { throw NoiseError.invalidResponse }
-        return url
+        let epoch = generation
+        if let cached = signedURLs[source], cached.expiry > Date().timeIntervalSince1970 + 30 { return cached.url }
+        if let job = signing[source] {
+            let result = try await job.value
+            guard generation == epoch else { throw NoiseError.changedAccount }
+            return result
+        }
+        let task = Task<URL, Error> {
+            let response = try await self.authorized(path: "/sign", worker: true,
+                query: [URLQueryItem(name: "key", value: String(source.dropFirst(3)))])
+            guard self.generation == epoch, let value = response["url"].string, let url = URL(string: value),
+                  self.config.validatesSignedURL(url) else { throw NoiseError.invalidResponse }
+            if let expires = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "expires" })?.value,
+               let expiry = Double(expires) {
+                self.signedURLs[source] = (url, expiry)
+                if self.signedURLs.count > 128, let first = self.signedURLs.keys.first { self.signedURLs.removeValue(forKey: first) }
+            }
+            return url
+        }
+        signing[source] = task
+        defer { if generation == epoch { signing[source] = nil } }
+        let result = try await task.value
+        try Task.checkCancellation()
+        guard generation == epoch else { throw NoiseError.changedAccount }
+        return result
+    }
+    public func artwork(_ key: String) async throws -> Data {
+        let url = try await sign("r2:" + key)
+        let (data, response) = try await network.data(from: url)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.mimeType?.hasPrefix("image/") == true,
+              !data.isEmpty, data.count <= 8*1024*1024 else { throw NoiseError.invalidFile }
+        return data
     }
     public func readLibrary() async throws -> VersionedLibrary {
         guard let uid = session?.user.id else { throw NoiseError.noSession }
@@ -179,7 +218,7 @@ public actor CloudClient {
             operations.forEach { merged.apply($0) }
             let result = try await authorized(path: "/rest/v1/rpc/noise_library_sync", worker: false, method: "POST",
                 body: .object(["p_version": remote.version.map(JSONValue.string) ?? .null,
-                               "p_stats": .array([]), "p_library": merged.raw]))
+                               "p_stats": .array([]), "p_library": merged.payload]))
             guard let object = result.object, object.keys.contains("version") else { throw NoiseError.invalidResponse }
             if let snapshot = object["snapshot"] {
                 guard snapshot.object != nil else { throw NoiseError.invalidResponse }

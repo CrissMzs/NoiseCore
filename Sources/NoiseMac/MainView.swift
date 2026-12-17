@@ -147,6 +147,7 @@ struct MainView: View {
                     detailHeader(playlist.name, subtitle: "\(playlist.trackIDs.count) canciones · " + (playlist.isPublic ? "Pública" : "Privada"), rows: rows)
                     Menu {
                         Button("Editar nombre") { openPlaylistEditor(playlist) }
+                        Button(playlist.pinned ? "Desfijar playlist" : "Fijar playlist") { model.edit(LibraryOperation(.pin, target: playlist.id, flag: !playlist.pinned)) }
                         Button(playlist.isPublic ? "Hacer privada" : "Hacer pública") { model.edit(LibraryOperation(.visibility, target: id, flag: !playlist.isPublic)) }
                         Button("Eliminar", role: .destructive) { deleteID = id; showDelete = true }
                     } label: { Image(systemName: "ellipsis.circle").font(.title2) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -274,6 +275,7 @@ struct MainView: View {
             }
             HStack {
                 SectionTitle(title: "Tus playlists")
+                Text("\(model.playlists.filter { $0.pinned }.count)/4 fijadas").font(.caption).foregroundStyle(colors.muted)
                 IconButton(symbol: "plus.circle.fill", label: "Nueva playlist", color: colors.accent, size: 23) { openPlaylistEditor(nil) }
             }
             if model.playlists.isEmpty {
@@ -290,6 +292,7 @@ struct MainView: View {
                         }.buttonStyle(.plain)
                         Menu {
                             Button("Editar nombre") { openPlaylistEditor(playlist) }
+                            Button(playlist.pinned ? "Desfijar playlist" : "Fijar playlist") { model.edit(LibraryOperation(.pin, target: playlist.id, flag: !playlist.pinned)) }
                             Button(playlist.isPublic ? "Hacer privada" : "Hacer pública") { model.edit(LibraryOperation(.visibility, target: playlist.id, flag: !playlist.isPublic)) }
                             Button("Eliminar", role: .destructive) { deleteID = playlist.id; showDelete = true }
                         } label: { Image(systemName: "ellipsis").frame(width: 26) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()

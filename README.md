@@ -1,10 +1,10 @@
-# NøiseCore · 0.1.0
+# NøiseCore · 0.2.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
 HTML, JavaScript ni una capa de navegación web.
 
-Estado: **primer checkpoint de desarrollo**. No es todavía una versión 1:1
+Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
 
 ## Primer hito
@@ -62,10 +62,13 @@ No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
 
-## Novedades 0.1.0
-- Núcleo Swift, arquitectura independiente y proyecto nativo.
-- Catálogo, sesión, reproducción, descarga y almacenamiento local.
-- Biblioteca y letras con compatibilidad inicial con los datos reales.
-- Pruebas de reglas de mezclas y pipeline de compilación macOS.
+## Novedades 0.2.0
+- Restauración de la cola y posición, manifiesto offline y caché de portadas.
+- Playlists fijadas, último uso y protección de revisiones de privacidad.
+- Preparación PCM nativa por muestra, curvas, velocidades y marcas de mezclas.
+- Pruebas de contratos Auth/CAS, DSP y compilación exclusiva para arm64.
+
+El checkpoint [0.1.0](https://github.com/CrissMzs/NoiseCore/commit/24514b8eab3291a966ae6a3169806e9f0122c119)
+compiló correctamente en macOS Apple Silicon y pasó ocho pruebas automatizadas.
 
 Consulta [el avance por función](docs/PARITY.md) y [contratos y validación](docs/ARCHITECTURE.md).

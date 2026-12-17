@@ -1,0 +1,94 @@
+import XCTest
+import Foundation
+@testable import NoiseCore
+
+private final class TestVault: SessionVault, @unchecked Sendable {
+    let lock = NSLock()
+    private var session: AuthSession?
+    func read() throws -> AuthSession? { lock.lock(); defer { lock.unlock() }; return session }
+    func save(_ session: AuthSession) throws { lock.lock(); defer { lock.unlock() }; self.session = session }
+    func remove() throws { lock.lock(); defer { lock.unlock() }; session = nil }
+}
+private final class FixtureProtocol: URLProtocol {
+    static var handler: ((URLRequest) throws -> (Int, JSONValue))?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        do {
+            guard let handler = Self.handler, let url = request.url else { throw NoiseError.invalidResponse }
+            let (status, value) = try handler(request)
+            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type":"application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: try JSONEncoder().encode(value))
+            client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+    override func stopLoading() {}
+}
+final class CloudContractTests: XCTestCase {
+    private let uid = "e1071752-7b74-4d08-bc7d-4a4c0578d1ce"
+    private var deployment: Deployment { Deployment(supabaseUrl: "https://demo.supabase.co", supabaseKey: "sb_publishable_fake", workerUrl: "https://demo.workers.dev", ownerId: uid) }
+    private func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixtureProtocol.self]
+        return URLSession(configuration: config)
+    }
+    private func authFixture() throws -> JSONValue {
+        let claims = JSONValue.object(["iss": .string(deployment.supabaseUrl + "/auth/v1"), "sub": .string(uid)])
+        let data = try JSONEncoder().encode(claims).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        return .object(["access_token": .string("header."+data+".signature"), "refresh_token": .string("test-refresh"),
+                        "expires_at": .number(Date().timeIntervalSince1970+3600), "user": .object(["id": .string(uid), "email": .string("test@example.invalid")])])
+    }
+    func testLoginRequiresMembershipAndOnlyThenPersists() async throws {
+        let vault = TestVault(), auth = try authFixture(), uid = uid
+        let cloud = try CloudClient(config: deployment, vault: vault, network: session())
+        FixtureProtocol.handler = { req in
+            if req.url?.path == "/auth/v1/token" { return (200,auth) }
+            if req.url?.path == "/me" { return (403,.object([:])) }
+            throw NoiseError.invalidResponse
+        }
+        defer { FixtureProtocol.handler = nil }
+        do { _ = try await cloud.signIn(email: "test@example.invalid", password: "fake"); XCTFail("Must reject an unauthorized member") }
+        catch { XCTAssertNil(try vault.read()) }
+        FixtureProtocol.handler = { req in
+            if req.url?.path == "/auth/v1/token" {
+                XCTAssertEqual(req.value(forHTTPHeaderField: "apikey"), "sb_publishable_fake")
+                return (200,auth)
+            }
+            if req.url?.path == "/me" {
+                XCTAssertNotNil(req.value(forHTTPHeaderField: "Authorization"))
+                XCTAssertNil(req.value(forHTTPHeaderField: "apikey"))
+                return (200,.object(["id":.string(uid)]))
+            }
+            throw NoiseError.invalidResponse
+        }
+        let member = try await cloud.signIn(email: "test@example.invalid", password: "fake")
+        XCTAssertEqual(member.id, uid); XCTAssertEqual(try vault.read()?.user.id, uid)
+    }
+    func testCASReappliesOnlyExplicitEditsAfterRemoteConflict() async throws {
+        let vault = TestVault(), auth = try authFixture(), uid = uid
+        let old = JSONValue.object(["playlists":.array([]), "favorites":.array([])])
+        let concurrent = JSONValue.object(["playlists":.array([.object(["id":.string("remote"),"name":.string("En otro dispositivo"),"tracks":.array([])])]),"favorites":.array([.string("other")])])
+        var writes = 0
+        FixtureProtocol.handler = { req in
+            switch req.url?.path {
+            case "/auth/v1/token": return (200, auth)
+            case "/me": return (200,.object(["id":.string(uid)]))
+            case "/rest/v1/sonora_library":
+                return (200,.array([.object(["data":old,"updated_at":.string("2026-12-17T00:00:00Z")])]))
+            case "/rest/v1/rpc/noise_library_sync":
+                writes += 1
+                if writes == 1 { return (200,.object(["version":.string("2026-12-17T00:00:01Z"),"snapshot":concurrent])) }
+                return (200,.object(["version":.string("2026-12-17T00:00:02Z")]))
+            default: throw NoiseError.invalidResponse
+            }
+        }
+        defer { FixtureProtocol.handler = nil }
+        let cloud = try CloudClient(config: deployment, vault: vault, network: session())
+        _ = try await cloud.signIn(email:"test@example.invalid",password:"fake")
+        let result = try await cloud.flush([LibraryOperation(.favorite,target:uid,flag:true)])
+        XCTAssertEqual(writes,2)
+        XCTAssertEqual(result.playlists.first?.id,"remote")
+        XCTAssertEqual(result.favorites, ["other",uid])
+    }
+}

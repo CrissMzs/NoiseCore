@@ -56,6 +56,10 @@ final class CoreTests: XCTestCase {
         snapshot.apply(LibraryOperation(.favorite, target: songID, flag: true))
         XCTAssertEqual(snapshot.favorites, [songID])
         snapshot.apply(LibraryOperation(.visibility, target: "p1", flag: false, created: 90))
+        XCTAssertTrue(snapshot.playlists.first?.isPublic == true)
+        snapshot.apply(LibraryOperation(.visibility, target: "p1", flag: false, created: 101))
+        snapshot.apply(LibraryOperation(.visibility, target: "p1", flag: true, created: 100))
+        XCTAssertFalse(snapshot.playlists.first?.isPublic == true)
         XCTAssertEqual(snapshot.playlists.first?.raw["visibilityUpdatedAt"].number, 101)
     }
     func testJournalKeepsEditsMadeWhileSyncIsInFlight() throws {
@@ -69,6 +73,21 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(journal.view.favorites, [songID, otherID])
         let restored = try JSONDecoder().decode(LibraryJournal.self, from: JSONEncoder().encode(journal))
         XCTAssertEqual(restored.view, journal.view)
+    }
+    func testPlaylistPinsAndRecency() {
+        var snapshot = LibrarySnapshot()
+        for i in 0..<5 {
+            snapshot.apply(LibraryOperation(.createPlaylist,target:"p"+String(i),text:"Playlist "+String(i)))
+            snapshot.apply(LibraryOperation(.pin,target:"p"+String(i),flag:true,created:Double(i+1)))
+        }
+        XCTAssertEqual(snapshot.playlists.filter(\.pinned).count,4)
+        snapshot.apply(LibraryOperation(.played,target:"p0",created:100))
+        snapshot.apply(LibraryOperation(.played,target:"p0",created:90))
+        XCTAssertEqual(snapshot.playlists.first?.lastPlayed,100)
+        snapshot.apply(LibraryOperation(.pin,target:"p0",flag:false,created:10))
+        XCTAssertEqual(snapshot.playlists.filter(\.pinned).count,3)
+        snapshot.apply(LibraryOperation(.pin,target:"p4",flag:true,created:11))
+        XCTAssertEqual(snapshot.playlists.filter(\.pinned).count,4)
     }
     func testLyricsTimingAndOffsets() {
         let lines = LyricsDocument.parse("[offset:200]\n[00:04.50][01:02.345]Hola\n[00:01]Inicio\n[00:65.00]Inválida")

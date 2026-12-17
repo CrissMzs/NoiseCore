@@ -4,12 +4,13 @@ cd "$(dirname "$0")/.."
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "NøiseCore debe compilarse en macOS con Xcode." >&2; exit 1
 fi
-swift build -c release
-bin="$(swift build -c release --show-bin-path)"
+swift build -c release --arch arm64
+bin="$(swift build -c release --arch arm64 --show-bin-path)"
 out="$(pwd)/dist"
 app="$out/Nøise.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/NoiseMac" "$app/Contents/MacOS/NoiseMac"
+lipo -verify_arch arm64 "$app/Contents/MacOS/NoiseMac"
 cp Assets/Info.plist "$app/Contents/Info.plist"
 iconset="$(mktemp -d)/Noise.iconset"
 mkdir -p "$iconset"

@@ -71,3 +71,44 @@ public struct MixPlan: Codable, Equatable, Sendable {
         return min(t,h)*rate + (r > 0 ? rate*x+(1-rate)*x*x/(2*r) : 0) + max(0,t-h-r)
     }
 }
+
+public extension MixPlan {
+    enum ConstraintError: LocalizedError {
+        case unknownDuration, pointOutsideDuration, crossesAnotherTransition, movesSourceMark
+        public var errorDescription: String? {
+            switch self {
+            case .unknownDuration: return "Espera a conocer la duración de ambos audios."
+            case .pointOutsideDuration: return "Hay puntos fuera de la nueva duración."
+            case .crossesAnotherTransition: return "Las marcas se cruzan con otra mezcla."
+            case .movesSourceMark: return "Esa duración movería el inicio de un audio o excedería sus límites."
+            }
+        }
+    }
+    /// Changing duration preserves source marks and the absolute second of each
+    /// internal automation point, exactly as the current web mix editor does.
+    func resized(to requested: Double, outDuration: Double, inDuration: Double,
+                 outgoingFloor: Double = 0, followingStart: Double = .infinity) throws -> MixPlan {
+        guard outDuration.isFinite, outDuration > 0, inDuration.isFinite, inDuration > 0 else { throw ConstraintError.unknownDuration }
+        let length = Self.clamp(requested, 1, 25)
+        if abs(length-duration) < 1e-6 { return self }
+        let before = window(outDuration: outDuration, inDuration: inDuration)
+        var next = self
+        next.duration = length
+        next.outOffset = outDuration-before.outStart-length*outRate
+        next.inOffset = before.inOffset
+        func resize(_ points: [MixPoint]) throws -> [MixPoint] {
+            try points.map { p in
+                if p.t == 0 || p.t == 1 { return p }
+                guard p.t * duration < length-0.00001 else { throw ConstraintError.pointOutsideDuration }
+                return MixPoint(t: (p.t*duration/length*1e6).rounded()/1e6, v: p.v)
+            }
+        }
+        next.outVolume = try resize(outVolume); next.inVolume = try resize(inVolume)
+        next.outBass = try resize(outBass); next.inBass = try resize(inBass)
+        let after = next.window(outDuration: outDuration, inDuration: inDuration)
+        guard after.outStart + 1e-5 >= outgoingFloor, next.incomingFloor(after) <= followingStart + 1e-5 else { throw ConstraintError.crossesAnotherTransition }
+        guard abs(after.duration-length) < 1e-5, abs(after.outStart-before.outStart) < 1e-5,
+              abs(after.inStart-before.inStart) < 1e-5, abs(after.inDelay-before.inDelay) < 1e-5 else { throw ConstraintError.movesSourceMark }
+        return next
+    }
+}

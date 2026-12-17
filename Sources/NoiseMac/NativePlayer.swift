@@ -19,6 +19,8 @@ final class NativePlayer: ObservableObject {
     @Published var volume: Double = 0.9 { didSet { player.volume = Float(max(0, min(1, volume))) } }
     var resolve: ((Track) async throws -> URL)?
     var onStarted: ((Track) -> Void)?
+    var onSnapshot: ((PlaybackSnapshot) -> Void)?
+    private var lastSnapshot = Date.distantPast
     private let player = AVPlayer()
     private var timer: Any?
     private var finished: NSObjectProtocol?
@@ -34,10 +36,11 @@ final class NativePlayer: ObservableObject {
         player.automaticallyWaitsToMinimizeStalling = true
         timer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.player.currentItem != nil else { return }
                 if time.seconds.isFinite { self.position = max(0, time.seconds) }
                 if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
                 self.publishNowPlaying()
+                self.saveSnapshot()
             }
         }
         statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
@@ -55,6 +58,23 @@ final class NativePlayer: ObservableObject {
         }
         setupRemoteCommands()
     }
+    func restore(_ saved: PlaybackSnapshot, tracks: [String: Track]) {
+        guard saved.trackIDs.indices.contains(saved.index), let song = tracks[saved.trackIDs[saved.index]] else { return }
+        generation = UUID(); clearItem()
+        let prefix = saved.trackIDs.prefix(saved.index).compactMap { tracks[$0] }
+        let suffix = saved.trackIDs.dropFirst(saved.index + 1).compactMap { tracks[$0] }
+        queue = prefix + [song] + suffix; index = prefix.count; track = song
+        position = max(0, min(song.duration, saved.position.isFinite ? saved.position : 0))
+        duration = song.duration; volume = saved.volume.isFinite ? max(0,min(1,saved.volume)) : 0.9
+        shuffle = saved.shuffle; repeatMode = RepeatMode(rawValue: saved.repeatMode) ?? .off
+        loading = false; wantsPlay = false; started = false; error = nil
+        publishNowPlaying()
+    }
+    func saveSnapshot(force: Bool = false) {
+        guard track != nil, position.isFinite, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
+        lastSnapshot = Date()
+        onSnapshot?(PlaybackSnapshot(trackIDs: queue.map(\.id), index: index, position: position, shuffle: shuffle, repeatMode: repeatMode.rawValue, volume: volume))
+    }
     func start(_ tracks: [Track], at id: String, play: Bool = true, offset: Double = 0) {
         guard let initial = tracks.firstIndex(where: { $0.id == id }) else { return }
         queue = tracks; index = initial
@@ -66,6 +86,7 @@ final class NativePlayer: ObservableObject {
         clearItem()
         track = song; position = max(0, offset); duration = song.duration
         wantsPlay = play; loading = true; error = nil; started = false
+        saveSnapshot(force: true)
         flight = Task { [weak self] in
             guard let self, let resolve = self.resolve else { return }
             do {
@@ -125,14 +146,14 @@ final class NativePlayer: ObservableObject {
             if duration > 0 && position >= duration - 0.1 { seek(0) }
             player.play()
         }
-        publishNowPlaying()
+        publishNowPlaying(); saveSnapshot(force: true)
     }
     func seek(_ seconds: Double) {
         guard seconds.isFinite, track != nil else { return }
         let value = max(0, min(duration > 0 ? duration : seconds, seconds))
         position = value
         player.seek(to: CMTime(seconds: value, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        publishNowPlaying()
+        publishNowPlaying(); saveSnapshot(force: true)
     }
     func previous() {
         if position > 3 { seek(0); return }
@@ -153,12 +174,12 @@ final class NativePlayer: ObservableObject {
     }
     func addNext(_ song: Track) {
         if track == nil { start([song], at: song.id); return }
-        queue.insert(song, at: min(index + 1, queue.count))
+        queue.insert(song, at: min(index + 1, queue.count)); saveSnapshot(force: true)
     }
-    func enqueue(_ song: Track) { if track == nil { start([song], at: song.id) } else { queue.append(song) } }
+    func enqueue(_ song: Track) { if track == nil { start([song], at: song.id) } else { queue.append(song); saveSnapshot(force: true) } }
     func remove(at offset: Int) {
         guard queue.indices.contains(offset), offset != index else { return }
-        queue.remove(at: offset); if offset < index { index -= 1 }
+        queue.remove(at: offset); if offset < index { index -= 1 }; saveSnapshot(force: true)
     }
     func jump(to offset: Int) { guard queue.indices.contains(offset) else { return }; index = offset; load(queue[index]) }
     func stop() {

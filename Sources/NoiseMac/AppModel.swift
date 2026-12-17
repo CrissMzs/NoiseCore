@@ -75,6 +75,9 @@ final class AppModel: ObservableObject {
     private var client: CloudClient?
     private(set) var store: OfflineStore
     private var byID: [String: Track] = [:]
+    private var downloadManifest: [Track] = []
+    private let imageMemory = NSCache<NSString, NSImage>()
+    private var imageJobs: [String: Task<NSImage?, Never>] = [:]
     private var generation = UUID()
     private var syncTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
@@ -89,15 +92,25 @@ final class AppModel: ObservableObject {
         store = OfflineStore(root: root.appendingPathComponent("guest"))
         theme = ThemeMode(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "light") ?? .light
         paletteID = UserDefaults.standard.string(forKey: "palette") ?? "lavender"
+        imageMemory.countLimit = 120
+        imageMemory.totalCostLimit = 64 * 1024 * 1024
         player.resolve = { [weak self] song in
             guard let self else { throw NoiseError.changedAccount }
             return try await self.resolveAudio(song)
         }
         player.onStarted = { [weak self] song in self?.recordRecent(song) }
+        player.onSnapshot = { [weak self] snapshot in
+            guard let self else { return }
+            try? self.store.write(snapshot, name: "playback")
+        }
     }
     var color: Color { (Palette.all.first(where: { $0.id == paletteID }) ?? Palette.all[0]).color }
     var library: LibrarySnapshot { journal.view }
-    var tracks: [Track] { account == nil ? local : catalog }
+    var tracks: [Track] {
+        if account == nil { return local }
+        let known = Set(catalog.map(\.id))
+        return catalog + downloadManifest.filter { !known.contains($0.id) && store.audio($0) != nil }
+    }
     var favorites: [Track] { library.favorites.compactMap { byID[$0] } }
     var playlists: [Playlist] {
         library.playlists.enumerated().sorted { a,b in
@@ -196,6 +209,8 @@ final class AppModel: ObservableObject {
         generation = UUID()
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil; lyricsTask?.cancel(); folderTask?.cancel()
         downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloading = []; lyrics = nil
+        imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
+        downloadManifest = []
         player.stop(); busy = false; scanningFolder = false
     }
     private func activate(_ member: Member, config: Deployment) {
@@ -207,10 +222,16 @@ final class AppModel: ObservableObject {
     }
     private func loadDisk() {
         do {
-            if account != nil { catalog = try store.read([Track].self, name: "catalog") ?? [] }
+            if account != nil {
+                catalog = try store.read([Track].self, name: "catalog") ?? []
+                downloadManifest = try store.read([Track].self, name: "download-manifest") ?? []
+            }
             journal = try store.read(LibraryJournal.self, name: "library") ?? LibraryJournal()
             recentIDs = try store.read([String].self, name: "recents") ?? []
             rebuildIndex()
+            if let saved = try store.read(PlaybackSnapshot.self, name: "playback") {
+                player.restore(saved, tracks: byID)
+            }
         } catch { notification = "No se pudo leer la copia local: " + error.localizedDescription }
     }
     private func rebuildIndex() {
@@ -227,12 +248,16 @@ final class AppModel: ObservableObject {
             defer { if generation == epoch { busy = false; loadTask = nil } }
             do {
                 _ = try await client.verifyMembership()
-                let remote = try await client.catalog { [weak self] count in
-                    await MainActor.run { if self?.generation == epoch { self?.syncStatus = "Catálogo · \(count) canciones" } }
+                let progressModel = self
+                let remote = try await client.catalog { count in
+                    await progressModel.reportCatalogProgress(count, epoch: epoch)
                 }
                 guard generation == epoch else { return }
                 try currentStore.write(remote.map { $0.withoutEphemeralCover() }, name: "catalog")
                 catalog = remote; rebuildIndex(); online = true
+                if player.track == nil, let saved = try? currentStore.read(PlaybackSnapshot.self, name: "playback") {
+                    player.restore(saved, tracks: byID)
+                }
                 syncStatus = journal.pending.isEmpty ? "En línea" : "Cambios pendientes"
             } catch {
                 guard generation == epoch, !Task.isCancelled else { return }
@@ -241,6 +266,9 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    private func reportCatalogProgress(_ count: Int, epoch: UUID) {
+        if generation == epoch { syncStatus = "Catálogo · \(count) canciones" }
+    }
     func isLiked(_ song: Track) -> Bool { library.favorites.contains(song.id) }
     func toggleFavorite(_ song: Track) { edit(LibraryOperation(.favorite, target: song.id, flag: !isLiked(song))) }
     func createPlaylist(_ name: String) {
@@ -248,7 +276,18 @@ final class AppModel: ObservableObject {
         guard !text.isEmpty else { return }
         edit(LibraryOperation(.createPlaylist, target: UUID().uuidString.lowercased(), text: String(text.prefix(120))))
     }
-    func edit(_ operation: LibraryOperation) {
+    func edit(_ proposed: LibraryOperation) {
+        var operation = proposed
+        if let p = playlist(operation.target) {
+            if operation.action == .visibility {
+                operation.created = max(operation.created.rounded(.down), (p.raw["visibilityUpdatedAt"].number ?? 0)+1)
+            } else if operation.action == .pin {
+                if operation.flag == true && playlists.filter({ $0.pinned && $0.id != p.id }).count >= 4 {
+                    notification = "Puedes fijar hasta cuatro playlists."; return
+                }
+                operation.created = max(operation.created.rounded(.down), (p.raw["libraryOrder"]["pinAt"].number ?? 0)+1)
+            }
+        }
         var updated = journal
         if account == nil { updated.base.apply(operation) } else { updated.pending.append(operation) }
         do {
@@ -291,11 +330,19 @@ final class AppModel: ObservableObject {
             let result = await LocalMusic.scan(folder)
             guard let self, generation == epoch, !Task.isCancelled, account == nil else { return }
             local = result; rebuildIndex(); scanningFolder = false
+            if player.track == nil, let saved = try? store.read(PlaybackSnapshot.self, name: "playback") {
+                player.restore(saved, tracks: byID)
+            }
             if result.isEmpty { notification = "No se encontraron audios compatibles en esta carpeta." }
         }
     }
     func clearFolder() { folderTask?.cancel(); player.stop(); scanningFolder = false; local = []; folderName = ""; rebuildIndex() }
-    func play(_ song: Track, in rows: [Track]) { player.start(rows, at: song.id) }
+    func play(_ song: Track, in rows: [Track]) {
+        if case .playlist(let id) = route, playlist(id)?.trackIDs.contains(song.id) == true {
+            edit(LibraryOperation(.played, target: id))
+        }
+        player.start(rows, at: song.id)
+    }
     func recordRecent(_ track: Track) {
         var next = recentIDs.filter { $0 != track.id }; next.insert(track.id, at: 0)
         recentIDs = Array(next.prefix(100)); try? store.write(recentIDs, name: "recents")
@@ -309,7 +356,12 @@ final class AppModel: ObservableObject {
     func toggleDownload(_ track: Track) {
         if downloading.contains(track.id) { downloadTasks[track.id]?.cancel(); return }
         if downloadIDs.contains(track.id) {
-            do { try store.removeAudio(track); downloadIDs.remove(track.id) }
+            do {
+                try store.removeAudio(track); downloadIDs.remove(track.id)
+                downloadManifest.removeAll { $0.id == track.id }
+                try store.write(downloadManifest, name: "download-manifest")
+                rebuildIndex()
+            }
             catch { notification = error.localizedDescription }
             return
         }
@@ -324,6 +376,9 @@ final class AppModel: ObservableObject {
                 _ = try await currentStore.download(track, url: url)
                 guard generation == epoch else { return }
                 downloadIDs.insert(track.id)
+                downloadManifest.removeAll { $0.id == track.id }
+                downloadManifest.append(track.withoutEphemeralCover())
+                try currentStore.write(downloadManifest, name: "download-manifest")
                 _ = await artwork(track)
             } catch {
                 guard generation == epoch, !Task.isCancelled else { return }
@@ -336,15 +391,29 @@ final class AppModel: ObservableObject {
            let bytes = Data(base64Encoded: String(cover[cover.index(after: comma)...])) { return NSImage(data: bytes) }
         guard let key = track.coverKey else { return nil }
         let currentStore = store, epoch = generation
-        if let cached = currentStore.artwork(key), let image = NSImage(contentsOf: cached) { return image }
-        guard let client else { return nil }
-        do {
-            let url = try await client.sign("r2:" + key)
-            try Task.checkCancellation()
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard generation == epoch, (response as? HTTPURLResponse)?.statusCode == 200, let image = NSImage(data: data) else { return nil }
-            _ = try? currentStore.cacheArtwork(data, key: key); return image
-        } catch { return nil }
+        if let image = imageMemory.object(forKey: key as NSString) { return image }
+        if let job = imageJobs[key] { return await job.value }
+        let job = Task<NSImage?, Never> { [weak self] in
+            guard let self else { return nil }
+            let image: NSImage?
+            if let cached = currentStore.artwork(key), let cachedImage = NSImage(contentsOf: cached) { image = cachedImage }
+            else if let client = self.client {
+                do {
+                    let data = try await client.artwork(key)
+                    try Task.checkCancellation()
+                    guard self.generation == epoch, let decoded = NSImage(data: data) else { return nil }
+                    _ = try? currentStore.cacheArtwork(data, key: key); image = decoded
+                } catch { return nil }
+            } else { return nil }
+            guard self.generation == epoch, let image else { return nil }
+            let cost = Int(min(16_000_000, max(1, image.size.width * image.size.height * 4)))
+            self.imageMemory.setObject(image, forKey: key as NSString, cost: cost)
+            return image
+        }
+        imageJobs[key] = job
+        let image = await job.value
+        if generation == epoch { imageJobs[key] = nil; return image }
+        return nil
     }
     func loadLyrics(for track: Track?) {
         lyricsTask?.cancel(); lyrics = nil; lyricsLoading = false
