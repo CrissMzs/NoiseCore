@@ -61,10 +61,10 @@ struct AudioSettingsPanel:View {
     private func edit(_ update:(inout NativeAudioPreferences)->Void){
         var next=prefs;update(&next);player.audioPreferences=next.normalized
     }
-    private func slider(_ label:String,unit:String,value:Double,range:ClosedRange<Double>,step:Double,set:@escaping(Double)->Void)->some View{
+    private func slider(_ label:String,unit:String,value:Double,range:ClosedRange<Double>,step:Double,set:@escaping @MainActor @Sendable(Double)->Void)->some View{
         HStack(spacing:8){
             Text(label).font(.callout).frame(width:120,alignment:.leading)
-            Slider(value:Binding(get:{value},set:set),in:range,step:step)
+            Slider(value:Binding(get:{value},set:{newValue in set(newValue)}),in:range,step:step)
             Text(String(format:step>=1 ? "%.0f %@":"%.1f %@",value,unit)).monospacedDigit().frame(width:76,alignment:.trailing)
         }
     }
