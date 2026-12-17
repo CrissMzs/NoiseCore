@@ -20,9 +20,9 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Letras | Parcial | LRC, caché local, búsqueda Worker, scroll por tiempo. Falta palabra por palabra, kanji, roles y compartir. |
 | Portada animada | Pendiente | AVPlayer/Metal y sincronización con audio, renovación de caché. |
 | Nøise Moments / Connections / Universe | Pendiente | Port completo de visualizaciones y gestos. |
-| ADN | Parcial | Pesos, decaimiento, normalización y afinidad desde estadísticas existentes para Blend. Falta captura de escuchas nativas y administración. |
+| ADN | Parcial | Pesos, decaimiento, normalización y afinidad desde estadísticas existentes para Blend. Captura nativa por escucha efectiva y sincronización del diario; falta administración y QA. |
 | Flow, DJ, autoplay | Pendiente | Migrar algoritmos y reglas de PWA; no se muestran simulaciones. |
-| Wrapped / Sessions / Capsule | Pendiente | Estadísticas R2, sesión local, mapas de calor e historias. |
+| Wrapped / Sessions / Capsule | Parcial | Estadísticas R2 y sesiones locales desde las 20:00, panel de actividad; faltan historias, mapas de calor y Capsule. |
 | Amigos y chat | Parcial | Directorio y código, añadir/eliminar, mensajes, historial y reconexión por inbox privado; aún sin QA con dos cuentas. |
 | Blend | Parcial | Consentimiento bilateral en RPC existente, IDs candidatos, playlist privada sin duplicados; falta probar con dos cuentas y portar animación completa. |
 | Perfiles sociales | Pendiente | Actividad, perfiles públicos y notificaciones globales. |

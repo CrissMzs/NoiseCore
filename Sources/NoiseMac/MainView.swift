@@ -77,7 +77,7 @@ struct MainView: View {
             nav(.search, icon: "magnifyingglass", title: "Buscar música")
             nav(.home, icon: "house", title: "Inicio")
             nav(.library, icon: "square.stack", title: "Biblioteca")
-            if model.account != nil { nav(.friends, icon: "person.2", title: "Amigos") }
+            if model.account != nil { nav(.friends, icon: "person.2", title: "Amigos");nav(.wrapped,icon:"chart.bar.xaxis",title:"Estadísticas") }
             smallLabel("BIBLIOTECA").padding(.top, 20)
             nav(.favorites, icon: "heart", title: "Favoritas")
             nav(.downloads, icon: "arrow.down.circle", title: "Descargadas")
@@ -171,6 +171,8 @@ struct MainView: View {
             } else { EmptyMessage(icon: "music.note.list", title: "Playlist no disponible", detail: "Es posible que haya sido eliminada en otro dispositivo.") }
         case .queue: QueueView(model: model, player: model.player)
         case .friends: FriendsPage(model: model)
+        case .wrapped: ListeningStatsView(model:model)
+        case .session(let id): ListeningSessionView(model:model,id:id)
         case .chat(let peer, let name): ChatPageView(model: model, peer: peer, name: name).id(peer)
         }
     }
@@ -274,6 +276,7 @@ struct MainView: View {
     private var libraryPage: some View {
         VStack(alignment: .leading, spacing: 20) {
             heading("Biblioteca", "Tu espacio musical")
+            if model.account != nil{SessionStrip(model:model)}
             Button { model.navigate(.favorites) } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 7) {

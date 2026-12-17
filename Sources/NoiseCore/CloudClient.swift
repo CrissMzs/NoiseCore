@@ -372,3 +372,13 @@ public extension CloudClient {
         return try BlendState(result)
     }
 }
+
+public extension CloudClient {
+    func syncListeningStats(version:String?,rows:[ListeningStat],expectedUID:String) async throws -> (version:String?,snapshot:[ListeningStat]?) {
+        guard session?.user.id==expectedUID,rows.count<=250 else{throw NoiseError.changedAccount}
+        let value=try await authorized(path:"/personal-stats",worker:true,method:"POST",body:.object([
+            "version":version.map(JSONValue.string) ?? .null,"rows":.array(rows.map(\.raw))]))
+        guard value.object?.keys.contains("version")==true else{throw NoiseError.invalidResponse}
+        return (value["version"].string,value["snapshot"].array?.compactMap(ListeningStat.init(raw:)))
+    }
+}

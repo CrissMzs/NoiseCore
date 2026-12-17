@@ -4,7 +4,7 @@ import AVFoundation
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String)
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String)
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -18,6 +18,8 @@ enum Route: Hashable {
         case .playlist: return "Playlist"
         case .queue: return "Cola"
         case .friends: return "Amigos"
+        case .wrapped:return "Estadísticas"
+        case .session:return "Nøise Session"
         case .chat: return "Chat"
         }
     }
@@ -50,6 +52,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var catalog: [Track] = []
     @Published private(set) var local: [Track] = []
     @Published private(set) var journal = LibraryJournal()
+    @Published private(set) var listening=ListeningJournal()
+    @Published private(set) var sessions=ListeningSessions()
+    @Published private(set) var statsStatus="Local"
+    private var listenTracker=ListeningTracker()
+    private var statsTask:Task<Void,Never>?
     @Published private(set) var account: Member?
     @Published private(set) var config: Deployment?
     @Published private(set) var downloadIDs = Set<String>()
@@ -104,6 +111,15 @@ final class AppModel: ObservableObject {
         player.mixPlanProvider={[weak self] id,rows,index,next in self?.mixPlan(id:id,rows:rows,index:index,next:next)}
         player.onAudioPreferencesChanged={[weak self] prefs in
             guard let self else{return};try? self.store.write(prefs,name:"audio-preferences")
+        }
+        player.onListenSample={[weak self] track,entry,position,duration,rate,local in
+            guard let self,self.account != nil,!track.isLocal else{return}
+            let deltas=self.listenTracker.sample(track:track,entry:entry,position:position,duration:duration,rate:rate,local:local,clock:ProcessInfo.processInfo.systemUptime)
+            self.recordListening(deltas)
+        }
+        player.onListenBoundary={[weak self] reason in
+            guard let self else{return}
+            let deltas=self.listenTracker.boundary(reason);self.recordListening(deltas)
         }
         player.onStarted = { [weak self] song in self?.recordRecent(song) }
         player.onSnapshot = { [weak self] snapshot in
@@ -171,7 +187,7 @@ final class AppModel: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(300))
                 if Task.isCancelled { break }
-                if let self, self.account != nil { self.sync() }
+                if let self, self.account != nil { self.sync();self.syncStats() }
             }
         }
     }
@@ -215,11 +231,11 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         generation = UUID()
-        loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil; lyricsTask?.cancel(); folderTask?.cancel()
+        loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil; lyricsTask?.cancel(); folderTask?.cancel()
         downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloading = []; lyrics = nil
         imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
         downloadManifest = []
-        player.stop(); busy = false; scanningFolder = false
+        player.stop();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
     }
     private func activate(_ member: Member, config: Deployment) {
         account = member
@@ -235,6 +251,9 @@ final class AppModel: ObservableObject {
                 downloadManifest = try store.read([Track].self, name: "download-manifest") ?? []
             }
             journal = try store.read(LibraryJournal.self, name: "library") ?? LibraryJournal()
+            listening=try store.read(ListeningJournal.self,name:"listening") ?? ListeningJournal()
+            sessions=try store.read(ListeningSessions.self,name:"sessions") ?? ListeningSessions()
+            try store.write(listening,name:"listening")
             recentIDs = try store.read([String].self, name: "recents") ?? []
             player.audioPreferences=(try store.read(NativeAudioPreferences.self,name:"audio-preferences") ?? NativeAudioPreferences()).normalized
             rebuildIndex()
@@ -251,7 +270,7 @@ final class AppModel: ObservableObject {
         guard account != nil, let client, loadTask == nil else { return }
         let epoch = generation, currentStore = store
         busy = true
-        sync()
+        sync();syncStats()
         loadTask = Task { [weak self] in
             guard let self else { return }
             defer { if generation == epoch { busy = false; loadTask = nil } }
@@ -279,7 +298,14 @@ final class AppModel: ObservableObject {
         if generation == epoch { syncStatus = "Catálogo · \(count) canciones" }
     }
     func isLiked(_ song: Track) -> Bool { library.favorites.contains(song.id) }
-    func toggleFavorite(_ song: Track) { edit(LibraryOperation(.favorite, target: song.id, flag: !isLiked(song))) }
+    func toggleFavorite(_ song: Track) {
+        let removed=isLiked(song)
+        edit(LibraryOperation(.favorite,target:song.id,flag:!removed))
+        if removed,!isLiked(song),account != nil,!song.isLocal {
+            let d=ListeningDelta(track:song,day:ListeningDay.key(Date()),seconds:0,local:false,plays:0,loopMax:0,decision:.removedLikes,entry:UUID(),at:Date())
+            recordListening([d])
+        }
+    }
     func createPlaylist(_ name: String) {
         let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -329,6 +355,42 @@ final class AppModel: ObservableObject {
                 guard generation == epoch, !Task.isCancelled else { return }
                 online = false
                 syncStatus = journal.pending.isEmpty ? "Biblioteca local" : "Cambios pendientes · sin sincronizar"
+            }
+        }
+    }
+    private func recordListening(_ deltas:[ListeningDelta]){
+        guard account != nil,!deltas.isEmpty else{return}
+        var stats=listening,localSessions=sessions
+        for delta in deltas where !delta.track.isLocal{stats.record(delta);localSessions.record(delta)}
+        do{
+            try store.write(stats,name:"listening");listening=stats
+            try store.write(localSessions,name:"sessions");sessions=localSessions
+            statsStatus="Cambios pendientes"
+        }catch{notification="No se pudieron guardar las estadísticas locales."}
+    }
+    func flushListening(){let deltas=listenTracker.flush();recordListening(deltas)}
+    func syncStats(){
+        guard let client,let uid=account?.id,statsTask==nil else{return}
+        let epoch=generation,currentStore=store
+        statsTask=Task{[weak self] in
+            guard let self else{return}
+            defer{if generation==epoch{statsTask=nil}}
+            do{
+                statsStatus="Sincronizando"
+                for _ in 0..<20{
+                    let sent=listening.patch,version=listening.version
+                    let answer=try await client.syncListeningStats(version:version,rows:sent,expectedUID:uid)
+                    guard generation==epoch,account?.id==uid,!Task.isCancelled else{return}
+                    var updated=listening
+                    if let snapshot=answer.snapshot{updated.integrate(snapshot:snapshot,version:answer.version)}
+                    else{updated.acknowledge(sent:sent,version:answer.version)}
+                    try currentStore.write(updated,name:"listening");listening=updated
+                    if listening.dirty.isEmpty || (answer.snapshot==nil && sent.count<250){break}
+                }
+                statsStatus=listening.dirty.isEmpty ? "Sincronizado":"Cambios pendientes"
+            }catch{
+                guard generation==epoch,!Task.isCancelled else{return}
+                statsStatus="Estadísticas locales · sin sincronizar"
             }
         }
     }

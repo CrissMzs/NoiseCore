@@ -11,7 +11,7 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | 06 · Descargas offline y calidad | app.js, playback-source.js, large-audio.js | Parcial; cola, calidad, descarga en colección pendientes |
 | 07 · Letras y portada animada, player completo | app.js, player-sheet.js, player-132.css | Parcial (LRC) |
 | 08 · Amigos, perfiles, chat y Blend | social.js, social-chat.js, noise-blend.js | Parcial 0.3–0.4 |
-| 09 · Estadísticas, ADN, Wrapped, Sessions, Capsule | music-discovery.js, monthly-wrapped.js, listening-sessions.js | ADN lectura parcial 0.4; captura pendiente |
+| 09 · Estadísticas, ADN, Wrapped, Sessions, Capsule | music-discovery.js, monthly-wrapped.js, listening-sessions.js | 0.7: captura, diario CAS, panel de actividad y Sessions locales; Wrapped/Capsule/admin pendientes |
 | 10 · Flow, DJ, reproducir a continuación, Data | music-discovery.js, dj-session.js, app.js | Pendiente |
 | 11 · Connections, Universe, Moments, Car Mode | app.js, visualizadores, player-132.css | Pendiente |
 | 12 · Share, Party, control remoto, compartir canciones | app.js, servicios Realtime y Worker | Pendiente |
@@ -26,3 +26,4 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.4.0: ADN y Blend, 21 pruebas macOS superadas.
 - 0.5.0: interfaz y edición de Mix Mode, persistencia por pareja, formas de onda reales y previsualización PCM; pendiente transporte continuo.
 - 0.6.0: transporte PCM, mapeo por frames, continuidad de fase y EQ para archivos; AVPlayer como ruta alternativa.
+- 0.7.0: estadísticas, captura de ADN, CAS por dispositivo y Sessions locales.

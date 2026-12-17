@@ -31,6 +31,11 @@ final class NativePlayer: ObservableObject {
     var onAudioPreferencesChanged:((NativeAudioPreferences)->Void)?
     var resolve: ((Track) async throws -> URL)?
     var onStarted: ((Track) -> Void)?
+    var onListenSample:((Track,UUID,Double,Double,Double,Bool)->Void)?
+    var onListenBoundary:((ListenBoundary)->Void)?
+    private var listenEntry=UUID()
+    private var seeking=false
+    private var currentLocal=false
     var onSnapshot: ((PlaybackSnapshot) -> Void)?
     private var lastSnapshot = Date.distantPast
     private let player = AVPlayer()
@@ -54,6 +59,9 @@ final class NativePlayer: ObservableObject {
                 guard let self,!self.usingPCM,self.player.currentItem != nil else { return }
                 if time.seconds.isFinite { self.position = max(0, time.seconds) }
                 if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
+                if self.playing,!self.seeking,let song=self.track{
+                    self.onListenSample?(song,self.listenEntry,self.position,self.duration,1,self.currentLocal)
+                }
                 self.publishNowPlaying()
                 self.saveSnapshot()
             }
@@ -61,7 +69,9 @@ final class NativePlayer: ObservableObject {
         statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self,!self.usingPCM else { return }
+                let wasPlaying=self.playing
                 self.playing = self.player.timeControlStatus == .playing
+                if wasPlaying && !self.playing {self.onListenBoundary?(.pause)}
                 if self.player.currentItem != nil {
                     self.loading = self.wantsPlay && self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
                 }
@@ -76,7 +86,7 @@ final class NativePlayer: ObservableObject {
         pcm.onEnd = {[weak self] in self?.advance(automatic:true)}
         pcm.onError = {[weak self] _ in
             guard let self,self.usingPCM,let song=self.track else{return}
-            self.load(song,offset:self.position,play:self.wantsPlay,preferPCM:false)
+            self.load(song,offset:self.position,play:self.wantsPlay,preferPCM:false,continuation:true)
         }
         setupRemoteCommands()
     }
@@ -102,7 +112,9 @@ final class NativePlayer: ObservableObject {
         queue = tracks; index = initial;self.originPlaylist=originPlaylist
         load(tracks[initial], offset: offset, play: play)
     }
-    func load(_ song: Track, offset: Double = 0, play: Bool = true, preferPCM:Bool=true) {
+    func load(_ song: Track, offset: Double = 0, play: Bool = true, preferPCM:Bool=true,continuation:Bool=false) {
+        onListenBoundary?(continuation ? .seek:.switchTrack)
+        if !continuation{listenEntry=UUID()}
         flight?.cancel()
         let epoch = UUID(); generation = epoch
         clearItem()
@@ -116,6 +128,7 @@ final class NativePlayer: ObservableObject {
                 let url = try await resolve(song)
                 try Task.checkCancellation()
                 guard generation == epoch else { return }
+                currentLocal=url.isFileURL
                 if preferPCM,url.isFileURL {
                     usingPCM=true;resolvedLocal=url
                     do {
@@ -144,6 +157,7 @@ final class NativePlayer: ObservableObject {
                         case .failed:
                             self.wantsPlay = false; self.loading = false; self.playing = false
                             self.error = item.error?.localizedDescription ?? "No se pudo reproducir el audio."
+                            self.onListenBoundary?(.failure)
                         default: break
                         }
                     }
@@ -164,12 +178,12 @@ final class NativePlayer: ObservableObject {
                 // A previous request must never replace the newly selected item.
             } catch {
                 guard generation == epoch else { return }
-                self.error = error.localizedDescription; loading = false; wantsPlay = false
+                self.error = error.localizedDescription; loading = false; wantsPlay = false;onListenBoundary?(.failure)
             }
         }
     }
     private func clearItem() {
-        usingPCM=false;pcm.stop();resolvedLocal=nil;audibleSegment=nil
+        usingPCM=false;pcm.stop();resolvedLocal=nil;audibleSegment=nil;seeking=false;currentLocal=false
         player.pause(); playing = false; itemObservation?.invalidate(); itemObservation = nil
         if let finished { NotificationCenter.default.removeObserver(finished) }; finished = nil
         player.replaceCurrentItem(with: nil)
@@ -177,6 +191,7 @@ final class NativePlayer: ObservableObject {
     func pauseForPreview() { if wantsPlay { toggle() } }
     func toggle() {
         guard let track else { return }
+        if wantsPlay {onListenBoundary?(.pause)}
         if usingPCM,pcm.active {
             wantsPlay.toggle();pcm.setPlaying(wantsPlay);playing=pcm.playing;loading=false
         } else if wantsPlay {
@@ -195,11 +210,15 @@ final class NativePlayer: ObservableObject {
     func seek(_ seconds: Double) {
         guard seconds.isFinite, track != nil else { return }
         let value = max(0, min(duration > 0 ? duration : seconds, seconds))
-        position = value
+        onListenBoundary?(.seek);position = value
         if usingPCM,let track {
-            load(track,offset:value,play:wantsPlay);return
+            load(track,offset:value,play:wantsPlay,continuation:true);return
         }
-        player.seek(to: CMTime(seconds: value, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        seeking=true
+        let epoch=generation
+        player.seek(to: CMTime(seconds: value, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero){[weak self] _ in
+            Task{@MainActor in if let self,self.generation==epoch{self.seeking=false;self.onListenBoundary?(.seek)}}
+        }
         publishNowPlaying(); saveSnapshot(force: true)
     }
     func previous() {
@@ -210,7 +229,8 @@ final class NativePlayer: ObservableObject {
     func next() { advance(automatic: false) }
     private func advance(automatic: Bool) {
         guard !queue.isEmpty else { return }
-        if repeatMode == .one, automatic { if usingPCM{load(queue[index]);return};seek(0); wantsPlay = true; player.play(); return }
+        if automatic{onListenBoundary?(.ended)}
+        if repeatMode == .one, automatic {load(queue[index]);return}
         if shuffle, queue.count > 1 {
             let candidates = queue.indices.filter { $0 != index }
             if let next = candidates.randomElement() { index = next; load(queue[index]); return }
@@ -225,17 +245,19 @@ final class NativePlayer: ObservableObject {
         guard usingPCM,queue.indices.contains(value.index) else{return}
         let changed=audibleSegment != value.segment
         if changed {
+            if audibleSegment != nil {onListenBoundary?(.switchTrack);listenEntry=UUID()}
             audibleSegment=value.segment;index=value.index;track=queue[index];started=false
         }
         self.position=value.seconds;self.duration=value.duration;self.playing=playing;self.loading=loading && wantsPlay
         if playing,!started,let track{started=true;onStarted?(track)}
+        if playing,let track{onListenSample?(track,listenEntry,value.seconds,value.duration,value.rate,true)}
         publishNowPlaying();saveSnapshot(force:changed)
         if changed{updateLookahead(resetCommitted:false)}
     }
     private func updateLookahead(resetCommitted:Bool) {
         guard usingPCM,pcm.active,queue.indices.contains(index) else{return}
         if resetCommitted,pcm.hasCommittedNext,let track {
-            load(track,offset:position,play:wantsPlay);return
+            load(track,offset:position,play:wantsPlay,continuation:true);return
         }
         guard !pcm.hasCommittedNext else{return}
         // Avoid choosing an arbitrary shuffle successor ahead of its actual
@@ -263,10 +285,11 @@ final class NativePlayer: ObservableObject {
     func enqueue(_ song: Track) { if track == nil { start([song], at: song.id) } else { queue.append(song); updateLookahead(resetCommitted:true);saveSnapshot(force: true) } }
     func remove(at offset: Int) {
         guard queue.indices.contains(offset), offset != index else { return }
-        queue.remove(at: offset); if offset < index { index -= 1; if usingPCM,let track{load(track,offset:position,play:wantsPlay); return} };updateLookahead(resetCommitted:true);saveSnapshot(force: true)
+        queue.remove(at: offset); if offset < index { index -= 1; if usingPCM,let track{load(track,offset:position,play:wantsPlay,continuation:true); return} };updateLookahead(resetCommitted:true);saveSnapshot(force: true)
     }
     func jump(to offset: Int) { guard queue.indices.contains(offset) else { return }; index = offset; load(queue[index]) }
     func stop() {
+        onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
         track = nil; queue = []; originPlaylist=nil;index = 0; duration = 0; position = 0; loading = false; error = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil

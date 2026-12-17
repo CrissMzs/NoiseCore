@@ -90,3 +90,13 @@ transición no está preparada a tiempo, no se retrocede en el audio ni se
 espera a la red. El modo AVPlayer continúa disponible para streams y
 decodificadores incompatibles. Falta validar latencia, conexión a dispositivos,
 precarga remota y continuidad audible en hardware.
+
+
+## Estadísticas 0.7
+ListeningTracker contabiliza avance de tiempo real acotado por reloj monotónico,
+y usa la unión de intervalos fuente para determinar la cobertura de escucha.
+Seeking, buffering y pausas invalidan la muestra previa. El diario por cuenta
+mantiene un identificador de dispositivo y contadores acumulativos; el Worker
+recibe lotes de hasta 250 filas con versión CAS. La conciliación por máximos
+no reenvía las filas de otros dispositivos ni elimina cambios concurrentes.
+Nøise Sessions se guardan en otro archivo local y no se suben.
