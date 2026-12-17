@@ -91,15 +91,15 @@ struct OfflineSettingsPanel:View{
     var body:some View{
         VStack(alignment:.leading,spacing:12){
             Text("Descargas y calidad").font(.headline)
-            Picker("Calidad de descarga",selection:binding(\\.downloadQuality)){
+            Picker("Calidad de descarga",selection:binding(\.downloadQuality)){
                 ForEach(AudioQuality.allCases){Text($0.label).tag($0)}
             }
-            Picker("Calidad de streaming",selection:binding(\\.streamQuality)){
+            Picker("Calidad de streaming",selection:binding(\.streamQuality)){
                 ForEach(AudioQuality.allCases){Text($0.label).tag($0)}
             }
-            Toggle("Procesos de bajo consumo",isOn:binding(\\.lowConsumption))
+            Toggle("Procesos de bajo consumo",isOn:binding(\.lowConsumption))
             Text("Máximo de \(model.offlinePrefs.concurrency) descargas simultáneas. Los archivos locales siempre tienen prioridad.").font(.caption).foregroundStyle(.secondary)
-            Toggle("Modo sin conexión",isOn:binding(\\.offlineOnly))
+            Toggle("Modo sin conexión",isOn:binding(\.offlineOnly))
         }
     }
     private func binding<Value>(_ key:WritableKeyPath<OfflinePreferences,Value>)->Binding<Value>{
