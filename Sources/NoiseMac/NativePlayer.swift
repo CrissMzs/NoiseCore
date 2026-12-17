@@ -135,6 +135,7 @@ final class NativePlayer: ObservableObject {
         if let finished { NotificationCenter.default.removeObserver(finished) }; finished = nil
         player.replaceCurrentItem(with: nil)
     }
+    func pauseForPreview() { if wantsPlay { toggle() } }
     func toggle() {
         guard let track else { return }
         if wantsPlay {

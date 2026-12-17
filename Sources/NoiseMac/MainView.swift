@@ -159,7 +159,15 @@ struct MainView: View {
                         Button("Eliminar", role: .destructive) { deleteID = id; showDelete = true }
                     } label: { Image(systemName: "ellipsis.circle").font(.title2) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 }
-                TrackList(model: model, tracks: rows, playlistID: id)
+                HStack {
+                    Button {
+                        model.edit(LibraryOperation(.mixEnabled,target:id,flag:!playlist.mix.enabled))
+                    } label: { Label("Mezclas",systemImage: "record.circle").foregroundStyle(playlist.mix.enabled ? model.color : .secondary) }
+                        .buttonStyle(.bordered)
+                    Spacer()
+                }
+                if playlist.mix.enabled {MixTrackList(model:model,playlist:playlist,rows:rows)}
+                else{TrackList(model: model, tracks: rows, playlistID: id)}
             } else { EmptyMessage(icon: "music.note.list", title: "Playlist no disponible", detail: "Es posible que haya sido eliminada en otro dispositivo.") }
         case .queue: QueueView(model: model, player: model.player)
         case .friends: FriendsPage(model: model)

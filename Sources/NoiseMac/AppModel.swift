@@ -350,9 +350,12 @@ final class AppModel: ObservableObject {
         var next = recentIDs.filter { $0 != track.id }; next.insert(track.id, at: 0)
         recentIDs = Array(next.prefix(100)); try? store.write(recentIDs, name: "recents")
     }
+    func localAudio(_ track:Track)->URL? {
+        if let path=track.localPath,FileManager.default.fileExists(atPath:path){return URL(fileURLWithPath:path)}
+        return store.audio(track)
+    }
     private func resolveAudio(_ track: Track) async throws -> URL {
-        if let path = track.localPath, FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
-        if let file = store.audio(track) { return file }
+        if let file=localAudio(track){return file}
         guard let client, let source = track.source else { throw NoiseError.missingAudio }
         return try await client.sign(source)
     }

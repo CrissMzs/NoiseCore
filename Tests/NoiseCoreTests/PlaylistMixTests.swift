@@ -1,0 +1,48 @@
+import XCTest
+@testable import NoiseCore
+
+final class PlaylistMixTests:XCTestCase {
+    func testPairKeyAndLosslessMixJournal() throws {
+        let from="a/b", to="b", third="c", key=PlaylistMix.key(from,to)
+        XCTAssertEqual(key,"[\"a/b\",\"b\"]")
+        let second=PlaylistMix.key(to,third)
+        let raw:JSONValue = .object(["id":.string("p"),"name":.string("Playlist"),"tracks":.array([.string(from),.string(to),.string(third)]),"extra":.string("preserve"),"mix":.object(["enabled":.bool(false),"pairs":.object([second:MixPlan().raw])])])
+        var snap=LibrarySnapshot(raw:.object(["playlists":.array([raw]),"favorites":.array([])]))
+        var plan=MixPlan();plan.duration=12
+        snap.apply(LibraryOperation(.mixEnabled,target:"p",flag:true))
+        snap.apply(LibraryOperation(.mixPair,target:"p",text:key,mixPlan:plan))
+        let edited=try XCTUnwrap(snap.playlists.first)
+        XCTAssertTrue(edited.mix.enabled)
+        XCTAssertEqual(edited.mix.pairs[key]?.duration,12)
+        XCTAssertNotNil(edited.mix.pairs[second])
+        XCTAssertEqual(edited.raw["extra"].string,"preserve")
+        snap.apply(LibraryOperation(.removeTrack,target:"p",text:from))
+        XCTAssertNil(snap.playlists.first?.mix.pairs[key])
+        XCTAssertNotNil(snap.playlists.first?.mix.pairs[second])
+        snap.apply(LibraryOperation(.removeMixPair,target:"p",text:second))
+        XCTAssertTrue(snap.playlists.first?.mix.pairs.isEmpty==true)
+    }
+    func testCurvePointEditCopyAndLimits() {
+        var plan=MixPlan()
+        XCTAssertTrue(plan.setPoint(.outVolume,time:0.4,value:0.25))
+        XCTAssertTrue(plan.setPoint(.outVolume,time:0.5,value:0.3,old:0.4))
+        XCTAssertFalse(plan.outVolume.contains{$0.t==0.4})
+        plan.copyVolumeToBass(outgoing:true)
+        XCTAssertEqual(plan.outBass.first?.v,0)
+        XCTAssertEqual(plan.outBass.last?.v,0)
+        XCTAssertEqual(plan.outBass[1].v,-12.6,accuracy:0.000001)
+        for i in 1...30{_ = plan.setPoint(.inVolume,time:Double(i)/31,value:0.3)}
+        XCTAssertEqual(plan.inVolume.count,24)
+        plan.clearInterior(.inVolume);XCTAssertEqual(plan.inVolume.count,2)
+    }
+    func testChainAndTimeLabels() throws {
+        var m=MixPlan()
+        m.duration=10;m.outOffset=95;m.inOffset=20
+        let p=try m.constrained(outDuration:180,inDuration:160,outgoingFloor:100,followingStart:25)
+        XCTAssertGreaterThanOrEqual(p.window(outDuration:180,inDuration:160).outStart,100)
+        XCTAssertLessThanOrEqual(p.incomingFloor(p.window(outDuration:180,inDuration:160)),25.00001)
+        XCTAssertEqual(MixPlan.parseTime("2:32.25"),152.25)
+        XCTAssertNil(MixPlan.parseTime("1:60"))
+        XCTAssertEqual(MixPlan.label(152.25),"2:32.25")
+    }
+}

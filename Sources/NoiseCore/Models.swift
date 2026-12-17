@@ -126,7 +126,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
                 list.append(.object(fields))
             }
             object["playlists"] = .array(list)
-        case .renamePlaylist, .addTrack, .removeTrack, .visibility, .pin, .played:
+        case .renamePlaylist, .addTrack, .removeTrack, .visibility, .pin, .played, .mixEnabled, .mixPair, .removeMixPair:
             object["playlists"] = .array(playlists.map { p in
                 guard p.id == operation.target else { return p.raw }
                 var fields = p.raw.object ?? [:]
@@ -152,11 +152,21 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
                         }
                     }
                     fields["libraryOrder"] = .object(order)
+                } else if operation.action == .mixEnabled || operation.action == .mixPair || operation.action == .removeMixPair {
+                    var mix = p.mix
+                    if operation.action == .mixEnabled { mix.enabled = operation.flag == true }
+                    else if let key=operation.text,let ids=PlaylistMix.ids(key),ids.allSatisfy({p.trackIDs.contains($0)}) {
+                        let canonical=PlaylistMix.key(ids[0],ids[1])
+                        if operation.action == .removeMixPair {mix.pairs.removeValue(forKey:canonical)}
+                        else if let plan=operation.mixPlan, mix.pairs.count<1000 || mix.pairs[canonical] != nil { mix.pairs[canonical]=MixPlan(plan.raw) }
+                    }
+                    fields["mix"]=mix.raw
                 } else if let id = operation.text {
                     var ids = p.trackIDs
                     if operation.action == .addTrack, !ids.contains(id), ids.count < 999 { ids.append(id) }
                     if operation.action == .removeTrack { ids.removeAll { $0 == id } }
                     fields["tracks"] = .array(ids.map(JSONValue.string))
+                    if fields["mix"] != nil {fields["mix"]=PlaylistMix(raw:p.raw["mix"],tracks:ids).raw}
                 }
                 return .object(fields)
             })
@@ -169,14 +179,15 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     }
 }
 public struct LibraryOperation: Codable, Equatable, Identifiable, Sendable {
-    public enum Action: String, Codable, Sendable { case favorite, createPlaylist, createBlend, renamePlaylist, deletePlaylist, addTrack, removeTrack, visibility, pin, played }
+    public enum Action: String, Codable, Sendable { case favorite, createPlaylist, createBlend, renamePlaylist, deletePlaylist, addTrack, removeTrack, visibility, pin, played, mixEnabled, mixPair, removeMixPair }
     public var id = UUID()
     public var action: Action; public var target: String
     public var text: String?; public var flag: Bool?
     public var trackIDs: [String]?
+    public var mixPlan: MixPlan?
     public var created: Double
-    public init(_ action: Action, target: String, text: String? = nil, flag: Bool? = nil, trackIDs: [String]? = nil, created: Double = Date().timeIntervalSince1970 * 1000) {
-        self.action = action; self.target = target; self.text = text; self.flag = flag; self.trackIDs = trackIDs; self.created = created
+    public init(_ action: Action, target: String, text: String? = nil, flag: Bool? = nil, trackIDs: [String]? = nil, mixPlan: MixPlan? = nil, created: Double = Date().timeIntervalSince1970 * 1000) {
+        self.action = action; self.target = target; self.text = text; self.flag = flag; self.trackIDs = trackIDs; self.mixPlan = mixPlan; self.created = created
     }
 }
 public struct VersionedLibrary: Sendable {

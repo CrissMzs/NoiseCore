@@ -1,0 +1,27 @@
+# Migración por bloques · referencia 4.2.12
+Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c), exclusivamente SwiftUI/AppKit/AVFoundation. No se cambia la PWA ni su infraestructura. Una casilla de «portado» indica que hay código conectado, **no** que se ha verificado la paridad 1:1. Solo se marca «validado» al comparar comportamiento y resultados con la PWA en un Mac y una cuenta real.
+
+| Bloque | Referencia web | Estado nativo |
+|---|---|---|
+| 01 · Cuenta, inicio de sesión, catálogo, caché | config.js, cloud.js, library-sync.js | Portado inicial 0.1–0.2; QA pendiente |
+| 02 · Biblioteca, playlists, búsquedas, álbum y artista | app.js, library-index.js, playlist-visibility.js | Parcial 0.1–0.2; QA pendiente |
+| 03 · Player, cola, controles del sistema | player.js, playback-source.js, player-sheet.js | Portado básico 0.1–0.2; falta audio avanzado |
+| 04 · Mix Mode: modelo, editor, persistencia y audio | playlist-mix.js, mix-editor.js, player.js | 0.5: editor, persistencia y preview local portados; transporte y QA pendientes |
+| 05 · Audio: transporte PCM, reproducción continua, crossfade, EQ, K, normalización | player.js, audio-preferences.js, equalizer.js, audio-processing.js | En curso |
+| 06 · Descargas offline y calidad | app.js, playback-source.js, large-audio.js | Parcial; cola, calidad, descarga en colección pendientes |
+| 07 · Letras y portada animada, player completo | app.js, player-sheet.js, player-132.css | Parcial (LRC) |
+| 08 · Amigos, perfiles, chat y Blend | social.js, social-chat.js, noise-blend.js | Parcial 0.3–0.4 |
+| 09 · Estadísticas, ADN, Wrapped, Sessions, Capsule | music-discovery.js, monthly-wrapped.js, listening-sessions.js | ADN lectura parcial 0.4; captura pendiente |
+| 10 · Flow, DJ, reproducir a continuación, Data | music-discovery.js, dj-session.js, app.js | Pendiente |
+| 11 · Connections, Universe, Moments, Car Mode | app.js, visualizadores, player-132.css | Pendiente |
+| 12 · Share, Party, control remoto, compartir canciones | app.js, servicios Realtime y Worker | Pendiente |
+| 13 · Tienda, importación autorizada, cola y moderación | app.js, Worker | Pendiente |
+| 14 · Ajustes, temas, Liquid Glass, idiomas, onboarding | app.js, appearance.css | Parcial |
+| 15 · Comparativa visual y funcional, hardware M2 y coexistencia | pruebas PWA y pruebas nativas | Pendiente |
+
+## Registro de entregas
+- 0.1.0: shell, cuenta, catálogo, reproducción AVPlayer, biblioteca y letras.
+- 0.2.0: cola persistente, pin/privacidad, modelo PCM y caché.
+- 0.3.0: directorio social y chat.
+- 0.4.0: ADN y Blend, 21 pruebas macOS superadas.
+- 0.5.0: interfaz y edición de Mix Mode, persistencia por pareja, formas de onda reales y previsualización PCM; pendiente transporte continuo.
