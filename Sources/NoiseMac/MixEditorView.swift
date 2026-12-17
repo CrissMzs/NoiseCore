@@ -96,11 +96,14 @@ struct MixEditorView: View {
     @State private var incomingMark=""
     @State private var length=6.0
     @State private var error:String?
-    @State private var waveA:[WaveformBin]=[],waveB:[WaveformBin]=[]
-    @State private var fileA:URL?,fileB:URL?
+    @State private var waveA:[WaveformBin]=[]
+    @State private var waveB:[WaveformBin]=[]
+    @State private var fileA:URL?
+    @State private var fileB:URL?
     @State private var confirmCopy=false
     @State private var confirmReset=false
     @State private var accountID:String?
+    init(model:AppModel,playlistID:String,rows:[Track],index:Int){self.model=model;self.playlistID=playlistID;self.rows=rows;self.index=index}
     private var a:Track {rows[index]}
     private var b:Track {rows[index+1]}
     private var pairKey:String {PlaylistMix.key(a.id,b.id)}
