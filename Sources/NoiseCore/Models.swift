@@ -153,20 +153,29 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
                     }
                     fields["libraryOrder"] = .object(order)
                 } else if operation.action == .mixEnabled || operation.action == .mixPair || operation.action == .removeMixPair {
-                    var mix = p.mix
-                    if operation.action == .mixEnabled { mix.enabled = operation.flag == true }
-                    else if let key=operation.text,let ids=PlaylistMix.ids(key),ids.allSatisfy({p.trackIDs.contains($0)}) {
+                    var mix = fields["mix"]?.object ?? [:]
+                    if operation.action == .mixEnabled {
+                        mix["enabled"] = .bool(operation.flag == true)
+                    } else if let key=operation.text,let ids=PlaylistMix.ids(key),ids.allSatisfy({p.trackIDs.contains($0)}) {
                         let canonical=PlaylistMix.key(ids[0],ids[1])
-                        if operation.action == .removeMixPair {mix.pairs.removeValue(forKey:canonical)}
-                        else if let plan=operation.mixPlan, mix.pairs.count<1000 || mix.pairs[canonical] != nil { mix.pairs[canonical]=MixPlan(plan.raw) }
+                        var pairs=mix["pairs"]?.object ?? [:]
+                        if operation.action == .removeMixPair {pairs.removeValue(forKey:canonical)}
+                        else if let plan=operation.mixPlan,pairs.count<1000 || pairs[canonical] != nil {pairs[canonical]=MixPlan(plan.raw).raw}
+                        mix["pairs"] = .object(pairs)
                     }
-                    fields["mix"]=mix.raw
+                    fields["mix"] = .object(mix)
                 } else if let id = operation.text {
                     var ids = p.trackIDs
                     if operation.action == .addTrack, !ids.contains(id), ids.count < 999 { ids.append(id) }
                     if operation.action == .removeTrack { ids.removeAll { $0 == id } }
                     fields["tracks"] = .array(ids.map(JSONValue.string))
-                    if fields["mix"] != nil {fields["mix"]=PlaylistMix(raw:p.raw["mix"],tracks:ids).raw}
+                    if operation.action == .removeTrack,var mix=fields["mix"]?.object,let pairs=mix["pairs"]?.object {
+                        let retained=pairs.filter{key,_ in
+                            guard let refs=PlaylistMix.ids(key) else{return true}
+                            return !refs.contains(id)
+                        }
+                        if retained.count != pairs.count {mix["pairs"] = .object(retained);fields["mix"] = .object(mix)}
+                    }
                 }
                 return .object(fields)
             })
