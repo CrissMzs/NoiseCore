@@ -18,7 +18,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Descargas | Parcial | Archivo completo, manifiesto, cola persistente, pausa, reintentos, calidad, descarga manual de colección y modo offline. Falta auto-descarga, reanudación por rangos, almacenamiento global y QA. |
 | Local sin cuenta | Implementado | Selección de carpeta, extracción de metadatos y portada. |
 | Letras | Parcial | LRC, caché local, búsqueda Worker, scroll por tiempo, vista panorámica y popover independiente. Falta palabra por palabra, kanji, roles y compartir. |
-| Portada animada | Pendiente | AVPlayer/Metal y sincronización con audio, renovación de caché. |
+| Portada animada | Parcial | Proveedor de la PWA, validación y descarga fMP4 video-only, AVPlayerLooper, ajustes y caché acotada. Falta QA del proveedor, transición durante Mix Mode y otras vistas (Car Mode). |
 | Nøise Moments / Connections / Universe | Pendiente | Port completo de visualizaciones y gestos. |
 | ADN | Parcial | Pesos, decaimiento, normalización y afinidad desde estadísticas existentes para Blend. Captura nativa por escucha efectiva y sincronización del diario; falta administración y QA. |
 | Flow, DJ, autoplay | Pendiente | Migrar algoritmos y reglas de PWA; no se muestran simulaciones. |

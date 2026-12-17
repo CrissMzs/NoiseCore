@@ -140,7 +140,7 @@ struct MainView: View {
         case .storage: storagePage
         case .album(let key):
             let rows = model.album(key)
-            detailHeader(rows.first?.albumLabel ?? "Álbum", subtitle: rows.first?.albumArtist ?? rows.first?.artistLabel ?? "", rows: rows)
+            detailHeader(rows.first?.albumLabel ?? "Álbum", subtitle: rows.first?.albumArtist ?? rows.first?.artistLabel ?? "", rows: rows,animated:true)
             TrackList(model: model, tracks: rows, numbered: true)
         case .artist(let key):
             let rows = model.artist(key)
@@ -342,9 +342,10 @@ struct MainView: View {
             collectionActions(model.local); TrackList(model: model, tracks: model.local)
         }
     }
-    private func detailHeader(_ title: String, subtitle: String, rows: [Track]) -> some View {
+    private func detailHeader(_ title: String, subtitle: String, rows: [Track],animated:Bool=false) -> some View {
         HStack(alignment: .bottom, spacing: 24) {
-            SongArt(model: model, track: rows.first, radius: 17).frame(width: 180, height: 180)
+            if animated{MotionCover(model:model,track:rows.first,radius:17,visible:!model.expandedPlayer).frame(width:180,height:180)}
+            else{SongArt(model:model,track:rows.first,radius:17).frame(width:180,height:180)}
             VStack(alignment: .leading, spacing: 9) {
                 heading(title, subtitle)
                 Text("\(rows.count) canciones · " + durationLabel(rows.reduce(0) { $0 + $1.duration })).foregroundStyle(colors.muted)

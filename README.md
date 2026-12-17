@@ -1,4 +1,4 @@
-# NøiseCore · 0.9.0
+# NøiseCore · 0.10.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,12 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.10.0
+- Port del proveedor de portadas animadas de la PWA, con validación exacta de álbum/artista, HLS fMP4 de vídeo sin sonido ni cifrado y límites de tamaño.
+- AVPlayerLooper nativo, independiente del audio, únicamente en portada visible del player panorámico y álbum; mini-player siempre estático.
+- Caché aislada por cuenta, 6 MiB por portada, 64 MiB totales y revalidación diaria; respeta modo offline y reducción de movimiento.
+- Falta comprobar respuesta real del proveedor, transiciones de portada durante Mix Mode y QA visual en el M2.
 
 ## Novedades 0.9.0
 - Cola de descargas local por cuenta que reanuda trabajos pendientes al relanzar, pausa y reintenta sin bloquear las otras canciones.

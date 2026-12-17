@@ -142,7 +142,7 @@ struct FullPlayer: View {
                 HStack(alignment:.center,spacing:showLyrics ? 34:0){
                     Spacer(minLength:0)
                     VStack(alignment:.leading,spacing:12){
-                        SongArt(model:model,track:player.track,radius:18)
+                        MotionCover(model:model,track:player.track,radius:18)
                             .frame(width:coverSize,height:coverSize).frame(maxWidth:.infinity)
                             .shadow(color:.black.opacity(0.25),radius:22,y:12)
                         HStack(spacing:10){

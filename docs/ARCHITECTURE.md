@@ -113,3 +113,16 @@ la cola. Pausa y modo offline cancelan transferencias sin eliminar canciones
 ya descargadas. Por cuenta, el límite inicial es dos transferencias. La lista
 de archivos completos se construye con una sola lectura del directorio para
 evitar miles de consultas al sistema de archivos.
+
+
+## Portadas animadas 0.10
+Se mantiene el contrato del servicio de artwork usado por la PWA. Solo se
+envían artista y álbum; no se envían credenciales ni ID de cuenta. Los recursos
+mediáticos se restringen a HTTPS y los hosts del proveedor de arte, sin
+redirects. Se eligen variantes AVC de hasta 720px, HLS VOD no cifradas, con
+init MP4 que incluye exclusivamente un track de vídeo, máximo 45 segundos,
+40 segmentos y 6 MiB. Se validan rangos, tamaños y cajas MP4 antes de persistir.
+El índice local tiene máximo 64 MiB/160 entradas, revalidación diaria y
+fallback estático; se mantiene la calidad si solo se ofrece una versión inferior.
+No se inicia ninguna reproducción de audio extra, y ninguna portada abre el
+player expandido.

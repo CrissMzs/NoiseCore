@@ -1,0 +1,77 @@
+import SwiftUI
+import AppKit
+import AVFoundation
+import NoiseCore
+
+/// Only full-size, visible covers use the separate muted video player. Static
+/// thumbnails and the desktop transport never instantiate video decoders.
+@MainActor
+struct MotionCover:View{
+    @ObservedObject var model:AppModel
+    var track:Track?
+    var radius:CGFloat
+    var visible=true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var url:URL?
+    private var allowed:Bool{visible && !reduceMotion && model.animatedArtworkEnabled && track?.isLocal==false}
+    private var identity:String{
+        "\(model.account?.id ?? "guest")|\(track?.albumKey ?? "")|\(allowed)|\(model.offlinePrefs.offlineOnly)"
+    }
+    var body:some View{
+        ZStack{
+            SongArt(model:model,track:track,radius:radius)
+            if allowed,let url{
+                NativeMotionVideo(url:url).allowsHitTesting(false).accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+        }.clipShape(RoundedRectangle(cornerRadius:radius))
+            .aspectRatio(1,contentMode:.fit)
+            .task(id:identity){
+                url=nil
+                guard allowed,let track else{return}
+                if let cached=await model.cachedMotionCover(track),!Task.isCancelled{
+                    withAnimation(.easeInOut(duration:0.25)){url=cached}
+                }
+                if let fresh=await model.refreshMotionCover(track),!Task.isCancelled,fresh != url{
+                    withAnimation(.easeInOut(duration:0.30)){url=fresh}
+                }
+            }
+    }
+}
+@MainActor
+private struct NativeMotionVideo:NSViewRepresentable{
+    var url:URL
+    func makeNSView(context:Context)->MotionVideoView{let view=MotionVideoView(frame:.zero);view.setMedia(url);return view}
+    func updateNSView(_ nsView:MotionVideoView,context:Context){nsView.setMedia(url)}
+    static func dismantleNSView(_ nsView:MotionVideoView,coordinator:()){nsView.stop()}
+}
+@MainActor
+private final class MotionVideoView:NSView{
+    private let videoLayer=AVPlayerLayer()
+    private var player:AVQueuePlayer?
+    private var looper:AVPlayerLooper?
+    private var media:URL?
+    override init(frame:NSRect){
+        super.init(frame:frame)
+        wantsLayer=true;layer=videoLayer;videoLayer.videoGravity = .resizeAspect
+        videoLayer.backgroundColor=NSColor.clear.cgColor
+    }
+    required init?(coder:NSCoder){super.init(coder:coder);wantsLayer=true;layer=videoLayer;videoLayer.videoGravity = .resizeAspect}
+    func setMedia(_ url:URL){
+        guard media != url else{return}
+        stop();media=url
+        let queue=AVQueuePlayer()
+        queue.isMuted=true;queue.volume=0
+        looper=AVPlayerLooper(player:queue,templateItem:AVPlayerItem(url:url))
+        player=queue;videoLayer.player=queue
+        if window != nil{queue.play()}
+    }
+    override func viewDidMoveToWindow(){
+        super.viewDidMoveToWindow()
+        if window==nil{player?.pause()}else{player?.play()}
+    }
+    func stop(){
+        player?.pause();looper?.disableLooping();looper=nil
+        player?.removeAllItems();videoLayer.player=nil;player=nil;media=nil
+    }
+}

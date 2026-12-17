@@ -80,6 +80,10 @@ final class AppModel: ObservableObject {
     @Published var paletteID: String {
         didSet { UserDefaults.standard.set(paletteID, forKey: "palette") }
     }
+    @Published var animatedArtworkEnabled=UserDefaults.standard.object(forKey:"animatedArtwork") as? Bool ?? true {
+        didSet{UserDefaults.standard.set(animatedArtworkEnabled,forKey:"animatedArtwork")}
+    }
+    private lazy var motionCache=MotionArtworkCache(root:store.root)
     @Published var lyrics: LyricsDocument?
     @Published var lyricsLoading = false
     @Published var folderName = ""
@@ -257,6 +261,7 @@ final class AppModel: ObservableObject {
         loadDisk(); syncStatus = "Biblioteca local";pumpDownloads()
     }
     private func loadDisk() {
+        motionCache=MotionArtworkCache(root:store.root)
         do {
             if account != nil {
                 catalog = try store.read([Track].self, name: "catalog") ?? []
@@ -587,6 +592,22 @@ final class AppModel: ObservableObject {
                 _ = saveQueue(updated)
             }
         }
+    }
+    func cachedMotionCover(_ track:Track)async->URL?{
+        guard !track.isLocal,animatedArtworkEnabled,let album=MotionAlbum(track:track)else{return nil}
+        let epoch=generation,cache=motionCache,result=await cache.cached(album)
+        return generation==epoch && !Task.isCancelled ? result:nil
+    }
+    func refreshMotionCover(_ track:Track)async->URL?{
+        guard !track.isLocal,animatedArtworkEnabled,let album=MotionAlbum(track:track)else{return nil}
+        let epoch=generation,cache=motionCache,networkAllowed = !offlinePrefs.offlineOnly
+        let result=try? await withThrowingTaskGroup(of:URL?.self){group in
+            group.addTask{try await cache.refresh(album,allowNetwork:networkAllowed)}
+            group.addTask{try await Task.sleep(for:.seconds(18));throw URLError(.timedOut)}
+            defer{group.cancelAll()}
+            return try await group.next() ?? nil
+        }
+        return generation==epoch && !Task.isCancelled ? result:nil
     }
     func artwork(_ track: Track) async -> NSImage? {
         if let cover = track.cover, cover.hasPrefix("data:"), let comma = cover.firstIndex(of: ","),
