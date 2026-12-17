@@ -78,11 +78,26 @@ public struct PersonalDNA: Sendable {
     }
     public func blendCandidates(_ catalog: [Track], limit: Int = 80) -> [String] {
         let cap=max(0,min(80,limit));guard cap>0 else{return []}
-        let pool=Dictionary(catalog.filter{!$0.id.isEmpty && $0.visible != false && !$0.isLocal && $0.source != nil}.map{($0.id,$0)},uniquingKeysWith:{_,new in new})
-        let ranked=pool.values.map { track -> (Track,Double) in
-            let boost:Double = (direct[track.id] ?? 0)==0 ? 0.08*tanh(log1p(historical[track.id] ?? 0)/4) : 0
-            return (track,explain(track).total+boost)
-        }.filter{$0.1.isFinite && $0.1>0}.sorted { a,b in a.1 != b.1 ? a.1>b.1 : a.0.id<b.0.id }
+        var pool: [String: Track] = [:]
+        for track in catalog {
+            if !track.id.isEmpty, track.visible != false, !track.isLocal, track.source != nil {
+                pool[track.id] = track
+            }
+        }
+        var ranked: [(track: Track, score: Double)] = []
+        for track in pool.values {
+            var boost: Double = 0
+            if (direct[track.id] ?? 0) == 0 {
+                let history: Double = historical[track.id] ?? 0
+                boost = 0.08 * tanh(log1p(history) / 4.0)
+            }
+            let score = explain(track).total + boost
+            if score.isFinite && score > 0 { ranked.append((track, score)) }
+        }
+        ranked.sort { a, b in
+            if a.score != b.score { return a.score > b.score }
+            return a.track.id < b.track.id
+        }
         var result:[String]=[], counts:[String:Int]=[:]
         for (track,_) in ranked {
             let primary=Self.names(track).first ?? track.id
