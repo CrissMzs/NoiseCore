@@ -5,19 +5,19 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 
 | Área | Estado | Observaciones |
 |---|---|---|
-| Shell de escritorio y logo | Implementado | SwiftUI, medidas/colores de la PWA; no comparación visual en Mac todavía. |
+| Shell de escritorio y logo | Implementado | SwiftUI, navegación lateral y controles arriba; diseño Nøise. Comparación visual en Mac pendiente. |
 | Cuenta | Implementado | Email + contraseña, /me, Keychain, renovación, credenciales importables. |
 | Catálogo R2 | Implementado | Paginación 100, metadatos y género, deduplicación, caché. |
 | Bibliotecas | Implementado parcial | Favoritos, playlist crear/editar/borrar/añadir/quitar/privacidad, orden de uso y fijación (hasta cuatro). |
 | Portadas personalizadas, compartir | Pendiente | Cover r2j, perfiles públicos, follows. |
 | Inicio | Parcial | Actual, recientes por canción, últimos añadidos, playlists; faltan módulos dinámicos de PWA. |
 | Búsqueda | Parcial | Local, títulos/álbumes/artistas/playlist. Falta integración Spotify/Deezer y sugerencias. |
-| Reproductor básico | Implementado | AVPlayer, URL firmada, archivo local primero, controles macOS, seek, cola persistente. |
+| Reproductor básico | Implementado | AVPlayer, URL firmada, archivo local primero, controles macOS, seek, cola persistente. Expansión exclusiva por botón a la derecha de Siguiente. |
 | Audio preciso | Parcial | AVAudioEngine, reloj común PCM, crossfade/gapless y EQ para archivos locales y descargados. Falta integración de streaming, normalización, Nøise K y QA de audio. |
 | Mix Mode | Parcial | Modelo de marcas y curvas, editor nativo, persistencia por pareja, formas de onda y previsualización PCM local; transporte PCM conectado a la cola local; falta precarga remota y QA 1:1. |
 | Descargas | Parcial | Archivo completo, manifiesto independiente y cancelación; falta cola persistente, auto-descargas, calidad, almacenamiento global. |
 | Local sin cuenta | Implementado | Selección de carpeta, extracción de metadatos y portada. |
-| Letras | Parcial | LRC, caché local, búsqueda Worker, scroll por tiempo. Falta palabra por palabra, kanji, roles y compartir. |
+| Letras | Parcial | LRC, caché local, búsqueda Worker, scroll por tiempo, vista panorámica y popover independiente. Falta palabra por palabra, kanji, roles y compartir. |
 | Portada animada | Pendiente | AVPlayer/Metal y sincronización con audio, renovación de caché. |
 | Nøise Moments / Connections / Universe | Pendiente | Port completo de visualizaciones y gestos. |
 | ADN | Parcial | Pesos, decaimiento, normalización y afinidad desde estadísticas existentes para Blend. Captura nativa por escucha efectiva y sincronización del diario; falta administración y QA. |

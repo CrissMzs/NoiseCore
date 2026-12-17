@@ -15,12 +15,13 @@ struct MainView: View {
     private var colors: NoiseColors { NoiseColors(model: model, scheme: scheme) }
 
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack {
             HStack(spacing: 0) {
                 sidebar
                 Rectangle().fill(colors.line).frame(width: 1)
                 VStack(spacing: 0) {
-                    topbar
+                    DesktopPlayerBar(model:model,player:model.player,colors:colors)
+                    Rectangle().fill(colors.line).frame(height:1)
                     if case .chat(let peer, let name) = model.route {
                         ChatPageView(model: model, peer: peer, name: name).id(peer)
                             .padding(.horizontal, 30).padding(.bottom, 14)
@@ -29,19 +30,22 @@ struct MainView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) { page }
                             .frame(maxWidth: 1160, alignment: .leading)
-                            .padding(.horizontal, 30).padding(.bottom, 30)
+                            .padding(.horizontal, 30).padding(.top, 25).padding(.bottom, 30)
                             .frame(maxWidth: .infinity, alignment: .center)
                     }.defaultScrollAnchor(.top)
                     }
                 }.background(colors.background)
+            }.opacity(model.expandedPlayer ? 0:1).allowsHitTesting(!model.expandedPlayer)
+                .accessibilityHidden(model.expandedPlayer)
+            if model.expandedPlayer {
+                FullPlayer(model:model,player:model.player)
+                    .transition(.opacity).zIndex(1)
             }
-            Rectangle().fill(colors.line).frame(height: 1)
-            MiniPlayer(model: model, player: model.player, colors: colors)
         }
+        .animation(.easeInOut(duration:0.20),value:model.expandedPlayer)
         .foregroundStyle(colors.text)
         .background(colors.background)
         .sheet(isPresented: $model.settings) { SettingsView(model: model) }
-        .sheet(isPresented: $model.expandedPlayer) { FullPlayer(model: model, player: model.player).frame(minWidth: 770, minHeight: 560) }
         .sheet(isPresented: $playlistEditor) {
             VStack(alignment: .leading, spacing: 17) {
                 Text(editingPlaylist == nil ? "Nueva playlist" : "Editar playlist").font(.title2.bold())
@@ -70,11 +74,20 @@ struct MainView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 9) {
-                NoiseMark().frame(width: 31, height: 31).foregroundStyle(colors.accent)
-                Text("Nøise").font(.system(size: 30, weight: .heavy)).tracking(-1.8)
-            }.padding(.horizontal, 10).padding(.top, 16).padding(.bottom, 22)
-            smallLabel("EXPLORAR")
-            nav(.search, icon: "magnifyingglass", title: "Buscar música")
+                NoiseMark().frame(width: 28, height: 28).foregroundStyle(colors.accent)
+                Text("Nøise").font(.system(size: 27, weight: .heavy)).tracking(-1.5)
+                Spacer(minLength:0)
+                IconButton(symbol:"chevron.left",label:"Atrás"){model.back()}.disabled(!model.canBack)
+            }.padding(.horizontal, 8).padding(.top, 13).padding(.bottom, 10)
+            HStack(spacing:7){
+                Image(systemName:"magnifyingglass").foregroundStyle(colors.muted)
+                TextField("Buscar música",text:$model.search).textFieldStyle(.plain).focused($searchFocused)
+                    .onChange(of:model.search){_,_ in if model.route != .search{model.navigate(.search,topLevel:true)}}
+                    .onSubmit{model.navigate(.search,topLevel:true)}
+                if !model.search.isEmpty{Button{model.search=""}label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).foregroundStyle(colors.muted)}
+            }.padding(10).background(colors.soft,in:RoundedRectangle(cornerRadius:9))
+            .onTapGesture{searchFocused=true;model.navigate(.search,topLevel:true)}
+            smallLabel("EXPLORAR").padding(.top,8)
             nav(.home, icon: "house", title: "Inicio")
             nav(.library, icon: "square.stack", title: "Biblioteca")
             if model.account != nil { nav(.friends, icon: "person.2", title: "Amigos");nav(.wrapped,icon:"chart.bar.xaxis",title:"Estadísticas") }
@@ -101,7 +114,7 @@ struct MainView: View {
                 Spacer(minLength: 0)
                 IconButton(symbol: "arrow.clockwise", label: "Sincronizar") { model.refresh() }.disabled(model.account == nil || model.busy)
             }.padding(.horizontal, 9)
-        }.padding(.horizontal, 14).padding(.bottom, 10).frame(width: 236).background(colors.panel)
+        }.padding(.horizontal, 14).padding(.bottom, 10).frame(width: 218).background(colors.panel)
     }
     private func smallLabel(_ label: String) -> some View {
         Text(label).font(.system(size: 10, weight: .bold)).tracking(1.05).foregroundStyle(colors.muted).padding(.horizontal, 10)
@@ -116,18 +129,6 @@ struct MainView: View {
                 .foregroundStyle(model.route == route ? colors.accent : colors.muted)
                 .background(model.route == route ? colors.selected : .clear, in: RoundedRectangle(cornerRadius: 10))
         }.buttonStyle(.plain)
-    }
-    private var topbar: some View {
-        HStack {
-            IconButton(symbol: "chevron.left", label: "Atrás") { model.back() }.disabled(!model.canBack)
-            Text(model.route.title).font(.system(size: 13, weight: .medium)).foregroundStyle(colors.muted)
-            Spacer()
-            if model.busy { ProgressView().controlSize(.small) }
-            if model.account == nil {
-                Button("Iniciar sesión") { model.settings = true }.buttonStyle(.bordered)
-            }
-            IconButton(symbol: "person.crop.circle", label: "Perfil y ajustes", color: colors.accent, size: 24) { model.settings = true }
-        }.padding(.horizontal, 27).padding(.vertical, 9)
     }
     @ViewBuilder private var page: some View {
         switch model.route {
@@ -235,11 +236,6 @@ struct MainView: View {
     }
     @ViewBuilder private var searchPage: some View {
         heading("Buscar")
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(colors.muted)
-            TextField("Buscar música", text: $model.search).textFieldStyle(.plain).font(.system(size: 16)).focused($searchFocused)
-            if !model.search.isEmpty { IconButton(symbol: "xmark.circle.fill", label: "Limpiar") { model.search = "" } }
-        }.padding(12).background(colors.panel, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
         HStack(spacing: 7) {
             ForEach(["Todo","Canciones","Artistas","Álbumes","Playlists"], id: \.self) { filter in
                 Button { searchFilter = filter } label: { Text(filter).font(.system(size: 13, weight: .medium)).padding(.horizontal, 13).padding(.vertical, 8).background(searchFilter == filter ? colors.selected : colors.soft, in: Capsule()) }

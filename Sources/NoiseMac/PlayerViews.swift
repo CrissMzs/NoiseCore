@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import NoiseCore
 
 @MainActor
@@ -6,8 +7,9 @@ struct PlayerTransport: View {
     @ObservedObject var player: NativePlayer
     var accent: Color
     var large = false
+    var expandAction:(()->Void)? = nil
     var body: some View {
-        HStack(spacing: large ? 24 : 9) {
+        HStack(spacing: large ? 12 : 3) {
             IconButton(symbol: "shuffle", label: "Aleatorio", color: player.shuffle ? accent : .secondary, size: large ? 21 : 15) { player.shuffle.toggle() }
             IconButton(symbol: "backward.end.fill", label: "Anterior", color: .primary, size: large ? 24 : 17) { player.previous() }
             Button { player.toggle() } label: {
@@ -15,9 +17,13 @@ struct PlayerTransport: View {
                     Circle().fill(accent)
                     if player.loading { ProgressView().controlSize(.small).tint(.white) }
                     else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: large ? 24 : 16, weight: .semibold)).foregroundStyle(.white) }
-                }.frame(width: large ? 63 : 39, height: large ? 63 : 39)
+                }.frame(width: large ? 56 : 34, height: large ? 56 : 34)
             }.buttonStyle(.plain).help(player.playing ? "Pausar" : "Reproducir")
             IconButton(symbol: "forward.end.fill", label: "Siguiente", color: .primary, size: large ? 24 : 17) { player.next() }
+            if let expandAction {
+                IconButton(symbol:"arrow.up.left.and.arrow.down.right",label:"Reproductor a pantalla completa",color:.primary,size:16,action:expandAction)
+                    .accessibilityIdentifier("noise.expandPlayer")
+            }
             IconButton(symbol: player.repeatMode == .one ? "repeat.1" : "repeat", label: "Repetir: " + player.repeatMode.rawValue, color: player.repeatMode == .off ? .secondary : accent, size: large ? 21 : 15) {
                 let all = NativePlayer.RepeatMode.allCases
                 if let i = all.firstIndex(of: player.repeatMode) { player.repeatMode = all[(i + 1) % all.count] }
@@ -29,11 +35,12 @@ struct PlayerTransport: View {
 struct PlayerTimeline: View {
     @ObservedObject var player: NativePlayer
     var accent: Color
+    var compact = false
     @State private var scrubbed: Double = 0
     @State private var dragging = false
     var body: some View {
         HStack(spacing: 8) {
-            Text(durationLabel(dragging ? scrubbed : player.position)).frame(width: 39, alignment: .trailing)
+            if !compact {Text(durationLabel(dragging ? scrubbed : player.position)).frame(width:39,alignment:.trailing)}
             Slider(value: Binding(get: { dragging ? scrubbed : min(player.position, max(1, player.duration)) }, set: {
                 scrubbed = $0
                 if !dragging { player.seek($0) }
@@ -41,92 +48,169 @@ struct PlayerTimeline: View {
                 if editing { scrubbed = player.position; dragging = true }
                 else { player.seek(scrubbed); dragging = false }
             }).tint(accent).disabled(player.track == nil || player.duration <= 0)
-            Text(durationLabel(player.duration)).frame(width: 39, alignment: .leading)
+            if !compact {Text(durationLabel(player.duration)).frame(width:39,alignment:.leading)}
         }.font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
     }
 }
 @MainActor
-struct MiniPlayer: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject var player: NativePlayer
-    var colors: NoiseColors
-    var body: some View {
-        HStack(spacing: 14) {
-            Button { if player.track != nil { model.expandedPlayer = true } } label: {
-                HStack(spacing: 12) {
-                    SongArt(model: model, track: player.track, radius: 10).frame(width: 54, height: 54)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(player.track?.title ?? "Tu música te espera").font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                        Text(player.track?.artistLabel ?? "Elige una canción").font(.system(size: 11)).foregroundStyle(colors.muted).lineLimit(1)
+struct DesktopPlayerBar: View {
+    @ObservedObject var model:AppModel
+    @ObservedObject var player:NativePlayer
+    var colors:NoiseColors
+    @State private var lyricsPopover=false
+    @State private var volumePopover=false
+    var body:some View{
+        HStack(spacing:12){
+            PlayerTransport(player:player,accent:colors.accent,expandAction:{model.openExpandedPlayer()})
+                .fixedSize(horizontal:true,vertical:false)
+            HStack(spacing:9){
+                // The artwork is deliberately not an expansion target.
+                SongArt(model:model,track:player.track,radius:8).frame(width:46,height:46)
+                VStack(alignment:.leading,spacing:3){
+                    if let song=player.track {
+                        Button{model.navigate(.album(song.albumKey))}label:{
+                            Text(song.title).font(.system(size:12,weight:.semibold)).lineLimit(1)
+                        }.buttonStyle(.plain).help("Ver álbum")
+                        Text(song.artistLabel+" · "+song.albumLabel).font(.system(size:10)).foregroundStyle(colors.muted).lineLimit(1)
+                    }else{
+                        Text("Nøise").font(.system(size:13,weight:.semibold))
+                        Text("Elige una canción").font(.caption2).foregroundStyle(colors.muted).lineLimit(1)
                     }
-                    Spacer(minLength: 0)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain).frame(width: 230, alignment: .leading)
-            if let song = player.track { IconButton(symbol: model.isLiked(song) ? "heart.fill" : "heart", label: "Favorito", color: model.isLiked(song) ? colors.accent : colors.muted) { model.toggleFavorite(song) } }
-            VStack(spacing: 1) {
-                PlayerTransport(player: player, accent: colors.accent)
-                PlayerTimeline(player: player, accent: colors.accent)
-                if let error = player.error { Text(error).font(.caption2).foregroundStyle(.red).lineLimit(1) }
-            }.frame(maxWidth: 570)
-            Spacer(minLength: 4)
-            IconButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Abrir reproductor", color: colors.muted) { model.expandedPlayer = true }.disabled(player.track == nil)
-            IconButton(symbol: "list.bullet", label: "Cola", color: colors.muted) { model.navigate(.queue) }
-            Image(systemName: player.volume < 0.01 ? "speaker.slash" : "speaker.wave.2").font(.caption).foregroundStyle(colors.muted)
-            Slider(value: $player.volume, in: 0...1).frame(width: 82).tint(colors.accent)
-        }.padding(.horizontal, 17).frame(height: 88).background(colors.panel)
+                    PlayerTimeline(player:player,accent:colors.accent,compact:true)
+                        .frame(height:11)
+                }.frame(minWidth:74,maxWidth:.infinity,alignment:.leading)
+                if let song=player.track{
+                    IconButton(symbol:model.isLiked(song) ? "heart.fill":"heart",label:"Favorita",color:model.isLiked(song) ? colors.accent:colors.muted,size:14){model.toggleFavorite(song)}
+                        .frame(width:24)
+                }
+            }.padding(6).frame(maxWidth:540)
+                .background(colors.soft,in:RoundedRectangle(cornerRadius:12))
+                .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(colors.line,lineWidth:1))
+                .overlay(alignment:.bottomLeading){
+                    if let error=player.error{
+                        Text(error).font(.caption2).foregroundStyle(.red).lineLimit(1)
+                            .padding(4).background(colors.panel,in:RoundedRectangle(cornerRadius:4)).offset(y:15)
+                    }
+                }
+            HStack(spacing:1){
+                IconButton(symbol:player.volume<0.01 ? "speaker.slash":"speaker.wave.2",label:"Volumen",color:colors.muted){volumePopover.toggle()}
+                    .popover(isPresented:$volumePopover){
+                        HStack{Image(systemName:"speaker.wave.2");Slider(value:$player.volume,in:0...1).tint(colors.accent)}.padding(16).frame(width:220)
+                    }
+                IconButton(symbol:"quote.bubble",label:"Letras",color:lyricsPopover ? colors.accent:colors.muted){
+                    lyricsPopover.toggle()
+                    if lyricsPopover{model.loadLyrics(for:player.track)}
+                }.disabled(player.track==nil)
+                    .popover(isPresented:$lyricsPopover,arrowEdge:.bottom){
+                        LyricsPanel(model:model,player:player,colors:colors).padding(16).frame(width:350,height:380)
+                    }
+                IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted){model.navigate(.queue)}
+                IconButton(symbol:"person.crop.circle",label:model.account==nil ? "Iniciar sesión":"Perfil y ajustes",color:colors.accent,size:22){model.settings=true}
+            }.fixedSize()
+        }.padding(.horizontal,12).frame(maxWidth:.infinity).frame(height:76).background(colors.panel)
+            .onChange(of:player.track?.id){_,_ in if lyricsPopover{model.loadLyrics(for:player.track)}}
     }
 }
+
 @MainActor
 struct FullPlayer: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject var player: NativePlayer
+    @ObservedObject var model:AppModel
+    @ObservedObject var player:NativePlayer
     @Environment(\.colorScheme) private var scheme
-    @State private var showLyrics = true
-    private var colors: NoiseColors { NoiseColors(model: model, scheme: scheme) }
-    var body: some View {
-        VStack(spacing: 18) {
-            HStack {
-                IconButton(symbol: "chevron.down", label: "Minimizar", color: .primary) { model.expandedPlayer = false }
-                Spacer()
-                VStack(spacing: 4) {
-                    Text("Reproduciendo ahora").font(.caption).foregroundStyle(.secondary)
-                    Text(player.track?.albumLabel ?? "Nøise").font(.headline).lineLimit(1)
-                }
-                Spacer()
-                IconButton(symbol: "quote.bubble", label: "Letras", color: showLyrics ? colors.accent : .secondary) { withAnimation(.easeInOut(duration: 0.22)) { showLyrics.toggle() } }
-            }
-            HStack(alignment: .center, spacing: 27) {
-                VStack(alignment: .leading, spacing: 13) {
-                    SongArt(model: model, track: player.track, radius: 24).frame(maxWidth: 390, maxHeight: 390)
-                    HStack {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(player.track?.title ?? "Nøise").font(.system(size: 25, weight: .bold)).lineLimit(1)
-                            if let song = player.track {
-                                Button(song.artistLabel) { model.expandedPlayer = false; model.navigate(.artist(song.artist.folded)) }
-                                    .buttonStyle(.plain).font(.title3).foregroundStyle(colors.muted).lineLimit(1)
+    @State private var showLyrics=true
+    @State private var backgroundArt:NSImage?
+    private var colors:NoiseColors{
+        var value=NoiseColors(model:model,scheme:scheme)
+        value.dark=true
+        return value
+    }
+    var body:some View{
+        GeometryReader{g in
+            let panelWidth=max(220,min(460,g.size.width*(showLyrics ? 0.43:0.62)-38))
+            let coverSize=max(130,min(panelWidth,g.size.height-260))
+            VStack(spacing:8){
+                HStack{
+                    IconButton(symbol:"arrow.down.right.and.arrow.up.left",label:"Cerrar pantalla completa",color:.white,size:20){model.closeExpandedPlayer()}
+                        .keyboardShortcut(.cancelAction).accessibilityIdentifier("noise.closeExpandedPlayer")
+                    Spacer()
+                    NoiseMark().frame(width:25,height:24).foregroundStyle(.white.opacity(0.75))
+                    Spacer()
+                    IconButton(symbol:"quote.bubble",label:showLyrics ? "Ocultar letras":"Mostrar letras",color:showLyrics ? colors.accent:.white.opacity(0.65),size:19){
+                        withAnimation(.easeInOut(duration:0.20)){showLyrics.toggle()}
+                    }
+                }.padding(.horizontal,15)
+                HStack(alignment:.center,spacing:showLyrics ? 34:0){
+                    Spacer(minLength:0)
+                    VStack(alignment:.leading,spacing:12){
+                        SongArt(model:model,track:player.track,radius:18)
+                            .frame(width:coverSize,height:coverSize).frame(maxWidth:.infinity)
+                            .shadow(color:.black.opacity(0.25),radius:22,y:12)
+                        HStack(spacing:10){
+                            VStack(alignment:.leading,spacing:4){
+                                if let song=player.track{
+                                    Button{model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}label:{
+                                        Text(song.title).font(.system(size:21,weight:.bold)).lineLimit(1)
+                                    }.buttonStyle(.plain).help("Ver álbum")
+                                    Button{model.closeExpandedPlayer();model.navigate(.artist(song.artist.folded))}label:{
+                                        Text(song.artistLabel).font(.system(size:14,weight:.medium)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                                    }.buttonStyle(.plain)
+                                }else{Text("Nøise").font(.title.bold())}
+                            }
+                            Spacer(minLength:0)
+                            if let song=player.track {
+                                IconButton(symbol:model.isLiked(song) ? "heart.fill":"heart",label:"Favorita",color:model.isLiked(song) ? colors.accent:.white,size:20){model.toggleFavorite(song)}
+                                Menu{
+                                    Button("Ver álbum"){model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}
+                                    Button("Ver artista"){model.closeExpandedPlayer();model.navigate(.artist(song.artist.folded))}
+                                    Button("Ver cola"){model.closeExpandedPlayer();model.navigate(.queue)}
+                                }label:{Image(systemName:"ellipsis.circle").font(.system(size:20))}
+                                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                             }
                         }
-                        Spacer()
-                        if let song = player.track {
-                            IconButton(symbol: model.isLiked(song) ? "heart.fill" : "heart", label: "Favorito", color: model.isLiked(song) ? colors.accent : .primary, size: 22) { model.toggleFavorite(song) }
-                        }
+                        PlayerTimeline(player:player,accent:colors.accent)
+                        PlayerTransport(player:player,accent:colors.accent,large:true).frame(maxWidth:.infinity)
+                        HStack(spacing:7){
+                            Image(systemName:"speaker.fill").font(.caption2)
+                            Slider(value:$player.volume,in:0...1).tint(.white.opacity(0.7))
+                            Image(systemName:"speaker.wave.2.fill").font(.caption2)
+                        }.foregroundStyle(.white.opacity(0.8))
+                        if let error=player.error{Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)}
+                    }.frame(width:panelWidth)
+                    if showLyrics{
+                        LyricsPanel(model:model,player:player,colors:colors)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity)
+                            .padding(.horizontal,16)
+                            .mask{VStack(spacing:0){
+                                LinearGradient(colors:[.clear,.black],startPoint:.top,endPoint:.bottom).frame(height:38)
+                                Rectangle().fill(.black)
+                                LinearGradient(colors:[.black,.clear],startPoint:.top,endPoint:.bottom).frame(height:38)
+                            }}
                     }
-                    PlayerTimeline(player: player, accent: colors.accent)
-                    PlayerTransport(player: player, accent: colors.accent, large: true).frame(maxWidth: .infinity)
-                    if let message = player.error { Text(message).font(.caption).foregroundStyle(.red).lineLimit(2) }
-                }.frame(maxWidth: 430)
-                if showLyrics {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Letra").font(.title3.bold())
-                        LyricsPanel(model: model, player: player, colors: colors)
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(19).background(colors.panel.opacity(0.79), in: RoundedRectangle(cornerRadius: 24))
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.padding(25).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(LinearGradient(colors: [colors.selected, colors.background], startPoint: .topLeading, endPoint: .bottomTrailing))
-            .onAppear { model.loadLyrics(for: player.track) }
-            .onChange(of: player.track?.id) { _, _ in model.loadLyrics(for: player.track) }
+                    Spacer(minLength:0)
+                }.padding(.horizontal,showLyrics ? 30:12).padding(.bottom,19).frame(maxWidth:.infinity,maxHeight:.infinity)
+            }.padding(.top,9)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            .foregroundStyle(.white).environment(\.colorScheme,.dark)
+            .background{
+                GeometryReader{g in
+                    ZStack{
+                        colors.background
+                        if let backgroundArt{
+                            Image(nsImage:backgroundArt).resizable().scaledToFill()
+                                .frame(width:g.size.width,height:g.size.height).clipped()
+                                .blur(radius:90).scaleEffect(1.36).opacity(colors.oled ? 0.40:0.82)
+                        }
+                        LinearGradient(colors:[colors.accent.opacity(0.19),.black.opacity(0.72)],startPoint:.topLeading,endPoint:.bottomTrailing)
+                    }.clipped()
+                }.allowsHitTesting(false)
+            }
+            .task(id:player.track?.id){
+                model.loadLyrics(for:player.track)
+                if let song=player.track{
+                    let art=await model.artwork(song)
+                    if !Task.isCancelled{withAnimation(.easeInOut(duration:0.35)){backgroundArt=art}}
+                }else{backgroundArt=nil}
+            }
     }
 }
 @MainActor

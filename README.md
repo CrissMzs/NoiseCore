@@ -1,4 +1,4 @@
-# NøiseCore · 0.7.0
+# NøiseCore · 0.8.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,13 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.8.0
+- Transporte fijo arriba, navegación y buscador lateral, mini-player con metadata y timeline.
+- Expansión **exclusivamente** desde el botón situado justo a la derecha de Siguiente; ni portadas, ni reproducción, ni restauración abren la vista.
+- Player inmersivo dentro de la ventana: portada, controles y volumen a la izquierda, letras a la derecha, fondo atmosférico de la portada y salida explícita.
+- Letras independientes en una ventana emergente pequeña del transporte superior. No se usa una web app.
+- Distribución de escritorio solicitada por Criss, con identidad Nøise; comparación visual y QA en hardware pendientes.
 
 ## Novedades 0.7.0
 - Captura nativa de escucha, omisiones, finalizaciones y repeticiones; no cuenta un salto de la barra como escucha.

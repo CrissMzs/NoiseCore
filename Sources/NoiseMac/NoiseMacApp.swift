@@ -24,7 +24,6 @@ struct NoiseMacApp: App {
                 Button("Reproducir / Pausar") { model.player.toggle() }.keyboardShortcut(" ", modifiers: [])
                 Button("Siguiente") { model.player.next() }.keyboardShortcut(.rightArrow, modifiers: .command)
                 Button("Anterior") { model.player.previous() }.keyboardShortcut(.leftArrow, modifiers: .command)
-                Button("Reproductor") { model.expandedPlayer.toggle() }.keyboardShortcut("p", modifiers: [.command, .shift])
             }
             CommandMenu("Biblioteca") {
                 Button("Buscar música") { model.navigate(.search, topLevel: true) }.keyboardShortcut("f", modifiers: .command)

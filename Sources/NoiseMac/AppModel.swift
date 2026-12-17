@@ -69,7 +69,7 @@ final class AppModel: ObservableObject {
     @Published var route: Route = .home
     @Published var search = ""
     @Published var settings = false
-    @Published var expandedPlayer = false
+    @Published private(set) var expandedPlayer = false
     @Published var theme: ThemeMode {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") }
     }
@@ -158,6 +158,13 @@ final class AppModel: ObservableObject {
         }
     }
     func artist(_ key: String) -> [Track] { tracks.filter { ([$0.artist] + ($0.artists ?? [])).contains { $0.folded == key } } }
+    // Explicit desktop transport action only. Never invoke from play/restore,
+    // navigation, artwork, track changes, or lyrics.
+    func openExpandedPlayer() {
+        guard player.track != nil else{return}
+        expandedPlayer=true
+    }
+    func closeExpandedPlayer(){expandedPlayer=false}
     func navigate(_ next: Route, topLevel: Bool = false) {
         if route == next { return }
         if topLevel { history = [] } else { history.append(route) }
@@ -235,7 +242,7 @@ final class AppModel: ObservableObject {
         downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloading = []; lyrics = nil
         imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
         downloadManifest = []
-        player.stop();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
+        player.stop();closeExpandedPlayer();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
     }
     private func activate(_ member: Member, config: Deployment) {
         account = member
