@@ -25,36 +25,70 @@ public struct OfflineStore: Sendable {
         let file = try directory("state").appendingPathComponent(name + ".json")
         try JSONEncoder().encode(value).write(to: file, options: .atomic)
     }
+    private static let extensions=["mp3","m4a","wav","flac","aiff","aac","caf","ogg","opus"]
+    private func files(_ track:Track,source:String)->[URL]{
+        let folder=root.appendingPathComponent("audio")
+        let base=Self.digest(track.id+"|"+source)
+        return Self.extensions.map{folder.appendingPathComponent(base).appendingPathExtension($0)}
+    }
+    public func audio(_ track:Track,source:String)->URL?{
+        files(track,source:source).first{file in
+            guard let values=try? file.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey])else{return false}
+            return values.isRegularFile==true && (values.fileSize ?? 0)>0
+        }
+    }
     public func audio(_ track: Track) -> URL? {
-        let folder = root.appendingPathComponent("audio")
-        let base = Self.digest(track.id + "|" + (track.source ?? ""))
-        for ext in ["mp3", "m4a", "wav", "flac", "aiff", "aac", "caf", "ogg", "opus"] {
-            let file = folder.appendingPathComponent(base).appendingPathExtension(ext)
-            if let values = try? file.resourceValues(forKeys: [.fileSizeKey]), (values.fileSize ?? 0) > 0 { return file }
+        // Prefer any completed local variant to remote playback, including
+        // 96/48 kbps downloads created by the updated quality selector.
+        let sources=([track.source].compactMap{$0}+track.sources.sorted{$0.key>$1.key}.map(\.value))
+        var seen=Set<String>()
+        for source in sources where seen.insert(source).inserted{
+            if let file=audio(track,source:source){return file}
         }
         return nil
     }
-    public func removeAudio(_ track: Track) throws { if let file = audio(track) { try FileManager.default.removeItem(at: file) } }
-    public func download(_ track: Track, url: URL) async throws -> URL {
-        if let cached = audio(track) { return cached }
-        let settings = URLSessionConfiguration.ephemeral
-        settings.timeoutIntervalForRequest = 90; settings.timeoutIntervalForResource = 3600
-        let session = URLSession(configuration: settings, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        let (file, response) = try await session.download(from: url)
-        defer { try? FileManager.default.removeItem(at: file) }
+    public func downloadedIDs(_ tracks:[Track])->Set<String>{
+        let folder=root.appendingPathComponent("audio")
+        let candidates=(try? FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.fileSizeKey,.isRegularFileKey],options:[.skipsHiddenFiles])) ?? []
+        let hashes=Set(candidates.compactMap{file -> String? in
+            guard Self.extensions.contains(file.pathExtension),
+                  let info=try? file.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey]),
+                  info.isRegularFile==true,(info.fileSize ?? 0)>0 else{return nil}
+            return file.deletingPathExtension().lastPathComponent
+        })
+        return Set(tracks.filter{track in track.sources.values.contains{hashes.contains(Self.digest(track.id+"|"+$0))}}.map(\.id))
+    }
+    public func removeAudio(_ track:Track) throws {
+        for source in Set(track.sources.values){for file in files(track,source:source) where FileManager.default.fileExists(atPath:file.path){try FileManager.default.removeItem(at:file)}}
+    }
+    public func removeAudio(_ track:Track,source:String)throws{
+        for file in files(track,source:source) where FileManager.default.fileExists(atPath:file.path){try FileManager.default.removeItem(at:file)}
+    }
+    public func download(_ track:Track,url:URL,source:String?=nil,progress:(@Sendable (Double?)->Void)?=nil) async throws -> URL {
+        guard let source=source ?? track.source else{throw NoiseError.missingAudio}
+        if let cached=audio(track,source:source){return cached}
+        let settings=URLSessionConfiguration.ephemeral
+        settings.timeoutIntervalForRequest=90;settings.timeoutIntervalForResource=3600
+        let delegate=OfflineTransferDelegate(progress:progress)
+        let session=URLSession(configuration:settings,delegate:delegate,delegateQueue:nil)
+        defer{session.finishTasksAndInvalidate()}
+        let (file,response)=try await session.download(from:url)
+        defer{try? FileManager.default.removeItem(at:file)}
         try Task.checkCancellation()
-        guard let h = response as? HTTPURLResponse, h.statusCode == 200,
-              (h.mimeType?.hasPrefix("audio/") == true || h.mimeType == "application/octet-stream"),
-              (try file.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0 > 0 else { throw NoiseError.invalidFile }
-        let ext = URL(fileURLWithPath: track.source ?? "").pathExtension.lowercased()
-        let sanitized = ["mp3", "m4a", "wav", "flac", "aiff", "aac", "caf", "ogg", "opus"].contains(ext) ? ext : "mp3"
-        let target = try directory("audio").appendingPathComponent(Self.digest(track.id + "|" + (track.source ?? ""))).appendingPathExtension(sanitized)
-        // A file appears in downloads only after a complete transfer.
-        if !FileManager.default.fileExists(atPath: target.path) {
-            do { try FileManager.default.moveItem(at: file, to: target) }
-            catch { if !FileManager.default.fileExists(atPath: target.path) { throw error } }
+        guard let h=response as? HTTPURLResponse else{throw NoiseError.invalidResponse}
+        guard h.statusCode==200 else{throw NoiseError.remote(h.statusCode)}
+        let mime=h.mimeType?.lowercased() ?? ""
+        guard (mime.hasPrefix("audio/") || mime=="application/octet-stream"),
+            (try file.resourceValues(forKeys:[.fileSizeKey])).fileSize ?? 0 > 0 else{throw NoiseError.invalidFile}
+        let ext=URL(fileURLWithPath:source).pathExtension.lowercased()
+        let sanitized=Self.extensions.contains(ext) ? ext:"mp3"
+        let target=try directory("audio").appendingPathComponent(Self.digest(track.id+"|"+source)).appendingPathExtension(sanitized)
+        // A file appears only after a complete transfer.
+        if !FileManager.default.fileExists(atPath:target.path){
+            do{try FileManager.default.moveItem(at:file,to:target)}
+            catch{if !FileManager.default.fileExists(atPath:target.path){throw error}}
         }
+        progress?(1)
         return target
     }
     public func artwork(_ key: String) -> URL? {
@@ -66,4 +100,19 @@ public struct OfflineStore: Sendable {
         let file = try directory("artwork").appendingPathComponent(Self.digest(key))
         try data.write(to: file, options: .atomic); return file
     }
+}
+
+
+// Transfer progress is based on received bytes; unknown totals stay
+// indeterminate. Throttle the delegate so the main actor isn't flooded.
+private final class OfflineTransferDelegate:NSObject,URLSessionDownloadDelegate,@unchecked Sendable {
+    private let progress:(@Sendable (Double?)->Void)?
+    private var lastReport=Date.distantPast
+    init(progress:(@Sendable (Double?)->Void)?){self.progress=progress}
+    func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didFinishDownloadingTo location:URL){}
+    func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didWriteData bytesWritten:Int64,totalBytesWritten:Int64,totalBytesExpectedToWrite:Int64){
+        let now=Date();guard now.timeIntervalSince(lastReport)>=0.3 else{return};lastReport=now
+        progress?(totalBytesExpectedToWrite>0 ? min(1,Double(totalBytesWritten)/Double(totalBytesExpectedToWrite)):nil)
+    }
+    func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping(URLRequest?)->Void){completionHandler(nil)}
 }

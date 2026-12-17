@@ -1,4 +1,4 @@
-# NøiseCore · 0.8.0
+# NøiseCore · 0.9.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,12 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.9.0
+- Cola de descargas local por cuenta que reanuda trabajos pendientes al relanzar, pausa y reintenta sin bloquear las otras canciones.
+- Descarga manual de colecciones, progreso en bytes cuando se conoce el tamaño, deduplicación y selección de 48/96/128 kbps (96 descarga, 128 streaming por defecto).
+- Modo offline y prioridad de cualquier calidad local disponible; procesos de bajo consumo con dos transferencias simultáneas.
+- Pendientes: auto-descarga por colección, continuidad del archivo parcial por rangos, staging de PCM remoto y validación con una cuenta real.
 
 ## Novedades 0.8.0
 - Transporte fijo arriba, navegación y buscador lateral, mini-player con metadata y timeline.

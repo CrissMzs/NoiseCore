@@ -100,3 +100,16 @@ mantiene un identificador de dispositivo y contadores acumulativos; el Worker
 recibe lotes de hasta 250 filas con versión CAS. La conciliación por máximos
 no reenvía las filas de otros dispositivos ni elimina cambios concurrentes.
 Nøise Sessions se guardan en otro archivo local y no se suben.
+
+
+## Descargas 0.9
+OfflineStore mantiene las rutas hash existentes por ID y fuente, y encuentra
+cualquier variante completa antes de pedir una firma remota. La cola durable
+registra ID, metadatos, fuente elegida, fase y reintento; nunca guarda una URL
+firmada. Los trabajos activos pasan a pendientes al reiniciar y se reanudan
+automáticamente, sin asumir que un archivo parcial sea reproducible. Los
+errores de red reciben hasta dos reintentos con retroceso y pasan al final de
+la cola. Pausa y modo offline cancelan transferencias sin eliminar canciones
+ya descargadas. Por cuenta, el límite inicial es dos transferencias. La lista
+de archivos completos se construye con una sola lectura del directorio para
+evitar miles de consultas al sistema de archivos.

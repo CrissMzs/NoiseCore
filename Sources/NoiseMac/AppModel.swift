@@ -60,7 +60,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var account: Member?
     @Published private(set) var config: Deployment?
     @Published private(set) var downloadIDs = Set<String>()
-    @Published private(set) var downloading = Set<String>()
+    @Published private(set) var downloadQueue=DownloadQueue()
+    @Published private(set) var downloadProgress:[String:Double]=[:]
+    @Published private(set) var offlinePrefs=OfflinePreferences()
+    var downloading:Set<String>{Set(downloadQueue.jobs.filter{$0.phase != .failed}.map(\.id))}
+    private var downloadWakeTask:Task<Void,Never>?
     @Published private(set) var recentIDs: [String] = []
     @Published private(set) var online = false
     @Published private(set) var busy = false
@@ -85,6 +89,7 @@ final class AppModel: ObservableObject {
     private(set) var store: OfflineStore
     private var byID: [String: Track] = [:]
     private var downloadManifest: [Track] = []
+    private var manifestByID:[String:Track]=[:]
     private let imageMemory = NSCache<NSString, NSImage>()
     private var imageJobs: [String: Task<Data?, Never>] = [:]
     private var generation = UUID()
@@ -239,9 +244,9 @@ final class AppModel: ObservableObject {
     private func resetWork() {
         generation = UUID()
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil; lyricsTask?.cancel(); folderTask?.cancel()
-        downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloading = []; lyrics = nil
+        downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics = nil
         imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
-        downloadManifest = []
+        downloadManifest = [];manifestByID=[:]
         player.stop();closeExpandedPlayer();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
     }
     private func activate(_ member: Member, config: Deployment) {
@@ -249,13 +254,22 @@ final class AppModel: ObservableObject {
         local = []; folderName = ""
         catalog = []; journal = LibraryJournal(); recentIDs = []; downloadIDs = []
         store = OfflineStore.scoped(root: root, deployment: config, userID: member.id)
-        loadDisk(); syncStatus = "Biblioteca local"
+        loadDisk(); syncStatus = "Biblioteca local";pumpDownloads()
     }
     private func loadDisk() {
         do {
             if account != nil {
                 catalog = try store.read([Track].self, name: "catalog") ?? []
                 downloadManifest = try store.read([Track].self, name: "download-manifest") ?? []
+                downloadQueue=try store.read(DownloadQueue.self,name:"download-queue") ?? DownloadQueue()
+                offlinePrefs=try store.read(OfflinePreferences.self,name:"offline-preferences") ?? OfflinePreferences()
+                downloadQueue.restored()
+                for job in downloadQueue.jobs where store.audio(job.track,source:job.source) != nil{
+                    downloadManifest.removeAll{$0.id==job.id};downloadManifest.append(job.track)
+                }
+                try store.write(downloadManifest,name:"download-manifest")
+                downloadQueue.removeCompleted(store.downloadedIDs(downloadManifest))
+                try store.write(downloadQueue,name:"download-queue")
             }
             journal = try store.read(LibraryJournal.self, name: "library") ?? LibraryJournal()
             listening=try store.read(ListeningJournal.self,name:"listening") ?? ListeningJournal()
@@ -270,8 +284,9 @@ final class AppModel: ObservableObject {
         } catch { notification = "No se pudo leer la copia local: " + error.localizedDescription }
     }
     private func rebuildIndex() {
+        manifestByID=Dictionary(downloadManifest.map{($0.id,$0)},uniquingKeysWith:{_,new in new})
         byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
-        downloadIDs = Set(tracks.filter { store.audio($0) != nil }.map(\.id))
+        downloadIDs=store.downloadedIDs(tracks+downloadManifest)
     }
     func refresh() {
         guard account != nil, let client, loadTask == nil else { return }
@@ -289,7 +304,7 @@ final class AppModel: ObservableObject {
                 }
                 guard generation == epoch else { return }
                 try currentStore.write(remote.map { $0.withoutEphemeralCover() }, name: "catalog")
-                catalog = remote; rebuildIndex(); online = true
+                catalog = remote; rebuildIndex(); online = true;pumpDownloads()
                 if player.track == nil, let saved = try? currentStore.read(PlaybackSnapshot.self, name: "playback") {
                     player.restore(saved, tracks: byID)
                 }
@@ -417,13 +432,15 @@ final class AppModel: ObservableObject {
     }
     func clearFolder() { folderTask?.cancel(); player.stop(); scanningFolder = false; local = []; folderName = ""; rebuildIndex() }
     func play(_ song: Track, in rows: [Track]) {
+        let playable=offlinePrefs.offlineOnly ? rows.filter{$0.isLocal || downloadIDs.contains($0.id)}:rows
+        guard playable.contains(where:{$0.id==song.id})else{notification="Esta canción no está descargada. Desactiva el modo sin conexión para reproducirla.";return}
         var origin:String?
         if case .playlist(let id) = route, playlist(id)?.trackIDs.contains(song.id) == true {
             origin=id
             if playlist(id)?.mix.enabled==true{player.shuffle=false}
             edit(LibraryOperation(.played, target: id))
         }
-        player.start(rows, at: song.id,originPlaylist:origin)
+        player.start(playable, at: song.id,originPlaylist:origin)
     }
     private func mixPlan(id:String,rows:[Track],index:Int,next:Int)->MixPlan? {
         guard let p=playlist(id),p.mix.enabled,rows.indices.contains(index),rows.indices.contains(next),p.trackIDs.contains(rows[index].id),p.trackIDs.contains(rows[next].id),index != next else{return nil}
@@ -441,43 +458,133 @@ final class AppModel: ObservableObject {
     }
     func localAudio(_ track:Track)->URL? {
         if let path=track.localPath,FileManager.default.fileExists(atPath:path){return URL(fileURLWithPath:path)}
-        return store.audio(track)
+        return store.audio(track) ?? manifestByID[track.id].flatMap{store.audio($0)}
     }
     private func resolveAudio(_ track: Track) async throws -> URL {
         if let file=localAudio(track){return file}
-        guard let client, let source = track.source else { throw NoiseError.missingAudio }
-        return try await client.sign(source)
-    }
-    func toggleDownload(_ track: Track) {
-        if downloading.contains(track.id) { downloadTasks[track.id]?.cancel(); return }
-        if downloadIDs.contains(track.id) {
-            do {
-                try store.removeAudio(track); downloadIDs.remove(track.id)
-                downloadManifest.removeAll { $0.id == track.id }
-                try store.write(downloadManifest, name: "download-manifest")
-                rebuildIndex()
+        guard !offlinePrefs.offlineOnly,let client,let source=offlinePrefs.streamQuality.source(for:track)else{throw NoiseError.missingAudio}
+        do{return try await client.sign(source)}
+        catch{
+            try Task.checkCancellation()
+            if let local=localAudio(track){return local}
+            // One bounded retry for intermittent network, without sharing
+            // cancellation with authenticated catalog/download operations.
+            if let error=error as? URLError, [.timedOut,.networkConnectionLost,.cannotConnectToHost,.notConnectedToInternet].contains(error.code){
+                try await Task.sleep(for:.milliseconds(750))
+                try Task.checkCancellation()
+                if let local=localAudio(track){return local}
+                return try await client.sign(source)
             }
-            catch { notification = error.localizedDescription }
+            throw error
+        }
+    }
+    func downloadJob(_ id:String)->DownloadJob?{downloadQueue.jobs.first{$0.id==id}}
+    private func saveQueue(_ queue:DownloadQueue)->Bool{
+        do{try store.write(queue,name:"download-queue");downloadQueue=queue;return true}
+        catch{notification="No se pudo guardar la cola de descargas.";return false}
+    }
+    func setOfflinePreferences(_ preferences:OfflinePreferences){
+        do{try store.write(preferences,name:"offline-preferences");offlinePrefs=preferences}
+        catch{notification="No se pudieron guardar los ajustes.";return}
+        if preferences.offlineOnly{
+            var updated=downloadQueue;updated.restored()
+            if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
+        }
+        pumpDownloads()
+    }
+    func enqueueDownloads(_ tracks:[Track]){
+        guard account != nil else{return}
+        var q=downloadQueue
+        guard q.enqueue(tracks,quality:offlinePrefs.downloadQuality,have:downloadIDs)>0 else{return}
+        if saveQueue(q){pumpDownloads()}
+    }
+    func pauseDownloads(_ paused:Bool){
+        var q=downloadQueue;q.setPaused(paused)
+        guard saveQueue(q)else{return}
+        if paused{downloadTasks.values.forEach{$0.cancel()}}
+        pumpDownloads()
+    }
+    func cancelDownload(_ id:String){
+        var q=downloadQueue;q.cancel(id)
+        if saveQueue(q){downloadTasks[id]?.cancel();downloadProgress[id]=nil;pumpDownloads()}
+    }
+    func retryDownload(_ id:String){
+        var q=downloadQueue;q.retry(id)
+        if saveQueue(q){pumpDownloads()}
+    }
+    func toggleDownload(_ track:Track){
+        if let job=downloadJob(track.id){
+            if job.phase == .failed{retryDownload(track.id)}else{cancelDownload(track.id)}
             return
         }
-        guard let client, let source = track.source, !track.isLocal else { return }
-        let epoch = generation, currentStore = store
-        downloading.insert(track.id)
-        downloadTasks[track.id] = Task { [weak self] in
-            guard let self else { return }
-            defer { if generation == epoch { downloading.remove(track.id); downloadTasks[track.id] = nil } }
-            do {
-                let url = try await client.sign(source)
-                _ = try await currentStore.download(track, url: url)
-                guard generation == epoch else { return }
-                downloadIDs.insert(track.id)
-                downloadManifest.removeAll { $0.id == track.id }
-                downloadManifest.append(track.withoutEphemeralCover())
-                try currentStore.write(downloadManifest, name: "download-manifest")
-                _ = await artwork(track)
-            } catch {
-                guard generation == epoch, !Task.isCancelled else { return }
-                notification = "No se pudo descargar " + track.title + ". " + error.localizedDescription
+        if downloadIDs.contains(track.id){
+            do{
+                try store.removeAudio(track)
+                if let prior=manifestByID[track.id]{try store.removeAudio(prior)}
+                downloadManifest.removeAll{$0.id==track.id}
+                try store.write(downloadManifest,name:"download-manifest")
+                rebuildIndex()
+            }catch{notification=error.localizedDescription}
+        }else{enqueueDownloads([track])}
+    }
+    private func pumpDownloads(){
+        downloadWakeTask?.cancel();downloadWakeTask=nil
+        guard account != nil,let client,!offlinePrefs.offlineOnly,!downloadQueue.paused else{return}
+        let capacity=offlinePrefs.concurrency-downloadTasks.count
+        guard capacity>0 else{return}
+        var q=downloadQueue
+        let jobs=q.begin(capacity:capacity,excluding:Set(downloadTasks.keys))
+        if !jobs.isEmpty{
+            guard saveQueue(q)else{return}
+            for job in jobs{startDownload(job,client:client)}
+        }
+        if let retry=downloadQueue.jobs.filter({$0.phase == .pending && downloadTasks[$0.id]==nil}).compactMap(\.retryAt).min(),downloadTasks.count<offlinePrefs.concurrency{
+            let delay=max(0.5,retry.timeIntervalSinceNow)
+            downloadWakeTask=Task{[weak self] in
+                try? await Task.sleep(for:.seconds(delay));guard !Task.isCancelled else{return}
+                self?.pumpDownloads()
+            }
+        }
+    }
+    private func startDownload(_ job:DownloadJob,client:CloudClient){
+        let epoch=generation,currentStore=store,id=job.id
+        downloadTasks[id]=Task{[weak self] in
+            guard let self else{return}
+            defer{
+                if generation==epoch{
+                    downloadTasks[id]=nil;downloadProgress[id]=nil;pumpDownloads()
+                }
+            }
+            do{
+                let url=try await client.sign(job.source)
+                try Task.checkCancellation()
+                _=try await currentStore.download(job.track,url:url,source:job.source,progress:{[weak self] value in
+                    Task{@MainActor in
+                        guard let self,self.generation==epoch,self.downloadJob(id)?.phase == .active else{return}
+                        self.downloadProgress[id]=value
+                    }
+                })
+                guard generation==epoch else{return}
+                if Task.isCancelled || downloadJob(id)?.phase != .active {
+                    if downloadJob(id)==nil{try? currentStore.removeAudio(job.track,source:job.source)}
+                    return
+                }
+                var manifest=downloadManifest;manifest.removeAll{$0.id==id};manifest.append(job.track)
+                try currentStore.write(manifest,name:"download-manifest");downloadManifest=manifest;rebuildIndex()
+                var updated=downloadQueue;updated.cancel(id);_ = saveQueue(updated)
+                // Cover caching is independent, never holds a queue slot.
+                Task{[weak self] in if let self,self.generation==epoch{_ = await self.artwork(job.track)}}
+            }catch{
+                guard generation==epoch else{return}
+                if Task.isCancelled{
+                    if downloadJob(id)==nil{try? currentStore.removeAudio(job.track,source:job.source)}
+                    return
+                }
+                var updated=downloadQueue
+                let status=(error as? NoiseError).flatMap{value -> Int? in if case .remote(let code)=value{return code};return nil}
+                let retryable=error is URLError || status == 429 || status.map{$0>=500}==true
+                updated.failure(id,message:error.localizedDescription,retryable:retryable)
+                _ = saveQueue(updated)
             }
         }
     }

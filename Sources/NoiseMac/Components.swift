@@ -129,13 +129,7 @@ struct TrackRow: View {
             }.buttonStyle(.plain)
             Text(durationLabel(song.duration)).monospacedDigit().font(.system(size: 12)).foregroundStyle(.secondary)
             IconButton(symbol: model.isLiked(song) ? "heart.fill" : "heart", label: "Favorito", color: model.isLiked(song) ? model.color : .secondary) { model.toggleFavorite(song) }
-            if !song.isLocal {
-                if model.downloading.contains(song.id) {
-                    Button { model.toggleDownload(song) } label: { ProgressView().controlSize(.small).frame(width: 32, height: 32) }.buttonStyle(.plain).help("Cancelar descarga")
-                } else {
-                    IconButton(symbol: model.downloadIDs.contains(song.id) ? "checkmark.circle.fill" : "arrow.down.circle", label: model.downloadIDs.contains(song.id) ? "Quitar descarga" : "Descargar", color: model.downloadIDs.contains(song.id) ? model.color : .secondary) { model.toggleDownload(song) }
-                }
-            }
+            if !song.isLocal,model.account != nil{DownloadStatusButton(model:model,track:song)}
             Menu {
                 Button("Reproducir a continuación") { player.addNext(song) }
                 Button("Añadir a la cola") { player.enqueue(song) }

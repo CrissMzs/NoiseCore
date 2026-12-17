@@ -136,7 +136,7 @@ struct MainView: View {
         case .search: searchPage
         case .library: libraryPage
         case .favorites: heading("Favoritas", "\(model.favorites.count) canciones"); collectionActions(model.favorites); TrackList(model: model, tracks: model.favorites)
-        case .downloads: heading("Descargadas", "\(model.downloaded.count) canciones disponibles sin internet"); collectionActions(model.downloaded); TrackList(model: model, tracks: model.downloaded)
+        case .downloads: heading("Descargadas", "\(model.downloaded.count) canciones disponibles sin internet"); DownloadQueuePanel(model:model); collectionActions(model.downloaded,showDownload:false); TrackList(model: model, tracks: model.downloaded)
         case .storage: storagePage
         case .album(let key):
             let rows = model.album(key)
@@ -352,10 +352,16 @@ struct MainView: View {
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    private func collectionActions(_ rows: [Track]) -> some View {
+    private func collectionActions(_ rows: [Track],showDownload:Bool=true) -> some View {
         HStack(spacing: 10) {
             Button { if let first = rows.first { model.player.shuffle = false; model.play(first, in: rows) } } label: { Label("Reproducir", systemImage: "play.fill") }.buttonStyle(.borderedProminent).controlSize(.large)
             Button { if let first = rows.randomElement() { model.player.shuffle = true; model.play(first, in: rows) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large)
+            if model.account != nil,showDownload,rows.contains(where:{!$0.isLocal}){
+                let complete=rows.allSatisfy{$0.isLocal || model.downloadIDs.contains($0.id)}
+                Button{if complete{model.navigate(.downloads)}else{model.enqueueDownloads(rows)}}label:{
+                    Image(systemName:complete ? "checkmark.circle.fill":"arrow.down.circle").font(.system(size:19)).foregroundStyle(complete ? model.color:.primary)
+                }.buttonStyle(.bordered).controlSize(.large).help(complete ? "Colección descargada":"Descargar colección")
+            }
         }.disabled(rows.isEmpty)
     }
     private func openPlaylistEditor(_ p: Playlist?) {
