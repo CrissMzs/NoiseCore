@@ -1,12 +1,11 @@
 import AVFoundation
 import Foundation
 
-/// Preparatory DSP for a future AVAudioEngine dual-deck transport.
+/// Bounded PCM transition DSP for the native sample-clock transport.
 /// Reads only the source ranges needed by one transition; generates stereo
-/// float PCM with one shared output sample clock. Not wired to the current
-/// AVPlayer UI until the file/stream handoff is verified on macOS.
+/// float PCM with one shared output sample clock.
 public enum PCMTransitionRenderer {
-    public struct Prepared {
+    public struct Prepared: @unchecked Sendable {
         public let audio: AVAudioPCMBuffer
         public let boundaryFrame: AVAudioFramePosition
         public let outgoingStart: Double
@@ -34,6 +33,7 @@ public enum PCMTransitionRenderer {
         output.frameLength = AVAudioFrameCount(mapping.frameCount)
         var aFilters = [LowShelf(), LowShelf()], bFilters = [LowShelf(), LowShelf()]
         for i in 0..<mapping.frameCount {
+            if i % 4096 == 0 { try Task.checkCancellation() }
             let state = mapping.at(i)
             for ch in 0..<2 {
                 let rawA = state.outgoingPosition.map { aa.sample(at: $0, channel: ch) } ?? 0

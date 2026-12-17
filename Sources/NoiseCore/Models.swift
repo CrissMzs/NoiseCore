@@ -212,8 +212,9 @@ public struct PlaybackSnapshot: Codable, Equatable, Sendable {
     public var shuffle: Bool
     public var repeatMode: String
     public var volume: Double
-    public init(trackIDs: [String], index: Int, position: Double, shuffle: Bool, repeatMode: String, volume: Double) {
+    public var originPlaylist:String?
+    public init(trackIDs: [String], index: Int, position: Double, shuffle: Bool, repeatMode: String, volume: Double, originPlaylist:String?=nil) {
         self.trackIDs = trackIDs; self.index = index; self.position = position
-        self.shuffle = shuffle; self.repeatMode = repeatMode; self.volume = volume
+        self.shuffle = shuffle; self.repeatMode = repeatMode; self.volume = volume;self.originPlaylist=originPlaylist
     }
 }

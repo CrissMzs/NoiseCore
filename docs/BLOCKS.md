@@ -6,8 +6,8 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | 01 · Cuenta, inicio de sesión, catálogo, caché | config.js, cloud.js, library-sync.js | Portado inicial 0.1–0.2; QA pendiente |
 | 02 · Biblioteca, playlists, búsquedas, álbum y artista | app.js, library-index.js, playlist-visibility.js | Parcial 0.1–0.2; QA pendiente |
 | 03 · Player, cola, controles del sistema | player.js, playback-source.js, player-sheet.js | Portado básico 0.1–0.2; falta audio avanzado |
-| 04 · Mix Mode: modelo, editor, persistencia y audio | playlist-mix.js, mix-editor.js, player.js | 0.5: editor, persistencia y preview local portados; transporte y QA pendientes |
-| 05 · Audio: transporte PCM, reproducción continua, crossfade, EQ, K, normalización | player.js, audio-preferences.js, equalizer.js, audio-processing.js | En curso |
+| 04 · Mix Mode: modelo, editor, persistencia y audio | playlist-mix.js, mix-editor.js, player.js | 0.5: editor/persistencia/preview; 0.6: transporte PCM local conectado; QA y caso remoto pendientes |
+| 05 · Audio: transporte PCM, reproducción continua, crossfade, EQ, K, normalización | player.js, audio-preferences.js, equalizer.js, audio-processing.js | 0.6: PCM, gapless/crossfade/EQ local portados; K, normalización, remoto y QA pendientes |
 | 06 · Descargas offline y calidad | app.js, playback-source.js, large-audio.js | Parcial; cola, calidad, descarga en colección pendientes |
 | 07 · Letras y portada animada, player completo | app.js, player-sheet.js, player-132.css | Parcial (LRC) |
 | 08 · Amigos, perfiles, chat y Blend | social.js, social-chat.js, noise-blend.js | Parcial 0.3–0.4 |
@@ -25,3 +25,4 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.3.0: directorio social y chat.
 - 0.4.0: ADN y Blend, 21 pruebas macOS superadas.
 - 0.5.0: interfaz y edición de Mix Mode, persistencia por pareja, formas de onda reales y previsualización PCM; pendiente transporte continuo.
+- 0.6.0: transporte PCM, mapeo por frames, continuidad de fase y EQ para archivos; AVPlayer como ruta alternativa.

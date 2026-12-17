@@ -1,0 +1,44 @@
+import XCTest
+import AVFoundation
+@testable import NoiseCore
+final class PCMTransportTests:XCTestCase {
+    func testTransitionClockDoesNotRestartIncoming() throws {
+        var p=MixPlan();p.inOffset=12;p.inRate=1.15;p.duration=7
+        let frames=try TransitionFrames(plan:p,outDuration:90,inDuration:100,sampleRate:48000)
+        let old=UUID(),new=UUID()
+        let span=PCMClockSpan(first:1000,count:frames.frameCount,sampleRate:48000,mapping:.transition(outgoing:0,outgoingSegment:old,incoming:1,incomingSegment:new,frames:frames))
+        XCTAssertEqual(span.position(at:999+Int64(frames.boundaryFrame)).segment,old)
+        XCTAssertEqual(span.position(at:1000+Int64(frames.boundaryFrame)).segment,new)
+        XCTAssertEqual(span.position(at:span.end).seconds,frames.incomingContinuation,accuracy:0.000001)
+        let next=PCMClockSpan(first:span.end,count:1000,sampleRate:48000,mapping:.straight(index:1,segment:new,start:frames.incomingContinuation,duration:frames.inDuration))
+        XCTAssertEqual(next.position(at:next.first).seconds,span.position(at:span.end).seconds,accuracy:0.000001)
+    }
+    func testReaderChunkMatchesWholeRange() async throws {
+        let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".caf")
+        defer{try? FileManager.default.removeItem(at:url)}
+        let format=try XCTUnwrap(AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:44100,channels:1,interleaved:false))
+        let buffer=try XCTUnwrap(AVAudioPCMBuffer(pcmFormat:format,frameCapacity:22050))
+        buffer.frameLength=22050
+        for i in 0..<22050 {buffer.floatChannelData![0][i]=Float(sin(Double(i)*0.057)*0.5)}
+        do{let file=try AVAudioFile(forWriting:url,settings:format.settings);try file.write(from:buffer)}
+        let reader=try PCMFileReader(url:url)
+        let allResult=try await reader.read(at:0.01,maxFrames:4800)
+        let aResult=try await reader.read(at:0.01,maxFrames:2200)
+        let bResult=try await reader.read(at:0.01+2200/48000.0,maxFrames:2600)
+        let all=try XCTUnwrap(allResult),a=try XCTUnwrap(aResult),b=try XCTUnwrap(bResult)
+        XCTAssertEqual(a.frames+b.frames,all.frames)
+        for i in 0..<all.frames {
+            let part=i<a.frames ? a.buffer.floatChannelData![0][i]:b.buffer.floatChannelData![0][i-a.frames]
+            XCTAssertEqual(part,all.buffer.floatChannelData![1][i],accuracy:0.000002)
+        }
+        let end=try await reader.read(at:reader.duration,maxFrames:1000)
+        XCTAssertNil(end)
+    }
+    func testEQPresetsAndBounds() {
+        var eq=EqualizerState();eq.preset("Graves")
+        XCTAssertTrue(eq.enabled);XCTAssertEqual(eq.bands.count,10)
+        XCTAssertEqual(eq.bands[0].gain,5);XCTAssertEqual(eq.bands[9].type,.highshelf)
+        eq.bands[0].gain=99;eq.bands[0].frequency=0;eq.master=12
+        let p=eq.normalized();XCTAssertEqual(p.bands[0].gain,12);XCTAssertEqual(p.bands[0].frequency,20);XCTAssertEqual(p.master,6)
+    }
+}

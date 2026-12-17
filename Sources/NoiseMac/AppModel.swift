@@ -100,6 +100,11 @@ final class AppModel: ObservableObject {
             guard let self else { throw NoiseError.changedAccount }
             return try await self.resolveAudio(song)
         }
+        player.localURL={[weak self] track in self?.localAudio(track)}
+        player.mixPlanProvider={[weak self] id,rows,index,next in self?.mixPlan(id:id,rows:rows,index:index,next:next)}
+        player.onAudioPreferencesChanged={[weak self] prefs in
+            guard let self else{return};try? self.store.write(prefs,name:"audio-preferences")
+        }
         player.onStarted = { [weak self] song in self?.recordRecent(song) }
         player.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
@@ -231,6 +236,7 @@ final class AppModel: ObservableObject {
             }
             journal = try store.read(LibraryJournal.self, name: "library") ?? LibraryJournal()
             recentIDs = try store.read([String].self, name: "recents") ?? []
+            player.audioPreferences=(try store.read(NativeAudioPreferences.self,name:"audio-preferences") ?? NativeAudioPreferences()).normalized
             rebuildIndex()
             if let saved = try store.read(PlaybackSnapshot.self, name: "playback") {
                 player.restore(saved, tracks: byID)
@@ -296,6 +302,7 @@ final class AppModel: ObservableObject {
         do {
             try store.write(updated, name: "library")
             journal = updated
+            if operation.target==player.originPlaylist,[.mixEnabled,.mixPair,.removeMixPair,.removeTrack,.deletePlaylist].contains(operation.action){player.refreshMix()}
             if account != nil { syncStatus = "Cambios pendientes"; sync() }
         } catch { notification = "No se pudo guardar el cambio: " + error.localizedDescription }
     }
@@ -341,10 +348,23 @@ final class AppModel: ObservableObject {
     }
     func clearFolder() { folderTask?.cancel(); player.stop(); scanningFolder = false; local = []; folderName = ""; rebuildIndex() }
     func play(_ song: Track, in rows: [Track]) {
+        var origin:String?
         if case .playlist(let id) = route, playlist(id)?.trackIDs.contains(song.id) == true {
+            origin=id
+            if playlist(id)?.mix.enabled==true{player.shuffle=false}
             edit(LibraryOperation(.played, target: id))
         }
-        player.start(rows, at: song.id)
+        player.start(rows, at: song.id,originPlaylist:origin)
+    }
+    private func mixPlan(id:String,rows:[Track],index:Int,next:Int)->MixPlan? {
+        guard let p=playlist(id),p.mix.enabled,rows.indices.contains(index),rows.indices.contains(next),p.trackIDs.contains(rows[index].id),p.trackIDs.contains(rows[next].id),index != next else{return nil}
+        let from=rows[index],to=rows[next],mix=p.mix,plan=mix.plan(from.id,to.id)
+        let floor:Double
+        if index>0,p.trackIDs.contains(rows[index-1].id) {
+            let prior=mix.plan(rows[index-1].id,from.id)
+            floor=prior.incomingFloor(prior.window(outDuration:rows[index-1].duration,inDuration:from.duration))
+        }else{floor=0}
+        return try? plan.constrained(outDuration:from.duration,inDuration:to.duration,outgoingFloor:floor)
     }
     func recordRecent(_ track: Track) {
         var next = recentIDs.filter { $0 != track.id }; next.insert(track.id, at: 0)

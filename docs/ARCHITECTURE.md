@@ -76,3 +76,17 @@ conectado este renderer al transporte para no simular una entrega continua.
 El código se escribe en Linux sin Xcode. El workflow sí corre en un runner
 macOS 15 arm64 de GitHub Actions: el checkpoint 0.1.0 compiló, pasó las ocho
 pruebas y generó un artefacto. Esto no equivale a QA interactivo en tu Mac.
+
+
+## Transporte de audio 0.6
+Para archivos compatibles se usa AVAudioEngine con un único AVAudioPlayerNode
+y un AVAudioUnitEQ. PCMFileReader lee tramos acotados (hasta 8192 frames
+solicitados por el player) fuera del actor de UI y convierte a estéreo a 48 kHz.
+Los bloques se programan consecutivamente, y PCMClockSpan mapea el reloj de
+render a la posición fuente y al índice de la cola. Mix Mode prepara la ventana
+y recuperación de velocidad; al terminar el bloque se continúa en la marca
+exacta, incluso tras la entrega de la segunda pista a la interfaz. Si una
+transición no está preparada a tiempo, no se retrocede en el audio ni se
+espera a la red. El modo AVPlayer continúa disponible para streams y
+decodificadores incompatibles. Falta validar latencia, conexión a dispositivos,
+precarga remota y continuidad audible en hardware.

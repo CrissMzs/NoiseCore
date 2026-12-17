@@ -1,4 +1,4 @@
-# NøiseCore · 0.5.0
+# NøiseCore · 0.6.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -62,11 +62,17 @@ No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
 
+## Novedades 0.6.0
+- Transporte AVAudioEngine con reloj de muestras y bloques PCM acotados.
+- Mix Mode y crossfade en cola local, sin reiniciar la pista entrante en el handoff.
+- Programación consecutiva para gapless, ecualizador nativo de 10 bandas y preferencias persistentes.
+- Los streams remotos mantienen la ruta AVPlayer; pendiente precarga remota y QA de audio en hardware.
+
 ## Novedades 0.5.0
 - Formato Mix Mode de la PWA, diario CAS por pareja y activación persistente por playlist.
 - Editor nativo de volumen, bajos, puntos, duración, marcas y velocidad.
 - Formas de onda reales y preview PCM para audios locales/descargados.
-- La reproducción continua de mezclas todavía no está conectada al player principal.
+- En este checkpoint el transporte principal aún no estaba conectado.
 
 Consulta [el registro de bloques](docs/BLOCKS.md).
 

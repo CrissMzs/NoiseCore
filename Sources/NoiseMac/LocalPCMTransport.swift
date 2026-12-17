@@ -1,0 +1,228 @@
+import AVFoundation
+import Foundation
+import NoiseCore
+
+/// Single output clock and bounded look-ahead. AVAudioPlayerNode receives
+/// contiguous blocks; a transition buffer precedes the incoming file's exact
+/// continuation, with no decoder restart at the user-visible handoff.
+@MainActor
+final class LocalPCMTransport {
+    private struct Source {
+        let index:Int
+        let segment:UUID
+        let url:URL
+        let reader:PCMFileReader
+        var position:Double
+        var duration:Double{reader.duration}
+    }
+    private struct Candidate {
+        let source:Source
+        let prepared:PCMTransitionRenderer.Prepared?
+        let frames:TransitionFrames?
+    }
+    let rate:Double=48000
+    private var engine:AVAudioEngine?
+    private var node:AVAudioPlayerNode?
+    private var eq:AVAudioUnitEQ?
+    private var source:Source?
+    private var candidate:Candidate?
+    private var queue:[PCMClockSpan]=[]
+    private var scheduled:Int64=0
+    private var completed:Int64=0
+    private var rendered:Int64=0
+    private var audibleSegment:UUID?
+    private var epoch=UUID()
+    private var lookaheadEpoch=UUID()
+    private var pumpTask:Task<Void,Never>?
+    private var prepareTask:Task<Void,Never>?
+    private var timer:Timer?
+    private var routeObserver:NSObjectProtocol?
+    private var ended=false
+    private var finishing=false
+    private var ready=false
+    private var wantsPlay=false
+    private var failed=false
+    private var eqState=EqualizerState()
+    private var level:Float=0.9
+    var active:Bool{source != nil || engine != nil}
+    var playing:Bool{wantsPlay && ready && node?.isPlaying==true}
+    var hasCommittedNext:Bool {
+        guard let source,let audibleSegment else{return false}
+        return source.segment != audibleSegment
+    }
+    var onPosition:((PCMClockSpan.Position,Bool,Bool)->Void)?
+    var onEnd:(()->Void)?
+    var onError:((Error)->Void)?
+    func start(url:URL,index:Int,offset:Double,play:Bool) async throws {
+        stop()
+        let generation=epoch
+        let reader=try await Task.detached(priority:.userInitiated){try PCMFileReader(url:url)}.value
+        try Task.checkCancellation()
+        guard generation==epoch else{throw CancellationError()}
+        let format=AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:rate,channels:2,interleaved:false)!
+        let graph=AVAudioEngine(),p=AVAudioPlayerNode(),filter=AVAudioUnitEQ(numberOfBands:10)
+        graph.attach(p);graph.attach(filter)
+        graph.connect(p,to:filter,format:format);graph.connect(filter,to:graph.mainMixerNode,format:format)
+        graph.mainMixerNode.outputVolume=level
+        engine=graph;node=p;eq=filter
+        applyEQ(eqState)
+        do{try graph.start()}catch{stop();throw error}
+        source=Source(index:index,segment:UUID(),url:url,reader:reader,position:max(0,min(reader.duration,offset)))
+        audibleSegment=source?.segment;wantsPlay=play
+        let t=Timer(timeInterval:0.08,repeats:true){[weak self] _ in Task{@MainActor in self?.tick()}}
+        RunLoop.main.add(t,forMode:.common);timer=t
+        routeObserver=NotificationCenter.default.addObserver(forName:.AVAudioEngineConfigurationChange,object:graph,queue:.main){[weak self] _ in
+            Task{@MainActor in
+                guard let self,self.epoch==generation,self.active else{return}
+                // A graph configuration reset invalidates old scheduled frames.
+                self.fail(NoiseError.invalidFile)
+            }
+        }
+        pump()
+    }
+    func setVolume(_ volume:Double){level=Float(MixPlan.clamp(volume,0,1));engine?.mainMixerNode.outputVolume=level}
+    func applyEQ(_ state:EqualizerState) {
+        eqState=state.normalized();guard let eq else{return}
+        eq.globalGain=Float(eqState.enabled ? eqState.master:0)
+        for (parameter,band) in zip(eq.bands,eqState.bands){
+            switch band.type {case .lowshelf:parameter.filterType = .lowShelf;case .highshelf:parameter.filterType = .highShelf;case .peaking:parameter.filterType = .parametric}
+            parameter.frequency=Float(min(band.frequency,rate*0.499))
+            parameter.gain=Float(band.gain)
+            parameter.bandwidth=Float(MixPlan.clamp(2*asinh(1/(2*band.q))/log(2),0.05,5))
+            parameter.bypass = !eqState.enabled || !band.enabled
+        }
+        eq.bypass = !eqState.enabled
+    }
+    func setPlaying(_ play:Bool){
+        wantsPlay=play
+        if play && ready{node?.play()}else{node?.pause()}
+        tick()
+    }
+    func stop(){
+        epoch=UUID();lookaheadEpoch=UUID()
+        timer?.invalidate();timer=nil;prepareTask?.cancel();prepareTask=nil;pumpTask?.cancel();pumpTask=nil
+        if let routeObserver{NotificationCenter.default.removeObserver(routeObserver)};routeObserver=nil
+        node?.stop();engine?.stop();engine=nil;node=nil;eq=nil
+        source=nil;candidate=nil;queue=[];scheduled=0;completed=0;rendered=0;audibleSegment=nil
+        wantsPlay=false;ready=false;ended=false;finishing=false;failed=false
+    }
+    /// Resolve and prepare separately from the active decoder. If an upstream
+    /// file is not ready before the scheduled mark, play the current source
+    /// normally, rather than jumping back or emitting an unfinished mix.
+    func setNext(url:URL?,index:Int?,plan:MixPlan?){
+        guard let outgoing=source,!hasCommittedNext,!finishing else{return}
+        prepareTask?.cancel();candidate=nil;let revision=UUID();lookaheadEpoch=revision
+        guard let url,let index,url.isFileURL else{return}
+        let generation=epoch,rate=rate
+        prepareTask=Task { [weak self] in
+            do{
+                let reader=try await Task.detached(priority:.utility){try PCMFileReader(url:url)}.value
+                guard let self,self.epoch==generation,self.lookaheadEpoch==revision,!Task.isCancelled,self.source?.segment==outgoing.segment else{return}
+                let incoming=Source(index:index,segment:UUID(),url:url,reader:reader,position:0)
+                var prepared:PCMTransitionRenderer.Prepared?,mapping:TransitionFrames?
+                if let plan {
+                    let frames=try TransitionFrames(plan:plan,outDuration:outgoing.duration,inDuration:incoming.duration,sampleRate:rate)
+                    if frames.window.outStart >= (self.source?.position ?? .infinity) {
+                        let work=Task.detached(priority:.userInitiated){try PCMTransitionRenderer.prepare(outgoing:outgoing.url,incoming:url,plan:plan,sampleRate:rate)}
+                        do{prepared=try await withTaskCancellationHandler(operation:{try await work.value},onCancel:{work.cancel()});mapping=frames}catch{if Task.isCancelled{return}}
+                    }
+                }
+                guard self.epoch==generation,self.lookaheadEpoch==revision,!Task.isCancelled,self.source?.segment==outgoing.segment,!self.finishing else{return}
+                // Reject mixes whose start has already entered scheduled PCM.
+                if let mapping,self.source!.position>mapping.window.outStart+1/rate{
+                    self.candidate=Candidate(source:incoming,prepared:nil,frames:nil)
+                }else{
+                    self.candidate=Candidate(source:incoming,prepared:prepared,frames:mapping)
+                }
+                self.pump()
+            }catch{}
+        }
+    }
+    private func tick(){
+        guard active,!failed else{return}
+        if let node,let time=node.lastRenderTime,let clock=node.playerTime(forNodeTime:time),clock.sampleTime>=0 {
+            let frames=Int64((Double(clock.sampleTime)*rate/max(1,clock.sampleRate)).rounded(.down))
+            rendered=max(rendered,min(scheduled,frames))
+        }
+        rendered=max(rendered,completed)
+        while queue.count>1,queue[0].end<=rendered{queue.removeFirst()}
+        if let span=queue.first {
+            let position=span.position(at:rendered)
+            audibleSegment=position.segment
+            onPosition?(position,playing,!ready)
+        }else if let source {
+            onPosition?(PCMClockSpan.Position(index:source.index,segment:source.segment,seconds:source.position,duration:source.duration),playing,!ready)
+        }
+        if finishing && completed>=scheduled && !ended {
+            ended=true;onEnd?();return
+        }
+        pump()
+    }
+    private func pump(){
+        guard active,!finishing,!failed,pumpTask==nil,scheduled-rendered<Int64(rate*2) else{return}
+        let generation=epoch
+        pumpTask=Task { [weak self] in
+            guard let self else{return}
+            defer{if self.epoch==generation {self.pumpTask=nil}}
+            do{
+                while self.epoch==generation,!Task.isCancelled,!self.finishing,self.scheduled-self.rendered<Int64(self.rate*2),var current=self.source {
+                    var next=self.candidate
+                    if let frames=next?.frames,let prepared=next?.prepared {
+                        let remaining=(frames.window.outStart-current.position)*self.rate
+                        if remaining<=1 && remaining>=(-1) {
+                            guard let next else{break}
+                            self.schedule(PCMBlock(prepared.audio),mapping:.transition(outgoing:current.index,outgoingSegment:current.segment,incoming:next.source.index,incomingSegment:next.source.segment,frames:frames))
+                            var incoming=next.source;incoming.position=prepared.incomingContinuation
+                            self.source=incoming;self.candidate=nil
+                            continue
+                        }
+                        if remaining<(-1) {
+                            if let value=next {next=Candidate(source:value.source,prepared:nil,frames:nil);self.candidate=next}
+                        }
+                    }
+                    if current.position>=current.duration-0.0000001 {
+                        if let next {
+                            self.source=next.source;self.candidate=nil;continue
+                        }
+                        // Do not stall waiting for a download; AVPlayer handles
+                        // the next network item via the normal end callback.
+                        self.finishing=true
+                        if self.scheduled==0{self.ended=true;self.onEnd?()}
+                        break
+                    }
+                    var frames=8192
+                    if let target=next?.frames?.window.outStart,next?.prepared != nil,target>current.position {
+                        frames=min(frames,max(1,Int(((target-current.position)*self.rate).rounded(.down))))
+                    }
+                    let oldPosition=current.position
+                    let decoded=try await current.reader.read(at:oldPosition,maxFrames:frames,outputRate:self.rate)
+                    guard self.epoch==generation,!Task.isCancelled else{return}
+                    guard let block=decoded else{current.position=current.duration;self.source=current;continue}
+                    self.schedule(block,mapping:.straight(index:current.index,segment:current.segment,start:oldPosition,duration:current.duration))
+                    current.position=min(current.duration,oldPosition+Double(block.frames)/self.rate);self.source=current
+                }
+                if self.epoch==generation,!self.ready,self.scheduled>0 {
+                    self.ready=true;if self.wantsPlay{self.node?.play()}
+                }
+            }catch {
+                if self.epoch==generation,!Task.isCancelled{self.fail(error)}
+            }
+        }
+    }
+    private func schedule(_ block:PCMBlock,mapping:PCMClockSpan.Mapping){
+        guard let node,block.frames>0 else{return}
+        let span=PCMClockSpan(first:scheduled,count:block.frames,sampleRate:rate,mapping:mapping)
+        queue.append(span);scheduled=span.end
+        let generation=epoch,end=span.end
+        node.scheduleBuffer(block.buffer,at:nil,options:[],completionCallbackType:.dataPlayedBack){[weak self] _ in
+            Task{@MainActor in
+                guard let self,self.epoch==generation else{return}
+                self.completed=max(self.completed,end)
+                self.tick()
+            }
+        }
+    }
+    private func fail(_ error:Error){
+        guard !failed else{return};failed=true;node?.pause();onError?(error)
+    }
+}

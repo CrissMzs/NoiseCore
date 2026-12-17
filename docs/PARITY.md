@@ -13,8 +13,8 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Inicio | Parcial | Actual, recientes por canción, últimos añadidos, playlists; faltan módulos dinámicos de PWA. |
 | Búsqueda | Parcial | Local, títulos/álbumes/artistas/playlist. Falta integración Spotify/Deezer y sugerencias. |
 | Reproductor básico | Implementado | AVPlayer, URL firmada, archivo local primero, controles macOS, seek, cola persistente. |
-| Audio preciso | Pendiente | Reproducción continua, crossfade sobre reloj común, EQ, normalización, Mix Mode, Noise K. |
-| Mix Mode | Parcial | Modelo de marcas y curvas, editor nativo, persistencia por pareja, formas de onda y previsualización PCM local; falta conectar el transporte continuo y QA 1:1. |
+| Audio preciso | Parcial | AVAudioEngine, reloj común PCM, crossfade/gapless y EQ para archivos locales y descargados. Falta integración de streaming, normalización, Nøise K y QA de audio. |
+| Mix Mode | Parcial | Modelo de marcas y curvas, editor nativo, persistencia por pareja, formas de onda y previsualización PCM local; transporte PCM conectado a la cola local; falta precarga remota y QA 1:1. |
 | Descargas | Parcial | Archivo completo, manifiesto independiente y cancelación; falta cola persistente, auto-descargas, calidad, almacenamiento global. |
 | Local sin cuenta | Implementado | Selección de carpeta, extracción de metadatos y portada. |
 | Letras | Parcial | LRC, caché local, búsqueda Worker, scroll por tiempo. Falta palabra por palabra, kanji, roles y compartir. |
