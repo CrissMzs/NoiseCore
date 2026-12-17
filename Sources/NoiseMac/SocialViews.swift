@@ -100,7 +100,7 @@ struct FriendsPage: View {
 }
 
 @MainActor
-private final class Conversation: ObservableObject {
+final class Conversation: ObservableObject {
     @Published var rows: [ChatMessage] = []
     @Published var text = ""
     @Published var error: String?
@@ -108,6 +108,9 @@ private final class Conversation: ObservableObject {
     @Published var sending = false
     @Published var cursor: String?
     @Published var connected=false
+    @Published private(set) var blendState: BlendState?
+    @Published private(set) var blendLoading=false
+    @Published private(set) var blendError:String?
     private var pending: PendingChat?
     private var loaded = false
     let uid: String, peer: String
@@ -126,14 +129,14 @@ private final class Conversation: ObservableObject {
         guard !loading, !older || (cursor != nil && rows.count<240) else{return}
         loading=true;defer{loading=false}
         do {
-            var page=try await client.chat(peer:peer,cursor:older ? cursor : nil)
+            var page=try await client.chat(peer:peer,cursor:older ? cursor : nil,expectedUID:uid)
             try Task.checkCancellation()
             var messages=page.messages
             if !older,loaded,!rows.isEmpty {
                 let known=Set(rows.map(\.key));var pages=0
                 while !messages.contains(where:{known.contains($0.key)}),let following=page.cursor,
                       pages<8,messages.count<240 {
-                    let next=try await client.chat(peer:peer,cursor:following)
+                    let next=try await client.chat(peer:peer,cursor:following,expectedUID:uid)
                     if next.cursor==following{break}
                     page=next;messages.append(contentsOf:page.messages);pages+=1
                     try Task.checkCancellation()
@@ -149,10 +152,43 @@ private final class Conversation: ObservableObject {
             }
         } catch { if !Task.isCancelled { self.error=error.localizedDescription } }
     }
+    func refreshBlend() async {
+        guard !blendLoading else{return}
+        blendLoading=true;defer{blendLoading=false}
+        do {
+            let state=try await client.blend(peer:peer,action:.status,expectedUID:uid)
+            try Task.checkCancellation()
+            blendState=state;blendError=nil
+        }catch{if !Task.isCancelled{blendError=error.localizedDescription}}
+    }
+    func changeBlend(_ action:BlendAction,catalog:[Track],favorites:[String]) async {
+        guard !blendLoading else{return}
+        blendLoading=true;defer{blendLoading=false}
+        do{
+            var candidates:[String]=[]
+            if action == .invite || action == .accept {
+                let stats=try await client.personalStats(expectedUID:uid)
+                candidates=await Task.detached(priority:.userInitiated){
+                    PersonalDNA(catalog:catalog,stats:stats,favorites:favorites).blendCandidates(catalog)
+                }.value
+                try Task.checkCancellation()
+            }
+            let result=try await client.blend(peer:peer,action:action,candidates:candidates,invitationID:blendState?.invitationID,expectedUID:uid)
+            try Task.checkCancellation()
+            blendState=result;blendError=nil
+            if action == .invite,result.status == .waiting,result.changed,let id=result.invitationID {
+                // The RPC is authoritative even if the ordinary chat marker fails.
+                if let pending=try? PendingChat(text:"Invitación de Nøise Blend · "+id),
+                   let row=try? await client.sendChat(peer:peer,pending:pending,expectedUID:uid) {
+                    rows=ChatMessage.merge(rows,[row]); try? store.write(rows,name:cacheName)
+                }
+            }
+        }catch{if !Task.isCancelled{blendError=error.localizedDescription}}
+    }
     func event(_ event: InboxEvent) async {
         switch event {
         case .connected:
-            connected=true;Task { [weak self] in await self?.refresh() }
+            connected=true;Task { [weak self] in await self?.refresh();await self?.refreshBlend() }
         case .message(let body):
             guard let message=ChatMessage(json:body,uid:uid,peer:peer) else{return}
             rows=ChatMessage.merge(rows,[message])
@@ -161,7 +197,10 @@ private final class Conversation: ObservableObject {
                 self.pending=nil;try? store.write(Optional<PendingChat>.none,name:pendingName)
                 if text==pending.text{text=""}
             }
-        case .signal:break
+        case .signal(let name,let body):
+            if name=="blend-changed",body["peer"].string==peer {
+                Task{[weak self] in await self?.refreshBlend()}
+            }
         }
     }
     func realtimeLoop() async {
@@ -182,7 +221,7 @@ private final class Conversation: ObservableObject {
     func reconciliationLoop() async {
         while !Task.isCancelled {
             try? await Task.sleep(for:.seconds(connected ? 60 : 12))
-            if Task.isCancelled{break};await refresh()
+            if Task.isCancelled{break};await refresh();await refreshBlend()
         }
     }
     func send() async {
@@ -209,7 +248,7 @@ private final class Conversation: ObservableObject {
             }
             pending=current
             try store.write(current,name:pendingName)
-            let message=try await client.sendChat(peer:peer,pending:current)
+            let message=try await client.sendChat(peer:peer,pending:current,expectedUID:uid)
             try Task.checkCancellation()
             rows=ChatMessage.merge(rows,[message]);try store.write(rows,name:cacheName)
             pending=nil;try store.write(Optional<PendingChat>.none,name:pendingName)
@@ -229,6 +268,7 @@ struct ChatPageView: View {
     var peer:String
     var name:String
     @State private var conversation:Conversation?
+    @State private var showingBlend=false
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
             HStack {
@@ -239,6 +279,7 @@ struct ChatPageView: View {
                 }
                 Spacer()
                 if let conversation {
+                    BlendHeaderButton(conversation:conversation){showingBlend=true}
                     IconButton(symbol:"arrow.clockwise",label:"Actualizar conversación") {Task{await conversation.refresh()}}
                 }
             }.padding(.vertical,9)
@@ -247,11 +288,14 @@ struct ChatPageView: View {
                 ConversationView(conversation:conversation,accent:model.color)
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             } else { ProgressView("Abriendo conversación…").frame(maxWidth:.infinity,maxHeight:.infinity) }
+        }.sheet(isPresented:$showingBlend) {
+            if let conversation { BlendPanel(model:model,conversation:conversation,peerName:name) }
         }.task(id:(model.account?.id ?? "")+peer) {
             guard let client=model.socialClient,let uid=model.account?.id else{return}
             let value=Conversation(uid:uid,peer:peer,store:model.store,client:client)
             conversation=value
             await value.refresh()
+            await value.refreshBlend()
             // The private Realtime inbox wakes the visible conversation; REST
             // reconciliation catches missed broadcasts and slow connections.
             async let realtime:Void = value.realtimeLoop()

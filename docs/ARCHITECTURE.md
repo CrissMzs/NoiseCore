@@ -24,7 +24,8 @@ cloud/noise-library-incremental.sql.
 | Letras | GET /lyrics?title=...&artist=...&album=...&duration=... |
 | Social | RPC noise_social_directory, noise_social_add_friend, noise_social_remove_friend |
 | Chat | GET/POST /noise-chat?peer=... y canal privado realtime:noise-k-v1:<uid> |
-| R2 estadísticas | /personal-stats; reservado para el futuro port, no se escribe en Postgres |
+| R2 estadísticas | POST /personal-stats {version:null,rows:[]} (lectura de snapshot para ADN; no se escribe en Postgres) |
+| Blend | RPC noise_blend_invitation: p_peer, p_action, p_candidates, p_invitation_id |
 
 Las URLs firmadas deben ser HTTPS, de la misma autoridad del Worker y ruta
 /audio. No se persisten las URLs firmadas del catálogo. Se renueva el token
@@ -45,7 +46,13 @@ participantes y deduplica por remitente e ID. El envío persiste un UUID y
 timestamp durante la ventana de idempotencia del Worker. Los broadcasts
 privados solo actualizan la conversación activa; la conciliación periódica
 por REST recupera eventos perdidos. El cliente no crea tablas ni modifica
-las políticas Realtime. Faltan notificaciones globales, adjuntos y Blend.
+las políticas Realtime. Faltan notificaciones globales y adjuntos. Blend valida el estado autorizado por
+el RPC, no el texto del chat. Solo se envían hasta 80 IDs de canciones cuando
+el usuario acepta o invita; no se comparten contadores ni historial con el
+otro usuario. El resultado se guarda con un único diario de creación de
+playlist privada, sin modificar una playlist equivalente existente. La
+captura de estadísticas nativas y el port completo de animaciones están
+pendientes.
 
 ## Reproducción
 

@@ -29,7 +29,6 @@ enum ThemeMode: String, CaseIterable, Identifiable {
 }
 struct Palette: Identifiable, Hashable {
     var id: String; var label: String; var rgb: UInt32
-    var socialClient: CloudClient? { account == nil ? nil : client }
     var color: Color { Color(hex: rgb) }
     static let all = [
         Palette(id: "lavender", label: "Lavanda", rgb: 0x7761cc),

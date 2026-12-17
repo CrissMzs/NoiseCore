@@ -258,16 +258,16 @@ public extension CloudClient {
         let value = try await authorized(path: "/rest/v1/rpc/noise_social_remove_friend", worker: false, method: "POST", body: .object(["p_user":.string(peer)]))
         return try SocialDirectory(value, uid: uid)
     }
-    func chat(peer: String, cursor: String? = nil) async throws -> ChatPage {
-        guard let uid = session?.user.id else { throw NoiseError.noSession }
+    func chat(peer: String, cursor: String? = nil, expectedUID: String) async throws -> ChatPage {
+        guard let uid = session?.user.id, uid==expectedUID else { throw NoiseError.changedAccount }
         guard UUID(uuidString: peer) != nil, peer != uid else { throw NoiseError.invalidFile }
         var query = [URLQueryItem(name:"peer",value:peer)]
         if let cursor { query.append(URLQueryItem(name:"cursor",value:cursor)) }
         let data = try await authorized(path:"/noise-chat",worker:true,query:query)
         return try ChatPage(data,uid:uid,peer:peer)
     }
-    func sendChat(peer: String, pending: PendingChat) async throws -> ChatMessage {
-        guard let uid = session?.user.id else { throw NoiseError.noSession }
+    func sendChat(peer: String, pending: PendingChat, expectedUID: String) async throws -> ChatMessage {
+        guard let uid = session?.user.id, uid==expectedUID else { throw NoiseError.changedAccount }
         guard UUID(uuidString: peer) != nil, peer != uid, pending.canRetry() else { throw NoiseError.invalidFile }
         let data = try await authorized(path:"/noise-chat",worker:true,query:[URLQueryItem(name:"peer",value:peer)],method:"POST",body:pending.body)
         guard let message = ChatMessage(json:data["message"],uid:uid,peer:peer), message.from == uid, message.id == pending.id else { throw NoiseError.invalidResponse }
@@ -343,5 +343,32 @@ public extension CloudClient {
         guard generation==epoch else{throw NoiseError.changedAccount}
         let value=try await token()
         guard generation==epoch else{throw NoiseError.changedAccount};return value
+    }
+}
+
+public extension CloudClient {
+    /// Read the account's own statistics with the existing Worker snapshot
+    /// protocol. No music history is sent to the other account.
+    func personalStats(expectedUID: String) async throws -> [JSONValue] {
+        guard session?.user.id == expectedUID else {throw NoiseError.changedAccount}
+        let result=try await authorized(path:"/personal-stats",worker:true,method:"POST",body:.object(["version":.null,"rows":.array([])]))
+        guard let rows=result["snapshot"].array else{throw NoiseError.invalidResponse}
+        return rows
+    }
+    func blend(peer:String,action:BlendAction,candidates:[String]=[],invitationID:String?=nil,expectedUID:String) async throws -> BlendState {
+        guard let uid=session?.user.id else{throw NoiseError.noSession}
+        guard uid==expectedUID else{throw NoiseError.changedAccount}
+        guard peer != uid,UUID(uuidString:peer) != nil,candidates.count<=80,
+              candidates.allSatisfy({UUID(uuidString:$0) != nil}) else{throw NoiseError.invalidFile}
+        let consenting=action == .invite || action == .accept
+        guard consenting || candidates.isEmpty else{throw NoiseError.invalidFile}
+        if action == .accept || action == .reject || action == .cancel {
+            guard let invitationID,UUID(uuidString:invitationID) != nil else{throw NoiseError.invalidFile}
+        }
+        let result=try await authorized(path:"/rest/v1/rpc/noise_blend_invitation",worker:false,method:"POST",
+            body:.object(["p_peer":.string(peer),"p_action":.string(action.rawValue),
+                          "p_candidates":.array(candidates.map(JSONValue.string)),
+                          "p_invitation_id":invitationID.map(JSONValue.string) ?? .null]))
+        return try BlendState(result)
     }
 }

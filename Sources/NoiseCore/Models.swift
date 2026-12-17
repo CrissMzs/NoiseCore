@@ -36,7 +36,7 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
         trackNumber = Self.integer(remote["trackNumber"]); discNumber = Self.integer(remote["discNumber"])
         coverKey = remote["coverKey"].string; cover = remote["cover"].string
         quality = remote["quality"].string; createdAt = remote["createdAt"].string
-        genres = remote["genres"].array?.compactMap(\.string)
+        genres = remote["genres"].array?.compactMap(\.string) ?? remote["genre"].string.map { [$0] }
         year = Self.integer(remote["year"]); explicit_lyrics = remote["explicit_lyrics"].bool ?? remote["explicit_content_lyrics"].bool
         visible = remote["visible"].bool
     }
@@ -114,10 +114,16 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
             if operation.flag == true { if !list.contains(operation.target) { list.append(operation.target) } }
             else { list.removeAll { $0 == operation.target } }
             object["favorites"] = .array(list.map(JSONValue.string))
-        case .createPlaylist:
+        case .createPlaylist, .createBlend:
             var list = playlists.map(\.raw)
             if !playlists.contains(where: { $0.id == operation.target }), let name = operation.text {
-                list.append(.object(["id": .string(operation.target), "name": .string(name), "tracks": .array([]), "isPublic": .bool(false), "created": .number(operation.created)]))
+                var fields: [String: JSONValue] = ["id": .string(operation.target), "name": .string(name), "tracks": .array([]), "isPublic": .bool(false), "created": .number(operation.created)]
+                if operation.action == .createBlend {
+                    fields["tracks"] = .array((operation.trackIDs ?? []).map(JSONValue.string))
+                    fields["description"] = .string("Dos ADN, una playlist.")
+                    fields["auto"] = .bool(false)
+                }
+                list.append(.object(fields))
             }
             object["playlists"] = .array(list)
         case .renamePlaylist, .addTrack, .removeTrack, .visibility, .pin, .played:
@@ -163,13 +169,14 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     }
 }
 public struct LibraryOperation: Codable, Equatable, Identifiable, Sendable {
-    public enum Action: String, Codable, Sendable { case favorite, createPlaylist, renamePlaylist, deletePlaylist, addTrack, removeTrack, visibility, pin, played }
+    public enum Action: String, Codable, Sendable { case favorite, createPlaylist, createBlend, renamePlaylist, deletePlaylist, addTrack, removeTrack, visibility, pin, played }
     public var id = UUID()
     public var action: Action; public var target: String
     public var text: String?; public var flag: Bool?
+    public var trackIDs: [String]?
     public var created: Double
-    public init(_ action: Action, target: String, text: String? = nil, flag: Bool? = nil, created: Double = Date().timeIntervalSince1970 * 1000) {
-        self.action = action; self.target = target; self.text = text; self.flag = flag; self.created = created
+    public init(_ action: Action, target: String, text: String? = nil, flag: Bool? = nil, trackIDs: [String]? = nil, created: Double = Date().timeIntervalSince1970 * 1000) {
+        self.action = action; self.target = target; self.text = text; self.flag = flag; self.trackIDs = trackIDs; self.created = created
     }
 }
 public struct VersionedLibrary: Sendable {

@@ -1,4 +1,4 @@
-# NøiseCore · 0.3.0
+# NøiseCore · 0.4.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,12 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.4.0
+- ADN nativo: señales, decaimiento, afinidad por canción, artista y género.
+- Blend desde el chat, invitación/rechazo/cancelación/aceptación y playlist privada.
+- Lectura de estadísticas propias desde R2, sin transmitirlas a la otra cuenta.
+- Pruebas de ranking, límites y creación idempotente de Blend.
 
 ## Novedades 0.3.0
 - Amigos: código, directorio offline, añadir y eliminar amistades.
