@@ -22,7 +22,8 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Nøise Moments / Connections / Universe | Pendiente | Port completo de visualizaciones y gestos. |
 | ADN, Flow, DJ, autoplay | Pendiente | Migrar algoritmos y reglas de PWA; las opciones pendientes no muestran una simulación. |
 | Wrapped / Sessions / Capsule | Pendiente | Estadísticas R2, sesión local, mapas de calor e historias. |
-| Chat, Blends y social | Pendiente | Amistades, perfiles, mensajes, invitaciones y unión del ADN. |
+| Amigos y chat | Parcial | Directorio y código, añadir/eliminar, mensajes, historial y reconexión por inbox privado; aún sin QA con dos cuentas. |
+| Blends y perfiles sociales | Pendiente | Consentimiento de ambas partes, ADN, actividad, perfiles públicos y notificaciones globales. |
 | Nøise Share / Party / control remoto | Pendiente | Realtime, sincronización de posición, votos, sesiones. |
 | Tienda | Pendiente | Integración Spotify/Deezer y flujos de importación autorizados. |
 | Moderación/administración | Pendiente | Permisos, aprobaciones, usuario y mantenimiento. |

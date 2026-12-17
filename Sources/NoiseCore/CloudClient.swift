@@ -238,3 +238,110 @@ public actor CloudClient {
         return LyricsDocument.bestMatch(search.array ?? [], track: track)
     }
 }
+
+public extension CloudClient {
+    func socialDirectory() async throws -> SocialDirectory {
+        guard let uid = session?.user.id else { throw NoiseError.noSession }
+        let data = try await authorized(path: "/rest/v1/rpc/noise_social_directory", worker: false, method: "POST", body: .object([:]))
+        return try SocialDirectory(data, uid: uid)
+    }
+    func addFriend(code: String) async throws -> SocialDirectory {
+        guard let uid = session?.user.id else { throw NoiseError.noSession }
+        let clean = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean.utf8.count <= 64 else { throw NoiseError.invalidFile }
+        let value = try await authorized(path: "/rest/v1/rpc/noise_social_add_friend", worker: false, method: "POST", body: .object(["p_code":.string(clean)]))
+        return try SocialDirectory(value, uid: uid)
+    }
+    func removeFriend(peer: String) async throws -> SocialDirectory {
+        guard let uid = session?.user.id else { throw NoiseError.noSession }
+        guard UUID(uuidString: peer) != nil, peer != uid else { throw NoiseError.invalidFile }
+        let value = try await authorized(path: "/rest/v1/rpc/noise_social_remove_friend", worker: false, method: "POST", body: .object(["p_user":.string(peer)]))
+        return try SocialDirectory(value, uid: uid)
+    }
+    func chat(peer: String, cursor: String? = nil) async throws -> ChatPage {
+        guard let uid = session?.user.id else { throw NoiseError.noSession }
+        guard UUID(uuidString: peer) != nil, peer != uid else { throw NoiseError.invalidFile }
+        var query = [URLQueryItem(name:"peer",value:peer)]
+        if let cursor { query.append(URLQueryItem(name:"cursor",value:cursor)) }
+        let data = try await authorized(path:"/noise-chat",worker:true,query:query)
+        return try ChatPage(data,uid:uid,peer:peer)
+    }
+    func sendChat(peer: String, pending: PendingChat) async throws -> ChatMessage {
+        guard let uid = session?.user.id else { throw NoiseError.noSession }
+        guard UUID(uuidString: peer) != nil, peer != uid, pending.canRetry() else { throw NoiseError.invalidFile }
+        let data = try await authorized(path:"/noise-chat",worker:true,query:[URLQueryItem(name:"peer",value:peer)],method:"POST",body:pending.body)
+        guard let message = ChatMessage(json:data["message"],uid:uid,peer:peer), message.from == uid, message.id == pending.id else { throw NoiseError.invalidResponse }
+        return message
+    }
+}
+
+public extension CloudClient {
+    /// Private per-user Realtime inbox already used by the web client. The
+    /// caller owns retry/backoff and can cancel immediately on navigation.
+    func listenInbox(_ receive:@escaping @Sendable(InboxEvent) async -> Void) async throws {
+        guard let uid=session?.user.id else{throw NoiseError.noSession}
+        let epoch=generation
+        let access=try await token()
+        guard epoch==generation else{throw NoiseError.changedAccount}
+        let topic="realtime:noise-k-v1:"+uid
+        let config=URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource=3600
+        let connection=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
+        let socket=connection.webSocketTask(with:try PhoenixInbox.url(config:self.config))
+        socket.maximumMessageSize=128*1024
+        let watch=InboxWatch()
+        socket.resume()
+        defer { socket.cancel(with:.goingAway,reason:nil);connection.invalidateAndCancel() }
+        try await withTaskCancellationHandler {
+            try await socket.send(.string(PhoenixInbox.join(topic:topic,token:access)))
+            try await withThrowingTaskGroup(of:Void.self) { group in
+                group.addTask {
+                    while !Task.isCancelled {
+                        let raw=try await socket.receive()
+                        let value=try PhoenixInbox.parse(raw)
+                        let valid=await self.inboxCurrent(epoch:epoch)
+                        guard valid else{throw NoiseError.changedAccount}
+                        let t=value["topic"].string,event=value["event"].string,ref=value["ref"].string
+                        if t=="phoenix",event=="phx_reply" { await watch.acknowledge(ref);continue }
+                        guard t==topic else{continue}
+                        if event=="phx_reply",ref=="1" {
+                            guard value["payload"]["status"].string=="ok" else{throw NoiseError.unauthorized}
+                            await watch.setJoined();await receive(.connected)
+                        } else if event=="phx_error" || event=="phx_close" {
+                            throw NoiseError.unauthorized
+                        } else if event=="broadcast",await watch.joined {
+                            let name=value["payload"]["event"].string ?? ""
+                            let body=value["payload"]["payload"]
+                            if name=="chat" { await receive(.message(body)) }
+                            else if !name.isEmpty { await receive(.signal(name,body)) }
+                        }
+                    }
+                }
+                group.addTask {
+                    var previous=access
+                    while !Task.isCancelled {
+                        try await Task.sleep(for:.seconds(20))
+                        let ref=try await watch.heartbeat()
+                        try await socket.send(.string(PhoenixInbox.frame(topic:"phoenix",event:"heartbeat",payload:.object([:]),ref:ref,joinRef:nil)))
+                        let refreshed=try await self.inboxToken(epoch:epoch)
+                        if refreshed != previous {
+                            let authRef=await watch.nextRef()
+                            try await socket.send(.string(PhoenixInbox.frame(topic:topic,event:"access_token",payload:.object(["access_token":.string(refreshed)]),ref:authRef,joinRef:"1")))
+                            previous=refreshed
+                        }
+                    }
+                }
+                defer { group.cancelAll();socket.cancel(with:.goingAway,reason:nil) }
+                _ = try await group.next()
+            }
+        } onCancel: {
+            socket.cancel(with:.goingAway,reason:nil)
+        }
+    }
+    private func inboxCurrent(epoch:UUID)->Bool{generation==epoch}
+    private func inboxToken(epoch:UUID) async throws -> String {
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        let value=try await token()
+        guard generation==epoch else{throw NoiseError.changedAccount};return value
+    }
+}

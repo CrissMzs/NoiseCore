@@ -22,6 +22,8 @@ cloud/noise-library-incremental.sql.
 | Biblioteca | GET /rest/v1/sonora_library?select=data,updated_at&user_id=eq.<uid> |
 | Escritura biblioteca | POST /rest/v1/rpc/noise_library_sync {p_version,p_stats:[],p_library} |
 | Letras | GET /lyrics?title=...&artist=...&album=...&duration=... |
+| Social | RPC noise_social_directory, noise_social_add_friend, noise_social_remove_friend |
+| Chat | GET/POST /noise-chat?peer=... y canal privado realtime:noise-k-v1:<uid> |
 | R2 estadísticas | /personal-stats; reservado para el futuro port, no se escribe en Postgres |
 
 Las URLs firmadas deben ser HTTPS, de la misma autoridad del Worker y ruta
@@ -36,6 +38,14 @@ devuelve un snapshot por conflicto. Se conservan claves desconocidas (mix,
 visibilidad, portadas, integraciones). No se escribe una biblioteca vacía al
 arrancar. La escritura local del diario es atómica y la confirmación solo
 retira los identificadores que efectivamente se enviaron.
+
+## Chat
+El historial se conserva por cuenta y conversación; el cliente valida los
+participantes y deduplica por remitente e ID. El envío persiste un UUID y
+timestamp durante la ventana de idempotencia del Worker. Los broadcasts
+privados solo actualizan la conversación activa; la conciliación periódica
+por REST recupera eventos perdidos. El cliente no crea tablas ni modifica
+las políticas Realtime. Faltan notificaciones globales, adjuntos y Blend.
 
 ## Reproducción
 

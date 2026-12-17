@@ -1,4 +1,4 @@
-# NøiseCore · 0.2.0
+# NøiseCore · 0.3.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,12 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.3.0
+- Amigos: código, directorio offline, añadir y eliminar amistades.
+- Chat nativo con historial local, paginación e intentos de envío idempotentes.
+- Inbox privado de Supabase Realtime, reconexión y conciliación REST.
+- Pruebas de mensajes e identidad de participantes.
 
 ## Novedades 0.2.0
 - Restauración de la cola y posición, manifiesto offline y caché de portadas.

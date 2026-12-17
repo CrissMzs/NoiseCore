@@ -21,12 +21,18 @@ struct MainView: View {
                 Rectangle().fill(colors.line).frame(width: 1)
                 VStack(spacing: 0) {
                     topbar
+                    if case .chat(let peer, let name) = model.route {
+                        ChatPageView(model: model, peer: peer, name: name).id(peer)
+                            .padding(.horizontal, 30).padding(.bottom, 14)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) { page }
                             .frame(maxWidth: 1160, alignment: .leading)
                             .padding(.horizontal, 30).padding(.bottom, 30)
                             .frame(maxWidth: .infinity, alignment: .center)
                     }.defaultScrollAnchor(.top)
+                    }
                 }.background(colors.background)
             }
             Rectangle().fill(colors.line).frame(height: 1)
@@ -71,6 +77,7 @@ struct MainView: View {
             nav(.search, icon: "magnifyingglass", title: "Buscar música")
             nav(.home, icon: "house", title: "Inicio")
             nav(.library, icon: "square.stack", title: "Biblioteca")
+            if model.account != nil { nav(.friends, icon: "person.2", title: "Amigos") }
             smallLabel("BIBLIOTECA").padding(.top, 20)
             nav(.favorites, icon: "heart", title: "Favoritas")
             nav(.downloads, icon: "arrow.down.circle", title: "Descargadas")
@@ -155,6 +162,8 @@ struct MainView: View {
                 TrackList(model: model, tracks: rows, playlistID: id)
             } else { EmptyMessage(icon: "music.note.list", title: "Playlist no disponible", detail: "Es posible que haya sido eliminada en otro dispositivo.") }
         case .queue: QueueView(model: model, player: model.player)
+        case .friends: FriendsPage(model: model)
+        case .chat(let peer, let name): ChatPageView(model: model, peer: peer, name: name).id(peer)
         }
     }
     private func heading(_ title: String, _ subtitle: String = "") -> some View {

@@ -4,7 +4,7 @@ import AVFoundation
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String)
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -17,6 +17,8 @@ enum Route: Hashable {
         case .artist: return "Artista"
         case .playlist: return "Playlist"
         case .queue: return "Cola"
+        case .friends: return "Amigos"
+        case .chat: return "Chat"
         }
     }
 }
@@ -27,6 +29,7 @@ enum ThemeMode: String, CaseIterable, Identifiable {
 }
 struct Palette: Identifiable, Hashable {
     var id: String; var label: String; var rgb: UInt32
+    var socialClient: CloudClient? { account == nil ? nil : client }
     var color: Color { Color(hex: rgb) }
     static let all = [
         Palette(id: "lavender", label: "Lavanda", rgb: 0x7761cc),
@@ -104,6 +107,7 @@ final class AppModel: ObservableObject {
             try? self.store.write(snapshot, name: "playback")
         }
     }
+    var socialClient: CloudClient? { account == nil ? nil : client }
     var color: Color { (Palette.all.first(where: { $0.id == paletteID }) ?? Palette.all[0]).color }
     var library: LibrarySnapshot { journal.view }
     var tracks: [Track] {
