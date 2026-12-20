@@ -8,7 +8,7 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | 03 · Player, cola, controles del sistema | player.js, playback-source.js, player-sheet.js | 0.8 transporte superior y expansión explícita; QA pendiente |
 | 04 · Mix Mode: modelo, editor, persistencia y audio | playlist-mix.js, mix-editor.js, player.js | 0.5: editor/persistencia/preview; 0.6: transporte PCM local conectado; QA y caso remoto pendientes |
 | 05 · Audio: transporte PCM, reproducción continua, crossfade, EQ, K, normalización | player.js, audio-preferences.js, equalizer.js, audio-processing.js | 0.6: PCM, gapless/crossfade/EQ local; 0.20 caché acotada del siguiente audio remoto cuando hay buffer; K, normalización, transición inicial desde streaming y QA pendientes |
-| 06 · Descargas offline y calidad | app.js, playback-source.js, large-audio.js | 0.9: cola durable, reanudación de trabajos, calidad, descargas de colección manuales y modo offline; auto-descargas/rangos y QA pendientes |
+| 06 · Descargas offline y calidad | app.js, playback-source.js, large-audio.js | 0.9: cola durable, reanudación de trabajos, calidad, descargas de colección manuales y modo offline; 0.28: auto-descargas por colección y catálogo; rangos y QA pendientes |
 | 07 · Letras y portada animada, player completo | app.js, player-sheet.js, player-132.css | 0.8 player panorámico y LRC; 0.10 portadas animadas y caché; 0.11 letras por palabra, roles, Kanji y descarga; compartir, timeline, ondas y QA pendientes |
 | 08 · Amigos, perfiles, chat y Blend | social.js, social-chat.js, noise-blend.js | Parcial 0.3–0.4; 0.24 perfiles públicos y playlists vinculadas; actividad y QA pendientes |
 | 09 · Estadísticas, ADN, Wrapped, Sessions, Capsule | music-discovery.js, monthly-wrapped.js, listening-sessions.js | 0.7: captura, diario CAS, panel de actividad y Sessions locales; 0.14 Wrapped, Capsule y mapa de actividad; audio de recap y admin pendientes |
@@ -55,3 +55,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.26.0: administración de colaboradores y roles del Worker, confirmaciones y validación por permiso.
 
 - 0.27.0: clasificación de álbumes y colaboraciones, destacados de artista e historial de búsqueda.
+
+- 0.28.0: reglas de descarga automática, alimentación acotada, promoción manual y cancelación selectiva.

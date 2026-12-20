@@ -431,17 +431,33 @@ struct MainView: View {
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
+    private var automaticCollectionRule:String?{
+        switch model.route{
+        case .favorites:return "favorites"
+        case .album(let key):return "album:"+key
+        case .artist(let key):return "artist:"+key
+        default:return nil
+        }
+    }
     private func collectionActions(_ rows: [Track],showDownload:Bool=true) -> some View {
         HStack(spacing: 10) {
-            Button { if let first = rows.first { model.player.shuffle = false; model.play(first, in: rows) } } label: { Label("Reproducir", systemImage: "play.fill") }.buttonStyle(.borderedProminent).controlSize(.large)
-            Button { if let first = rows.randomElement() { model.player.shuffle = true; model.play(first, in: rows) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large)
+            Button { if let first = rows.first { model.player.shuffle = false; model.play(first, in: rows) } } label: { Label("Reproducir", systemImage: "play.fill") }.buttonStyle(.borderedProminent).controlSize(.large).disabled(rows.isEmpty)
+            Button { if let first = rows.randomElement() { model.player.shuffle = true; model.play(first, in: rows) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large).disabled(rows.isEmpty)
             if model.account != nil,showDownload,rows.contains(where:{!$0.isLocal}){
                 let complete=rows.allSatisfy{$0.isLocal || model.downloadIDs.contains($0.id)}
                 Button{if complete{model.navigate(.downloads)}else{model.enqueueDownloads(rows)}}label:{
                     Image(systemName:complete ? "checkmark.circle.fill":"arrow.down.circle").font(.system(size:19)).foregroundStyle(complete ? model.color:.primary)
                 }.buttonStyle(.bordered).controlSize(.large).help(complete ? "Colección descargada":"Descargar colección")
             }
-        }.disabled(rows.isEmpty)
+            if model.account != nil,showDownload,let rule=automaticCollectionRule{
+                    let enabled=model.automaticDownloads.rules.contains(rule)
+                    Button{model.toggleAutomaticRule(rule)}label:{
+                        Image(systemName:enabled ? "checkmark.circle.fill":"arrow.down.to.line")
+                            .foregroundStyle(enabled ? model.color:.secondary)
+                    }.buttonStyle(.bordered).controlSize(.large).help(enabled ? "Descarga automática activada":"Activar descarga automática")
+                    .accessibilityLabel(enabled ? "Desactivar descarga automática":"Activar descarga automática")
+            }
+        }
     }
     private func openPlaylistEditor(_ p: Playlist?) {
         editingPlaylist = p?.id; playlistName = p?.name ?? ""; playlistEditor = true

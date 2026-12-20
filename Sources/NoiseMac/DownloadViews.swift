@@ -91,6 +91,11 @@ struct OfflineSettingsPanel:View{
     var body:some View{
         VStack(alignment:.leading,spacing:12){
             Text("Descargas y calidad").font(.headline)
+            if model.account != nil{
+                Toggle("Descargar toda la música",isOn:Binding(get:{model.automaticDownloads.all},set:{model.setAutomaticAll($0)}))
+                if model.automaticDownloads.enabled{Text(model.automaticStatus).font(.caption).foregroundStyle(.secondary)}
+                Text("Incluye las nuevas canciones de las colecciones activadas.").font(.caption).foregroundStyle(.secondary)
+            }
             Picker("Calidad de descarga",selection:binding(\.downloadQuality)){
                 ForEach(AudioQuality.allCases){Text($0.label).tag($0)}
             }

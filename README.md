@@ -1,4 +1,4 @@
-# NøiseCore · 0.27.0
+# NøiseCore · 0.28.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.28.0
+
+- Descarga automática por favoritas, álbum, artista o catálogo íntegro; reglas locales por cuenta, cola acotada a seis elementos, cancelación selectiva y exclusión de archivos eliminados manualmente hasta reactivar la regla. Las descargas manuales no se cancelan al desactivar una colección.
 
 ## Novedades 0.27.0
 

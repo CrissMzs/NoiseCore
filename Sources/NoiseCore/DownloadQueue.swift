@@ -23,22 +23,29 @@ public struct DownloadJob:Codable,Identifiable,Equatable,Sendable {
     public var track:Track
     public var source:String
     public var phase:Phase = .pending
+    public var automatic:Bool?
     public var attempts=0
     public var retryAt:Date?
     public var error:String?
     public var id:String{track.id}
-    public init(track:Track,source:String){self.track=track.withoutEphemeralCover();self.source=source}
+    public init(track:Track,source:String,automatic:Bool=false){self.track=track.withoutEphemeralCover();self.source=source;self.automatic=automatic}
 }
 public struct DownloadQueue:Codable,Equatable,Sendable {
     public private(set) var jobs:[DownloadJob]=[]
     public private(set) var paused=false
     public init(){}
-    public mutating func enqueue(_ tracks:[Track],quality:AudioQuality,have:Set<String>)->Int{
+    public mutating func enqueue(_ tracks:[Track],quality:AudioQuality,have:Set<String>,automatic:Bool=false)->Int{
         var seen=Set(jobs.map(\.id)).union(have)
         var count=0
+        if !automatic{
+            // Explicitly downloading an already queued automatic track
+            // promotes it to manual, so disabling a rule cannot cancel it.
+            let ids=Set(tracks.map(\.id))
+            for i in jobs.indices where ids.contains(jobs[i].id) && jobs[i].automatic==true{jobs[i].automatic=false;count+=1}
+        }
         for track in tracks where !track.isLocal && !track.id.isEmpty {
             guard let source=quality.source(for:track),!source.isEmpty,seen.insert(track.id).inserted else{continue}
-            jobs.append(DownloadJob(track:track,source:source));count+=1
+            jobs.append(DownloadJob(track:track,source:source,automatic:automatic));count+=1
         }
         return count
     }

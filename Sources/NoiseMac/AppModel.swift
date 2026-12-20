@@ -225,6 +225,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var config: Deployment?
     @Published private(set) var downloadIDs = Set<String>()
     @Published private(set) var downloadQueue=DownloadQueue()
+    @Published private(set) var automaticDownloads=AutomaticDownloads()
     @Published private(set) var downloadProgress:[String:Double]=[:]
     @Published private(set) var offlinePrefs=OfflinePreferences()
     @Published private(set) var dj=DJSession()
@@ -468,7 +469,7 @@ final class AppModel: ObservableObject {
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
-        downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
+        downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
         imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
         downloadManifest = [];manifestByID=[:]
         player.stop();closeExpandedPlayer();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
@@ -488,6 +489,7 @@ final class AppModel: ObservableObject {
                 catalog = try store.read([Track].self, name: "catalog") ?? []
                 downloadManifest = try store.read([Track].self, name: "download-manifest") ?? []
                 downloadQueue=try store.read(DownloadQueue.self,name:"download-queue") ?? DownloadQueue()
+                automaticDownloads=(try? store.read(AutomaticDownloads.self,name:"automatic-downloads")) ?? AutomaticDownloads()
                 offlinePrefs=try store.read(OfflinePreferences.self,name:"offline-preferences") ?? OfflinePreferences()
                 downloadQueue.restored()
                 for job in downloadQueue.jobs where store.audio(job.track,source:job.source) != nil{
@@ -533,7 +535,7 @@ final class AppModel: ObservableObject {
         sync();syncStats()
         loadTask = Task { [weak self] in
             guard let self else { return }
-            defer { if generation == epoch { busy = false; loadTask = nil } }
+            defer { if generation == epoch { busy = false; loadTask = nil; pumpDownloads() } }
             do {
                 _ = try await client.verifyMembership()
                 let progressModel = self
@@ -604,7 +606,7 @@ final class AppModel: ObservableObject {
             try store.write(updated, name: "library")
             journal = updated
             if operation.target==player.originPlaylist,[.mixEnabled,.mixPair,.removeMixPair,.removeTrack,.deletePlaylist].contains(operation.action){player.refreshMix()}
-            if account != nil { syncStatus = "Cambios pendientes"; sync() }
+            if account != nil { syncStatus = "Cambios pendientes"; sync(); if operation.action == .favorite{pumpDownloads()} }
         } catch { notification = "No se pudo guardar el cambio: " + error.localizedDescription }
     }
     func sync() {
@@ -623,6 +625,7 @@ final class AppModel: ObservableObject {
                     updated.acknowledge(Set(pending.map(\.id)), remote: snapshot)
                     try currentStore.write(updated, name: "library")
                     journal = updated
+                    pumpDownloads()
                     online = true
                 } while !journal.pending.isEmpty
                 syncStatus = "En línea"
@@ -1163,9 +1166,44 @@ final class AppModel: ObservableObject {
         if changedOffline{if preferences.offlineOnly{stopDeviceLoop();preview.stop(resume:false)}else{startDeviceLoop()};momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
         pumpDownloads()
     }
+    var automaticWanted:[Track]{automaticDownloads.wanted(catalog:catalog,favorites:Set(library.favorites))}
+    var automaticStatus:String{
+        let rows=automaticWanted,total=rows.count,done=rows.filter{downloadIDs.contains($0.id)}.count
+        if downloadQueue.jobs.contains(where:{$0.automatic==true && $0.phase == .failed}){return "En pausa por un error. Reintenta en Descargas."}
+        if offlinePrefs.offlineOnly{return "Se reanudará al recuperar conexión"}
+        if downloadQueue.paused{return "Descargas pausadas"}
+        return "\(done) de \(total) canciones descargadas"
+    }
+    private func saveAutomatic(_ state:AutomaticDownloads)->Bool{
+        do{try store.write(state,name:"automatic-downloads");automaticDownloads=state;return true}
+        catch{notification="No se pudieron guardar las reglas de descarga.";return false}
+    }
+    func setAutomaticAll(_ enabled:Bool){
+        var state=automaticDownloads;state.setAll(enabled)
+        guard saveAutomatic(state)else{return}
+        if enabled{retryFailedAutomatic()};pumpDownloads()
+    }
+    func toggleAutomaticRule(_ rule:String){
+        var state=automaticDownloads;let enabled = !state.rules.contains(rule);state.setRule(rule,enabled:enabled)
+        guard saveAutomatic(state)else{return}
+        if enabled{retryFailedAutomatic()};pumpDownloads()
+    }
+    private func retryFailedAutomatic(){
+        var q=downloadQueue
+        for job in q.jobs where job.automatic==true && job.phase == .failed{q.retry(job.id)}
+        if q != downloadQueue{_ = saveQueue(q)}
+    }
+    private func reconcileAutomatic(){
+        guard account != nil else{return}
+        var q=downloadQueue
+        let removed=automaticDownloads.reconcile(queue:&q,wanted:automaticWanted,have:downloadIDs,quality:offlinePrefs.downloadQuality,
+            canFeed:!offlinePrefs.offlineOnly && !busy)
+        if q != downloadQueue,saveQueue(q){for id in removed{downloadTasks[id]?.cancel();downloadProgress[id]=nil}}
+    }
     func enqueueDownloads(_ tracks:[Track]){
         cancelStage()
         guard account != nil else{return}
+        var state=automaticDownloads;for track in tracks{state.allow(track.id)};if state != automaticDownloads{_ = saveAutomatic(state)}
         var q=downloadQueue
         guard q.enqueue(tracks,quality:offlinePrefs.downloadQuality,have:downloadIDs)>0 else{return}
         if saveQueue(q){pumpDownloads()}
@@ -1177,6 +1215,7 @@ final class AppModel: ObservableObject {
         pumpDownloads()
     }
     func cancelDownload(_ id:String){
+        var state=automaticDownloads;state.skip(id);guard saveAutomatic(state)else{return}
         var q=downloadQueue;q.cancel(id)
         if saveQueue(q){downloadTasks[id]?.cancel();downloadProgress[id]=nil;pumpDownloads()}
     }
@@ -1190,17 +1229,19 @@ final class AppModel: ObservableObject {
             return
         }
         if downloadIDs.contains(track.id){
+            var state=automaticDownloads;state.skip(track.id);guard saveAutomatic(state)else{return}
             do{
                 try store.removeAudio(track)
                 if let prior=manifestByID[track.id]{try store.removeAudio(prior)}
                 downloadManifest.removeAll{$0.id==track.id}
                 try store.write(downloadManifest,name:"download-manifest")
-                rebuildIndex()
+                rebuildIndex();pumpDownloads()
             }catch{notification=error.localizedDescription}
         }else{enqueueDownloads([track])}
     }
     private func pumpDownloads(){
         downloadWakeTask?.cancel();downloadWakeTask=nil
+        reconcileAutomatic()
         guard account != nil,let client,!offlinePrefs.offlineOnly,!downloadQueue.paused else{return}
         let capacity=offlinePrefs.concurrency-downloadTasks.count
         guard capacity>0 else{return}
