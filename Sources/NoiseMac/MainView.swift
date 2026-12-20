@@ -151,7 +151,7 @@ struct MainView: View {
             TrackList(model: model, tracks: rows, numbered: true)
         case .artist(let key):
             let rows = model.artist(key)
-            detailHeader(rows.first?.artistLabel ?? "Artista", subtitle: "\(rows.count) canciones", rows: rows)
+            detailHeader(model.artistName(key,rows:rows), subtitle: "\(rows.count) canciones", rows: rows,artistName:model.artistName(key,rows:rows))
             if !rows.isEmpty{NoiseDataPanel(model:model,subject:.init(kind:.artist,id:key,tracks:rows))}
             let albums = albumGroups(rows)
             if !albums.isEmpty { SectionTitle(title: "Álbumes"); albumCards(albums) }
@@ -356,9 +356,10 @@ struct MainView: View {
             collectionActions(model.local); TrackList(model: model, tracks: model.local)
         }
     }
-    private func detailHeader(_ title: String, subtitle: String, rows: [Track],animated:Bool=false) -> some View {
+    private func detailHeader(_ title: String, subtitle: String, rows: [Track],animated:Bool=false,artistName:String?=nil) -> some View {
         HStack(alignment: .bottom, spacing: 24) {
-            if animated{MotionCover(model:model,track:rows.first,radius:17,visible:!model.expandedPlayer).frame(width:180,height:180)}
+            if let artistName{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:17,profile:true).frame(width:180,height:180)}
+            else if animated{MotionCover(model:model,track:rows.first,radius:17,visible:!model.expandedPlayer).frame(width:180,height:180)}
             else{SongArt(model:model,track:rows.first,radius:17).frame(width:180,height:180)}
             VStack(alignment: .leading, spacing: 9) {
                 heading(title, subtitle)

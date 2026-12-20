@@ -114,7 +114,7 @@ struct ConnectionsView:View{
                     Circle().stroke(.cyan.opacity(0.23),lineWidth:2).frame(width:size+17,height:size+17)
                     Circle().stroke(.white.opacity(0.13),lineWidth:1).frame(width:size+29,height:size+29)
                 }
-                SongArt(model:model,track:track,radius:size/2).frame(width:size,height:size)
+                ArtistPortrait(model:model,name:label,fallback:track,radius:size/2).frame(width:size,height:size)
                     .clipShape(Circle()).overlay(Circle().stroke(.white.opacity(0.18),lineWidth:1))
                     .shadow(color:root ? .cyan.opacity(0.35):.white.opacity(0.14),radius:root ? 17:7)
             }
@@ -125,7 +125,7 @@ struct ConnectionsView:View{
     private func details(_ node:ConnectionTree.Node)->some View{
         VStack(alignment:.leading,spacing:8){
             HStack{
-                SongArt(model:model,track:node.connection.track,radius:8).frame(width:46,height:46)
+                ArtistPortrait(model:model,name:node.connection.label,fallback:node.connection.track,radius:8).frame(width:46,height:46)
                 VStack(alignment:.leading){Text(node.connection.label).font(.headline);Text(node.connection.track.title).font(.callout).foregroundStyle(.secondary)}
                 Spacer()
                 IconButton(symbol:"xmark",label:"Cerrar detalle",color:.white){selected=nil}

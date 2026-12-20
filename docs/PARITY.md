@@ -19,7 +19,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Local sin cuenta | Implementado | Selección de carpeta, extracción de metadatos y portada. |
 | Letras | Parcial | LRC, caché local, búsqueda Worker, scroll por tiempo, vista panorámica y popover independiente. Palabra por palabra, Kanji, roles y descarga local. Falta compartir, timeline con letras, ondas y QA. |
 | Portada animada | Parcial | Proveedor de la PWA, validación y descarga fMP4 video-only, AVPlayerLooper, ajustes y caché acotada. Falta QA del proveedor, transición durante Mix Mode y otras vistas (Car Mode). |
-| Nøise Moments / Connections / Universe | Parcial | 0.13 mapa Connections/Universe conectado al catálogo; 0.16 Moments conectado y modo carro inicial; fotos compartidas, animaciones y gestos completos pendientes. |
+| Nøise Moments / Connections / Universe | Parcial | 0.13 mapa Connections/Universe conectado al catálogo; 0.16 Moments conectado y modo carro inicial; 0.21 retratos compartidos /artist-photo y revisión en perfil cada día; galería, índice, animaciones y gestos completos pendientes. |
 | ADN | Parcial | Pesos, decaimiento, normalización y afinidad desde estadísticas existentes para Blend. Captura nativa por escucha efectiva y sincronización del diario; falta administración y QA. |
 | Flow, DJ, autoplay | Parcial | Flow y autoplay conectados en 0.12; DJ local/híbrido en 0.15; 0.17 Data conectado; afinado, proactividad, Song DNA de Deezer y contraste con la PWA pendientes. |
 | Wrapped / Sessions / Capsule | Parcial | Estadísticas R2 y sesiones locales desde las 20:00, panel de actividad; 0.14 historias, heatmap y Capsule conectados; audio de recap, animaciones y QA pendientes. |

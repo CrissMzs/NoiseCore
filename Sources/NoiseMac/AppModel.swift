@@ -120,6 +120,7 @@ final class AppModel: ObservableObject {
     @Published var animatedArtworkEnabled=UserDefaults.standard.object(forKey:"animatedArtwork") as? Bool ?? true {
         didSet{UserDefaults.standard.set(animatedArtworkEnabled,forKey:"animatedArtwork")}
     }
+    private lazy var artistPhotos=ArtistPhotoService(store:store)
     private lazy var motionCache=MotionArtworkCache(root:store.root)
     @Published var lyrics:LyricsDocument?{didSet{lyricsDisplay=LyricPresentation.grouped(lyrics?.lines ?? [])}}
     @Published private(set) var lyricsDisplay:[LyricLine]=[]
@@ -316,6 +317,7 @@ final class AppModel: ObservableObject {
         loadDisk(); syncStatus = "Biblioteca local";pumpDownloads();startDeviceLoop()
     }
     private func loadDisk() {
+        artistPhotos=ArtistPhotoService(store:store)
         motionCache=MotionArtworkCache(root:store.root)
         do {
             if account != nil {
@@ -1086,6 +1088,20 @@ final class AppModel: ObservableObject {
             return try await group.next() ?? nil
         }
         return generation==epoch && !Task.isCancelled ? result:nil
+    }
+    func artistName(_ key:String,rows:[Track])->String{
+        rows.lazy.flatMap{[$0.artist]+($0.artists ?? [])}.first{$0.folded==key} ?? key
+    }
+    func cachedArtistPhoto(_ name:String)async->NSImage?{
+        let epoch=generation,data=await artistPhotos.cached(name)
+        guard generation==epoch,let data else{return nil}
+        return NSImage(data:data)
+    }
+    func refreshArtistPhoto(_ name:String,profile:Bool)async->NSImage?{
+        guard account != nil,!offlinePrefs.offlineOnly,let client else{return nil}
+        let epoch=generation,data=await artistPhotos.refresh(name,client:client,profile:profile)
+        guard generation==epoch,!Task.isCancelled,let data else{return nil}
+        return NSImage(data:data)
     }
     func artwork(_ track: Track) async -> NSImage? {
         if let cover = track.cover, cover.hasPrefix("data:"), let comma = cover.firstIndex(of: ","),

@@ -1,4 +1,4 @@
-# NøiseCore · 0.20.0
+# NøiseCore · 0.21.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.21.0
+
+- Retratos de artistas desde el Worker/R2 de Nøise, caché por cuenta y lectura pasiva acotada para Connections/Universe. Al entrar al perfil, y únicamente allí, se permite el POST automático de Deezer como máximo cada 24 horas. Galería de reemplazo y sincronización por índice aún pendientes.
 
 ## Novedades 0.20.0
 

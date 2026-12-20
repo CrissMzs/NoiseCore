@@ -34,6 +34,30 @@ struct NoiseMark: View {
     }
 }
 @MainActor
+struct ArtistPortrait:View{
+    @ObservedObject var model:AppModel
+    let name:String
+    var fallback:Track?
+    var radius:CGFloat=10
+    var profile=false
+    @State private var image:NSImage?
+    var body:some View{
+        ZStack{
+            if let image{
+                GeometryReader{g in Image(nsImage:image).resizable().scaledToFill().frame(width:g.size.width,height:g.size.height).clipped()}
+            }else{SongArt(model:model,track:fallback,radius:radius)}
+        }.clipShape(RoundedRectangle(cornerRadius:radius))
+        .aspectRatio(1,contentMode:.fit)
+        .task(id:(model.account?.id ?? "local")+"|"+name+"|"+String(profile)){
+            image=nil
+            let cached=await model.cachedArtistPhoto(name)
+            if !Task.isCancelled{image=cached}
+            guard !Task.isCancelled else{return}
+            if let updated=await model.refreshArtistPhoto(name,profile:profile),!Task.isCancelled{image=updated}
+        }
+    }
+}
+@MainActor
 struct SongArt: View {
     @ObservedObject var model: AppModel
     var track: Track?

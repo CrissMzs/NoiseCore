@@ -247,6 +247,30 @@ public actor CloudClient {
         guard generation == epoch else { throw NoiseError.changedAccount }
         return result
     }
+    public func artistPhoto(name:String,automatic:Bool,version:String?)async throws->ArtistPhotoResponse{
+        guard ArtistPhotoService.eligible(name)else{throw NoiseError.invalidResponse}
+        let epoch=generation
+        var query=[URLQueryItem(name:"name",value:name)]
+        if !automatic{query.append(.init(name:"cachedOnly",value:"1"))}
+        if automatic,let version,!version.isEmpty{query.append(.init(name:"version",value:version))}
+        let url=try config.url("/artist-photo",worker:true,query:query)
+        var request=URLRequest(url:url);request.httpMethod=automatic ? "POST":"GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData;request.timeoutInterval=65
+        request.setValue("image/*",forHTTPHeaderField:"Accept")
+        let credential=try await token()
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+        var (data,response)=try await network.data(for:request)
+        if (response as? HTTPURLResponse)?.statusCode==401{
+            let renewed=try await token(rejected:credential)
+            guard generation==epoch else{throw NoiseError.changedAccount}
+            request.setValue("Bearer "+renewed,forHTTPHeaderField:"Authorization")
+            (data,response)=try await network.data(for:request)
+        }
+        try Task.checkCancellation()
+        guard generation==epoch,let h=response as? HTTPURLResponse else{throw NoiseError.changedAccount}
+        return try ArtistPhotoResponse.decode(status:h.statusCode,mime:h.mimeType,cached:h.value(forHTTPHeaderField:"X-Sonora-Photo-Cached")=="1",etag:h.value(forHTTPHeaderField:"ETag"),data:data,previousVersion:automatic ? version:nil)
+    }
     public func artwork(_ key: String) async throws -> Data {
         let url = try await sign("r2:" + key)
         let (data, response) = try await network.data(from: url)
