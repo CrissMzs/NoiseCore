@@ -1,4 +1,4 @@
-# NøiseCore · 0.21.0
+# NøiseCore · 0.22.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.22.0
+
+- Solicitudes y aprobaciones desde Ajustes: paginación del Worker, permisos efectivos del moderador, acordeones por álbum y remitente, publicación individual o por álbum, rechazo con confirmación explícita y progreso persistente mientras se navega. Gestión de cuentas y señal Realtime del catálogo aún pendientes; no se hacen mutaciones hasta una acción autorizada del usuario.
 
 ## Novedades 0.21.0
 

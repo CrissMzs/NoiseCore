@@ -247,6 +247,29 @@ public actor CloudClient {
         guard generation == epoch else { throw NoiseError.changedAccount }
         return result
     }
+    public func approvalDirectory()async throws->ApprovalDirectory{
+        let epoch=generation
+        var items:[ApprovalItem]=[],seen=Set<String>(),cursor:String?,admin:Bool?,role:String?,permissions=Set<ModerationPermission>()
+        repeat{
+            var q:[URLQueryItem]=[]
+            if let cursor{q.append(.init(name:"cursor",value:cursor))}
+            let page=try await authorized(path:"/approvals",worker:true,query:q)
+            guard generation==epoch,let rows=page["tracks"].array,let owner=page["admin"].bool else{throw NoiseError.invalidResponse}
+            let currentRole=page["role"].string ?? "collaborator"
+            let currentPermissions=Set((page["permissions"].array ?? []).compactMap{$0.string.flatMap(ModerationPermission.init(rawValue:))})
+            if let admin{guard admin==owner,role==currentRole,permissions==currentPermissions else{throw NoiseError.changedAccount}}
+            admin=owner;role=currentRole;permissions=currentPermissions
+            items.append(contentsOf:rows.compactMap{ApprovalItem(raw:$0)})
+            cursor=page["cursor"].string
+            if let cursor,!seen.insert(cursor).inserted{throw NoiseError.invalidResponse}
+            guard seen.count<500 else{throw NoiseError.invalidResponse}
+        }while cursor != nil
+        return ApprovalDirectory(admin:admin ?? false,role:role ?? "collaborator",permissions:permissions,items:items)
+    }
+    public func reviewSubmission(_ item:ApprovalItem,decision:ReviewDecision)async throws{
+        guard item.allows(decision)else{throw NoiseError.invalidResponse}
+        _=try await authorized(path:"/approvals",worker:true,query:[.init(name:"uid",value:item.uploader),.init(name:"id",value:item.trackID),.init(name:"decision",value:decision.rawValue)],method:"PUT")
+    }
     public func artistPhoto(name:String,automatic:Bool,version:String?)async throws->ArtistPhotoResponse{
         guard ArtistPhotoService.eligible(name)else{throw NoiseError.invalidResponse}
         let epoch=generation

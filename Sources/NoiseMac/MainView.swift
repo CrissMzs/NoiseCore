@@ -183,6 +183,7 @@ struct MainView: View {
         case .connections: EmptyView()
         case .dj: DJView(model:model,player:model.player)
         case .store: StoreView(model:model,preview:model.preview)
+        case .approvals: ApprovalView(model:model)
         case .capsule(let month): CapsuleView(model:model,month:month)
         case .wrapped: ListeningStatsView(model:model)
         case .session(let id): ListeningSessionView(model:model,id:id)

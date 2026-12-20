@@ -59,6 +59,7 @@ struct SettingsView: View {
                     Spacer()
                     Button("Sincronizar") { model.refresh() }.disabled(model.busy)
                 }.padding(12).background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 13))
+                Button { model.navigate(.approvals);dismiss() } label: { Label("Solicitudes y aprobaciones",systemImage:"checkmark.shield") }
                 Button("Cerrar sesión", role: .destructive) { Task { await model.signOut(); notice = "Sesión cerrada." } }
                 Text("Las descargas y cambios pendientes permanecen separados por cuenta.").font(.caption).foregroundStyle(.secondary)
             } else {
@@ -126,7 +127,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.21.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.22.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             Text("Base inicial de la migración desde Nøise 4.2.12.").font(.callout)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

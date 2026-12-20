@@ -4,7 +4,7 @@ import AVFoundation
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -24,6 +24,7 @@ enum Route: Hashable {
         case .capsule:return "Nøise Capsule"
         case .dj:return "Nøise DJ"
         case .store:return "Tienda"
+        case .approvals:return "Solicitudes"
         case .chat: return "Chat"
         }
     }
@@ -52,6 +53,55 @@ extension Color {
 }
 @MainActor
 final class AppModel: ObservableObject {
+    @Published private(set) var approvals:ApprovalDirectory?
+    @Published private(set) var approvalBusy=false
+    @Published private(set) var approvalStatus=""
+    private var approvalTask:Task<Void,Never>?
+    func refreshApprovals(){
+        guard account != nil,!offlinePrefs.offlineOnly,approvalTask==nil,let client else{return}
+        let epoch=generation
+        approvalBusy=true;approvalStatus="Consultando solicitudes…"
+        approvalTask=Task{[weak self] in
+            guard let self else{return}
+            defer{if generation==epoch{approvalTask=nil;approvalBusy=false}}
+            do{
+                let result=try await client.approvalDirectory()
+                guard generation==epoch else{return}
+                approvals=result;approvalStatus=result.items.isEmpty ? "No hay canciones pendientes.":""
+            }catch{if generation==epoch{approvals=nil;approvalStatus=error.localizedDescription}}
+        }
+    }
+    func review(_ rows:[ApprovalItem],decision:ReviewDecision){
+        guard account != nil,!offlinePrefs.offlineOnly,approvalTask==nil,let client,let approvals,approvals.permits(decision)else{return}
+        let allowed=Set(approvals.items.map(\.id))
+        var seen=Set<String>()
+        let selected=rows.filter{allowed.contains($0.id) && $0.allows(decision) && seen.insert($0.id).inserted}
+        guard !selected.isEmpty else{return}
+        let epoch=generation
+        approvalBusy=true
+        approvalTask=Task{[weak self] in
+            guard let self else{return}
+            defer{if generation==epoch{approvalTask=nil;approvalBusy=false}}
+            var done=0,errors:[String]=[]
+            for (index,item) in selected.enumerated(){
+                guard generation==epoch,!Task.isCancelled,!offlinePrefs.offlineOnly else{break}
+                approvalStatus="Procesando \(index+1)/\(selected.count)…"
+                do{
+                    try await client.reviewSubmission(item,decision:decision)
+                    guard generation==epoch else{return}
+                    self.approvals?.items.removeAll{$0.id==item.id};done+=1
+                }catch{errors.append(item.title+": "+error.localizedDescription)}
+            }
+            guard generation==epoch,!Task.isCancelled else{return}
+            if decision == .approve,done>0{
+                if let existing=loadTask{await existing.value}
+                guard generation==epoch,!Task.isCancelled else{return};refresh()
+            }
+            if !offlinePrefs.offlineOnly,let result=try? await client.approvalDirectory(),generation==epoch{self.approvals=result}
+            guard generation==epoch else{return}
+            approvalStatus="\(done) "+(decision == .approve ? "publicadas":"rechazadas")+(errors.isEmpty ? "":" · "+errors.joined(separator:" · "))
+        }
+    }
     let player = NativePlayer()
     @Published private(set) var catalog: [Track] = []
     @Published private(set) var local: [Track] = []
@@ -301,6 +351,7 @@ final class AppModel: ObservableObject {
     private func resetWork() {
         generation = UUID()
         cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
+        approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
