@@ -1,4 +1,4 @@
-# NøiseCore · 0.26.0
+# NøiseCore · 0.27.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.27.0
+
+- Artistas: cinco canciones destacadas según escuchas, últimos usos y altas; discografía por año, propias y apariciones; otros álbumes del artista en detalle. Búsquedas recientes por cuenta (cinco visibles, eliminación individual y limpieza). Destacados Nøise Selection y lanzamientos externos aún pendientes.
 
 ## Novedades 0.26.0
 

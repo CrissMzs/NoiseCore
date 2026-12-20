@@ -11,7 +11,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Bibliotecas | Implementado parcial | Favoritos, playlist crear/editar/borrar/añadir/quitar/privacidad, orden de uso y fijación (hasta cuatro). |
 | Portadas personalizadas, compartir | Parcial | 0.23 código persistente y vista previa de playlist pública; Cover r2j, perfiles públicos, follows y referencias PWA pendientes. |
 | Inicio | Parcial | Actual, recientes por origen real (0.25), últimos añadidos, playlists; faltan módulos dinámicos y personalización de PWA. |
-| Búsqueda | Parcial | Local, títulos/álbumes/artistas/playlist. Falta integración Spotify/Deezer y sugerencias. |
+| Búsqueda | Parcial | Local, títulos/álbumes/artistas/playlist. 0.27 historial de búsqueda, cinco recientes visibles; faltan destacados Nøise Selection e integración global de proveedores. |
 | Reproductor básico | Implementado | AVPlayer, URL firmada, archivo local primero, controles macOS, seek, cola persistente. Expansión exclusiva por botón a la derecha de Siguiente. |
 | Audio preciso | Parcial | AVAudioEngine, reloj común PCM, crossfade/gapless y EQ para archivos locales y descargados. Falta integración de streaming, normalización, Nøise K y QA de audio. |
 | Mix Mode | Parcial | Modelo de marcas y curvas, editor nativo, persistencia por pareja, formas de onda y previsualización PCM local; transporte PCM conectado a la cola local; falta precarga remota y QA 1:1. |

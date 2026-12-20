@@ -4,7 +4,7 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | Bloque | Referencia web | Estado nativo |
 |---|---|---|
 | 01 · Cuenta, inicio de sesión, catálogo, caché | config.js, cloud.js, library-sync.js | Portado inicial 0.1–0.2; 0.8 shell superior/lateral; QA pendiente |
-| 02 · Biblioteca, playlists, búsquedas, álbum y artista | app.js, library-index.js, playlist-visibility.js | Parcial 0.1–0.2; 0.25 recientes por colección y orden al reproducir; QA pendiente |
+| 02 · Biblioteca, playlists, búsquedas, álbum y artista | app.js, library-index.js, playlist-visibility.js | Parcial 0.1–0.2; 0.25 recientes por colección y orden al reproducir; 0.27 discografía, destacados e historial de búsqueda; Selection y QA pendientes |
 | 03 · Player, cola, controles del sistema | player.js, playback-source.js, player-sheet.js | 0.8 transporte superior y expansión explícita; QA pendiente |
 | 04 · Mix Mode: modelo, editor, persistencia y audio | playlist-mix.js, mix-editor.js, player.js | 0.5: editor/persistencia/preview; 0.6: transporte PCM local conectado; QA y caso remoto pendientes |
 | 05 · Audio: transporte PCM, reproducción continua, crossfade, EQ, K, normalización | player.js, audio-preferences.js, equalizer.js, audio-processing.js | 0.6: PCM, gapless/crossfade/EQ local; 0.20 caché acotada del siguiente audio remoto cuando hay buffer; K, normalización, transición inicial desde streaming y QA pendientes |
@@ -53,3 +53,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.25.0: historial de Inicio por origen real, navegación de álbum/playlist y orden de uso de playlists.
 
 - 0.26.0: administración de colaboradores y roles del Worker, confirmaciones y validación por permiso.
+
+- 0.27.0: clasificación de álbumes y colaboraciones, destacados de artista e historial de búsqueda.

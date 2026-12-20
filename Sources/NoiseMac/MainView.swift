@@ -87,9 +87,9 @@ struct MainView: View {
             HStack(spacing:7){
                 Image(systemName:"magnifyingglass").foregroundStyle(colors.muted)
                 TextField("Buscar música",text:$model.search).textFieldStyle(.plain).focused($searchFocused)
-                    .onChange(of:model.search){_,_ in if model.route != .search{model.navigate(.search,topLevel:true)}}
-                    .onSubmit{model.navigate(.search,topLevel:true)}
-                if !model.search.isEmpty{Button{model.search=""}label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).foregroundStyle(colors.muted)}
+                    .onChange(of:model.search){_,value in if model.route != .search,!value.isEmpty{model.navigate(.search,topLevel:true)};if !value.isEmpty{model.rememberSearch(value,debounced:true)}}
+                    .onSubmit{model.rememberSearch(model.search);model.navigate(.search,topLevel:true)}
+                if !model.search.isEmpty{Button{model.rememberSearch(model.search);model.search=""}label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).foregroundStyle(colors.muted)}
             }.padding(10).background(colors.soft,in:RoundedRectangle(cornerRadius:9))
             .onTapGesture{searchFocused=true;model.navigate(.search,topLevel:true)}
             smallLabel("EXPLORAR").padding(.top,8)
@@ -151,13 +151,30 @@ struct MainView: View {
             detailHeader(rows.first?.albumLabel ?? "Álbum", subtitle: rows.first?.albumArtist ?? rows.first?.artistLabel ?? "", rows: rows,animated:true)
             if !rows.isEmpty{NoiseDataPanel(model:model,subject:.init(kind:.album,id:key,tracks:rows))}
             TrackList(model: model, tracks: rows, numbered: true)
+            if let first=rows.first{
+                let owner=first.albumArtist ?? first.artist
+                let related=ArtistLibrary.groups(model.tracks.filter{($0.albumArtist ?? $0.artist).folded==owner.folded && $0.albumKey != key})
+                if !related.isEmpty{SectionTitle(title:"Otros álbumes de "+owner);artistAlbumCards(related)}
+            }
         case .artist(let key):
             let rows = model.artist(key)
             detailHeader(model.artistName(key,rows:rows), subtitle: "\(rows.count) canciones", rows: rows,artistName:model.artistName(key,rows:rows))
             if !rows.isEmpty{NoiseDataPanel(model:model,subject:.init(kind:.artist,id:key,tracks:rows))}
-            let albums = albumGroups(rows)
-            if !albums.isEmpty { SectionTitle(title: "Álbumes"); albumCards(albums) }
-            SectionTitle(title: "Canciones"); TrackList(model: model, tracks: rows)
+            let highlights=model.artistHighlights(rows)
+            if !highlights.shown.isEmpty{SectionTitle(title:highlights.title);TrackList(model:model,tracks:highlights.shown,playbackContext:rows)}
+            if rows.count>5{Button("Mostrar más"){model.navigate(.artistTracks(key))}.buttonStyle(.bordered)}
+            let albums=ArtistLibrary.split(rows,artist:key)
+            if !albums.own.isEmpty{SectionTitle(title:"Álbumes");artistAlbumCards(albums.own)}
+            if !albums.appears.isEmpty{SectionTitle(title:"También aparece en");artistAlbumCards(albums.appears)}
+        case .artistTracks(let key):
+            let rows=model.artist(key)
+            heading("Todas las canciones",model.artistName(key,rows:rows)+" · \(rows.count) canciones")
+            ForEach(ArtistLibrary.groups(rows)){group in
+                Button{model.navigate(.album(group.id))}label:{
+                    HStack{SongArt(model:model,track:group.tracks.first).frame(width:48);Text(group.title).font(.headline);Spacer();if group.year>0{Text(String(group.year)).foregroundStyle(.secondary)};Image(systemName:"chevron.right")}
+                }.buttonStyle(.plain)
+                TrackList(model:model,tracks:group.tracks,numbered:true,playbackContext:rows)
+            }
         case .playlist(let id):
             if let playlist = model.playlist(id) {
                 let rows = model.items(playlist)
@@ -267,8 +284,28 @@ struct MainView: View {
             ForEach(albums) { t in CoverCard(model: model, song: t, title: t.albumLabel, subtitle: t.albumArtist ?? t.artistLabel) { model.navigate(.album(t.albumKey)) } }
         }
     }
+    private func artistAlbumCards(_ groups:[ArtistAlbumGroup])->some View{
+        LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:14)],alignment:.leading,spacing:18){
+            ForEach(groups){g in
+                CoverCard(model:model,song:g.tracks.first,title:g.title,subtitle:(g.year>0 ? String(g.year)+" · ":"")+String(g.tracks.count)+" canciones"){model.navigate(.album(g.id))}
+            }
+        }
+    }
     @ViewBuilder private var searchPage: some View {
         heading("Buscar")
+        if model.search.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{
+            HStack{
+                SectionTitle(title:"Búsquedas recientes")
+                if !model.searchHistory.terms.isEmpty{Button("Limpiar"){model.removeSearch()}.buttonStyle(.plain).foregroundStyle(colors.accent)}
+            }
+            if model.searchHistory.terms.isEmpty{Text("Tus búsquedas aparecerán aquí.").foregroundStyle(colors.muted)}
+            ForEach(Array(model.searchHistory.terms.prefix(5)),id:\.self){term in
+                HStack{
+                    Button{searchFilter="Todo";model.search=term;model.rememberSearch(term)}label:{Label(term,systemImage:"clock").frame(maxWidth:.infinity,alignment:.leading)}.buttonStyle(.plain)
+                    IconButton(symbol:"xmark",label:"Quitar búsqueda"){model.removeSearch(term)}
+                }.padding(7)
+            }
+        }else{
         HStack(spacing: 7) {
             ForEach(["Todo","Canciones","Artistas","Álbumes","Playlists"], id: \.self) { filter in
                 Button { searchFilter = filter } label: { Text(filter).font(.system(size: 13, weight: .medium)).padding(.horizontal, 13).padding(.vertical, 8).background(searchFilter == filter ? colors.selected : colors.soft, in: Capsule()) }
@@ -300,6 +337,7 @@ struct MainView: View {
         if searchFilter == "Todo" || searchFilter == "Playlists" {
             let rows = model.playlists.filter { model.search.isEmpty || $0.name.folded.contains(model.search.folded) }
             if !rows.isEmpty { SectionTitle(title: "Playlists"); playlistCards(rows) }
+        }
         }
     }
     private var libraryPage: some View {

@@ -4,7 +4,7 @@ import AVFoundation
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String)
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -28,6 +28,7 @@ enum Route: Hashable {
         case .person:return "Perfil"
         case .personPlaylist:return "Playlist compartida"
         case .users:return "Usuarios"
+        case .artistTracks:return "Todas las canciones"
         case .chat: return "Chat"
         }
     }
@@ -242,6 +243,26 @@ final class AppModel: ObservableObject {
     private var graphCacheOffline:Bool?
     var downloading:Set<String>{Set(downloadQueue.jobs.filter{$0.phase != .failed}.map(\.id))}
     private var downloadWakeTask:Task<Void,Never>?
+    @Published private(set) var searchHistory=SearchHistory()
+    private var searchHistoryTask:Task<Void,Never>?
+    func rememberSearch(_ value:String,debounced:Bool=false){
+        searchHistoryTask?.cancel();searchHistoryTask=nil
+        if debounced{
+            let epoch=generation
+            searchHistoryTask=Task{[weak self] in
+                do{try await Task.sleep(for:.milliseconds(800))}catch{return}
+                guard let self,self.generation==epoch,self.search==value else{return}
+                self.rememberSearch(value)
+            }
+            return
+        }
+        searchHistory.remember(value);try? store.write(searchHistory,name:"search-history")
+    }
+    func removeSearch(_ value:String?=nil){
+        searchHistoryTask?.cancel();searchHistoryTask=nil
+        searchHistory.remove(value);try? store.write(searchHistory,name:"search-history")
+    }
+    func artistHighlights(_ rows:[Track])->(title:String,shown:[Track]){ArtistLibrary.highlights(rows,stats:listening.rows,recent:recentIDs)}
     @Published private(set) var recentIDs: [String] = []
     @Published private(set) var homeRecents=HomeRecents()
     @Published private(set) var online = false
@@ -441,7 +462,7 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         generation = UUID()
-        homeRecents=HomeRecents()
+        homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
         cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
         approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil;linked=[];linkedBusy=false;linkedAt = .distantPast
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false
@@ -491,6 +512,7 @@ final class AppModel: ObservableObject {
             try store.write(listening,name:"listening")
             recentIDs = try store.read([String].self, name: "recents") ?? []
             homeRecents=(try? store.read(HomeRecents.self,name:"home-recents")) ?? HomeRecents()
+            searchHistory=(try? store.read(SearchHistory.self,name:"search-history")) ?? SearchHistory()
             player.audioPreferences=(try store.read(NativeAudioPreferences.self,name:"audio-preferences") ?? NativeAudioPreferences()).normalized
             rebuildIndex()
             if let saved = try store.read(PlaybackSnapshot.self, name: "playback") {

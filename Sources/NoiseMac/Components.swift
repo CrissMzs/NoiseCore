@@ -182,11 +182,12 @@ struct TrackList: View {
     var tracks: [Track]
     var numbered: Bool = false
     var playlistID: String? = nil
+    var playbackContext:[Track]?=nil
     var body: some View {
         if tracks.isEmpty { EmptyMessage(icon: "music.note", title: "No hay canciones", detail: "Las canciones disponibles aparecerán aquí.") }
         else {
             LazyVStack(spacing: 1) {
-                ForEach(tracks) { song in TrackRow(model: model, player: model.player, song: song, context: tracks, showNumber: numbered, removableFrom: playlistID) }
+                ForEach(tracks) { song in TrackRow(model: model, player: model.player, song: song, context: playbackContext ?? tracks, showNumber: numbered, removableFrom: playlistID) }
             }
         }
     }
