@@ -18,6 +18,7 @@ final class NativePlayer: ObservableObject {
     private(set) var blockedAutomaticIDs:Set<String>=[]
     private var waitingContinuation=false
     var onNeedRecommendations:(()->Void)?
+    var onPlaybackIntent:(()->Void)?
     var remoteGate:((String,Track?,Double)->Bool)?
     @Published private(set) var remoteDisplay=false
     var wantsLocalPlayback:Bool{wantsPlay && !remoteDisplay}
@@ -156,6 +157,7 @@ final class NativePlayer: ObservableObject {
         onNeedRecommendations?()
     }
     func load(_ song: Track, offset: Double = 0, play: Bool = true, preferPCM:Bool=true,continuation:Bool=false) {
+        if play{onPlaybackIntent?()}
         onListenBoundary?(continuation ? .seek:.switchTrack)
         if !continuation{listenEntry=UUID()}
         flight?.cancel()
@@ -236,7 +238,7 @@ final class NativePlayer: ObservableObject {
         if remoteGate?("toggle",nil,0)==true{return}
         guard let track else { return }
         if waitingContinuation{waitingContinuation=false;if position>=max(0,duration-0.2){load(track);return}}
-        if wantsPlay {onListenBoundary?(.pause)}
+        if wantsPlay {onListenBoundary?(.pause)}else{onPlaybackIntent?()}
         if usingPCM,pcm.active {
             wantsPlay.toggle();pcm.setPlaying(wantsPlay);playing=pcm.playing;loading=false
         } else if wantsPlay {

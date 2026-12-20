@@ -15,7 +15,7 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | 10 · Flow, DJ, reproducir a continuación, Data | music-discovery.js, dj-session.js, app.js | 0.12 Flow y reproducción automática; 0.15 DJ offline/híbrido y relay; 0.17 Data de canción/artista/álbum y preguntas; afinado avanzado, proactividad, Song DNA y comparación pendientes |
 | 11 · Connections, Universe, Moments, Car Mode | app.js, visualizadores, player-132.css | 0.13 Connections/Universe con ramas reales; 0.16 Moments (historial/selección/ambientes), modo carro inicial; fotos, animaciones y QA pendientes |
 | 12 · Share, Party, control remoto, compartir canciones | app.js, servicios Realtime y Worker | 0.18 control entre dispositivos conectado al RPC; Share/Party y compartir canciones pendientes |
-| 13 · Tienda, importación autorizada, cola y moderación | app.js, Worker | Pendiente |
+| 13 · Tienda, importación autorizada, cola y moderación | app.js, Worker | 0.19 catálogo integrado Deezer y previews; Spotify, importaciones autorizadas y moderación pendientes |
 | 14 · Ajustes, temas, Liquid Glass, idiomas, onboarding | app.js, appearance.css | Parcial |
 | 15 · Comparativa visual y funcional, hardware M2 y coexistencia | pruebas PWA y pruebas nativas | Pendiente |
 
@@ -38,3 +38,4 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.16.0: Moments con franjas acumulativas, RPC de sincronización, ambientes nativos y vista previa horaria, modo carro inicial.
 - 0.17.0: Nøise Data, relay SSE, cache de descripciones y tres preguntas con respuestas de seguimiento.
 - 0.18.0: control por propietario, lease, transporte/conmutación remotos y transferencia mediante el RPC existente.
+- 0.19.0: catálogo Deezer paginado, coincidencias con biblioteca y preview transitorio separado.

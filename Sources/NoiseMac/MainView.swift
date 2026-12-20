@@ -45,6 +45,7 @@ struct MainView: View {
                     .transition(.opacity).zIndex(1)
             }
         }
+        .overlay(alignment:.topTrailing){PreviewToast(preview:model.preview).padding(.top,88).padding(.trailing,18)}
         .animation(.easeInOut(duration:0.20),value:model.expandedPlayer)
         .foregroundStyle(colors.text)
         .background(colors.background)
@@ -94,6 +95,7 @@ struct MainView: View {
             nav(.home, icon: "house", title: "Inicio")
             nav(.library, icon: "square.stack", title: "Biblioteca")
             nav(.dj,icon:"waveform",title:"Nøise DJ")
+            if model.account != nil{nav(.store,icon:"magnifyingglass.circle",title:"Tienda")}
             if model.account != nil { nav(.friends, icon: "person.2", title: "Amigos");nav(.wrapped,icon:"chart.bar.xaxis",title:"Estadísticas") }
             smallLabel("BIBLIOTECA").padding(.top, 20)
             nav(.favorites, icon: "heart", title: "Favoritas")
@@ -180,6 +182,7 @@ struct MainView: View {
         case .friends: FriendsPage(model: model)
         case .connections: EmptyView()
         case .dj: DJView(model:model,player:model.player)
+        case .store: StoreView(model:model,preview:model.preview)
         case .capsule(let month): CapsuleView(model:model,month:month)
         case .wrapped: ListeningStatsView(model:model)
         case .session(let id): ListeningSessionView(model:model,id:id)

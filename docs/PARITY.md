@@ -27,7 +27,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Blend | Parcial | Consentimiento bilateral en RPC existente, IDs candidatos, playlist privada sin duplicados; falta probar con dos cuentas y portar animación completa. |
 | Perfiles sociales | Pendiente | Actividad, perfiles públicos y notificaciones globales. |
 | Nøise Share / Party / control remoto | Parcial | 0.18 control por lease/RPC y transferencia; Realtime global, Share, Party y prueba entre dispositivos pendientes. |
-| Tienda | Pendiente | Integración Spotify/Deezer y flujos de importación autorizados. |
+| Tienda | Parcial | 0.19 catálogo Deezer y previews públicas; Spotify, importaciones autorizadas y gestión de tareas pendientes. |
 | Moderación/administración | Pendiente | Permisos, aprobaciones, usuario y mantenimiento. |
 | Ajustes avanzados | Pendiente | Dynamic palette, Liquid Glass, idioma, rendimiento, audio, tutoriales y avisos de versión. |
 | Pruebas de regresión iOS/macOS | Pendiente | iOS será otro target; la PWA no cambia. |

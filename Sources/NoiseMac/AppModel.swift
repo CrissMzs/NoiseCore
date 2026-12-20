@@ -4,7 +4,7 @@ import AVFoundation
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -23,6 +23,7 @@ enum Route: Hashable {
         case .connections:return "Nøise Connections"
         case .capsule:return "Nøise Capsule"
         case .dj:return "Nøise DJ"
+        case .store:return "Tienda"
         case .chat: return "Chat"
         }
     }
@@ -64,6 +65,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var statsStatus="Local"
     private var listenTracker=ListeningTracker()
     private var statsTask:Task<Void,Never>?
+    let preview=NativePreview()
+    @Published private(set) var storeEnabled=false
     @Published private(set) var remoteDeviceLabel:String?
     @Published private(set) var deviceStatus=""
     private var deviceSnapshot:DeviceSnapshot?
@@ -172,6 +175,7 @@ final class AppModel: ObservableObject {
         }
         player.onStarted = { [weak self] song in self?.recordRecent(song);self?.refillRecommendations() }
         player.onNeedRecommendations={[weak self] in self?.refillRecommendations()}
+        player.onPlaybackIntent={[weak self] in self?.preview.stop(resume:false)}
         player.remoteGate={[weak self] type,track,position in self?.gateDevice(type,track:track,position:position) ?? false}
         player.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
@@ -289,7 +293,7 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         generation = UUID()
-        stopDeviceLoop()
+        stopDeviceLoop();preview.stop(resume:false);storeEnabled=false
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
@@ -322,6 +326,7 @@ final class AppModel: ObservableObject {
             }
             lyricPrefs=try store.read(LyricPreferences.self,name:"lyric-preferences") ?? LyricPreferences()
             djPreferences=try store.read(DJPreferences.self,name:"dj-preferences") ?? DJPreferences()
+            storeEnabled=try store.read(Bool.self,name:"store-enabled") ?? false
             dj=try store.read(DJSession.self,name:"dj-session") ?? DJSession()
             refreshDJCredential()
 
@@ -491,6 +496,29 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    func setStoreEnabled(_ value:Bool){
+        do{try store.write(value,name:"store-enabled");storeEnabled=value;if !value{preview.stop(resume:false)}}
+        catch{notification="No se pudo guardar el ajuste de tienda."}
+    }
+    func storeSearch(kind:StoreKind,query:String,index:Int=0)async throws->StorePageResult{
+        guard let client,account != nil,storeEnabled,!offlinePrefs.offlineOnly else{throw NoiseError.noSession}
+        let epoch=generation
+        let value=try await client.deezerCatalog(path:"search/"+kind.rawValue,query:query,index:index)
+        guard generation==epoch,storeEnabled,!Task.isCancelled else{throw NoiseError.changedAccount}
+        return try StorePageResult(raw:value,kind:kind)
+    }
+    func storeCollection(_ item:StoreItem,index:Int=0)async throws->StorePageResult{
+        guard let client,account != nil,storeEnabled,!offlinePrefs.offlineOnly,item.kind != .track else{throw NoiseError.invalidResponse}
+        let epoch=generation,kind:StoreKind=item.kind == .artist ? .album:.track
+        let path=item.kind.rawValue+"/"+item.remoteID+(item.kind == .artist ? "/albums":"/tracks")
+        let value=try await client.deezerCatalog(path:path,index:index)
+        guard generation==epoch,storeEnabled,!Task.isCancelled else{throw NoiseError.changedAccount}
+        return try StorePageResult(raw:value,kind:kind,context:item)
+    }
+    func startPreview(_ item:StoreItem){
+        guard storeEnabled,account != nil,!offlinePrefs.offlineOnly,remoteDeviceLabel==nil,item.preview != nil else{notification="Preview no disponible.";return}
+        preview.start(item,main:player,canResume:{[weak self] in self?.account != nil && self?.remoteDeviceLabel==nil && self?.offlinePrefs.offlineOnly==false})
+    }
     private func gateDevice(_ action:String,track:Track?,position:Double)->Bool{
         guard !offlinePrefs.offlineOnly,let snap=deviceSnapshot,snap.active(),snap.session?.device != deviceID else{
             if remoteDeviceLabel != nil{remoteDeviceLabel=nil;player.leaveRemoteDisplay();deviceCommands=[]}
@@ -526,7 +554,7 @@ final class AppModel: ObservableObject {
     private func updateDeviceDisplay(now:Date=Date()){
         if let snapshot=deviceSnapshot,let state=snapshot.session,snapshot.active(now:now),state.device != deviceID{
             if remoteDeviceLabel==nil{
-                cancelRecommendations();cancelDJWork()
+                preview.stop(resume:false);cancelRecommendations();cancelDJWork()
                 if dj.active{dj.active=false;persistDJ()}
             }
             if remoteDeviceLabel != state.label{remoteDeviceLabel=state.label}
@@ -894,7 +922,7 @@ final class AppModel: ObservableObject {
             var updated=downloadQueue;updated.restored()
             if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
         }
-        if changedOffline{if preferences.offlineOnly{stopDeviceLoop()}else{startDeviceLoop()};momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
+        if changedOffline{if preferences.offlineOnly{stopDeviceLoop();preview.stop(resume:false)}else{startDeviceLoop()};momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
         pumpDownloads()
     }
     func enqueueDownloads(_ tracks:[Track]){
