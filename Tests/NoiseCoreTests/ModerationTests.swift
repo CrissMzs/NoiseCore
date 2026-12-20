@@ -22,3 +22,25 @@ final class ModerationTests:XCTestCase{
         XCTAssertNotEqual(one.group,other.group)
     }
 }
+
+extension ModerationTests{
+    func testManagedUserActionsRequireOwnerOrScopedPermission()throws{
+        let owner=UUID().uuidString,moderator=UUID().uuidString,colleague=UUID().uuidString
+        func user(_ id:String,role:String,admin:Bool=false)->ManagedUser{
+            ManagedUser(raw:.object(["id":.string(id),"name":.string(role),"active":.bool(true),"admin":.bool(admin),"role":.string(role)]))!
+        }
+        let mod=user(moderator,role:"moderator"),other=user(colleague,role:"collaborator"),admin=user(owner,role:"owner",admin:true)
+        let access=ApprovalDirectory(admin:false,role:"moderator",permissions:[.deleteUsers,.addUsers],items:[])
+        XCTAssertTrue(ManagedUserAction.delete(other).permitted(by:access,me:moderator))
+        XCTAssertFalse(ManagedUserAction.delete(mod).permitted(by:access,me:moderator))
+        XCTAssertFalse(ManagedUserAction.delete(admin).permitted(by:access,me:moderator))
+        XCTAssertFalse(ManagedUserAction.suspend(other).permitted(by:access,me:moderator))
+        let full=ApprovalDirectory(admin:true,role:"owner",permissions:[],items:[])
+        let action=ManagedUserAction.permissions(mod,moderator:false,[.approve,.deleteTracks])
+        XCTAssertTrue(action.permitted(by:full,me:owner))
+        let request=try action.request()
+        XCTAssertEqual(request.body["permissions"].array,[])
+        XCTAssertEqual(request.body["role"].string,"collaborator")
+        XCTAssertThrowsError(try ManagedUserAction.password(other,"short").request())
+    }
+}

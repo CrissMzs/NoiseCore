@@ -11,6 +11,9 @@ struct ApprovalView:View{
             HStack{
                 Text(model.approvals?.allows(.approve)==true ? "Aprobaciones":"Mis solicitudes").font(.largeTitle.bold())
                 Spacer()
+                if let dir=model.approvals,dir.allows(.addUsers) || dir.allows(.deleteUsers){
+                    Button{model.navigate(.users)}label:{Label("Usuarios",systemImage:"person.2")}
+                }
                 if model.approvalBusy{ProgressView().controlSize(.small)}
                 Button{model.refreshApprovals()}label:{Label("Actualizar",systemImage:"arrow.clockwise")}.disabled(model.approvalBusy || model.offlinePrefs.offlineOnly)
             }

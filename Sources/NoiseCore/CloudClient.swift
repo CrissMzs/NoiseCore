@@ -280,6 +280,17 @@ public actor CloudClient {
         let old=try await authorized(path:"/playlist-share",worker:true,query:[.init(name:"code",value:code)])
         return try SharedPlaylist(raw:old)
     }
+    public func managedUsers(page:Int=1)async throws->ManagedUsersPage{
+        guard (1...10000).contains(page)else{throw NoiseError.invalidResponse}
+        let raw=try await authorized(path:"/users",worker:true,query:[.init(name:"page",value:String(page))])
+        return try ManagedUsersPage(raw:raw,current:page)
+    }
+    public func changeManagedUser(_ action:ManagedUserAction)async throws{
+        let request=try action.request()
+        let result=try await authorized(path:"/users",worker:true,method:request.method,body:request.body)
+        guard let id=result["id"].string,UUID(uuidString:id) != nil else{throw NoiseError.invalidResponse}
+        if case .delete(let row)=action{guard result["deleted"].bool==true,id==row.id else{throw NoiseError.invalidResponse}}
+    }
     public func approvalDirectory()async throws->ApprovalDirectory{
         let epoch=generation
         var items:[ApprovalItem]=[],seen=Set<String>(),cursor:String?,admin:Bool?,role:String?,permissions=Set<ModerationPermission>()

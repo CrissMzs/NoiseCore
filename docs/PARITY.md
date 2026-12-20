@@ -28,7 +28,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Perfiles sociales | Parcial | 0.24 perfiles públicos proyectados y playlists vinculadas; actividad, edición de perfil, mezclas compartidas y notificaciones globales pendientes. |
 | Nøise Share / Party / control remoto | Parcial | 0.18 control por lease/RPC y transferencia; 0.23 enlaces de invitado y códigos SNR; Realtime global, Share, Party y prueba entre dispositivos pendientes. |
 | Tienda | Parcial | 0.19 catálogo Deezer y previews públicas; Spotify, importaciones autorizadas y gestión de tareas pendientes. |
-| Moderación/administración | Parcial | 0.22 solicitudes, decisiones de canción/álbum y permisos del Worker; cuentas, mantenimiento y señal Realtime pendientes. |
+| Moderación/administración | Parcial | 0.22 solicitudes, decisiones de canción/álbum y permisos del Worker; 0.26 gestión de usuarios/roles; mantenimiento y señal Realtime pendientes. |
 | Ajustes avanzados | Pendiente | Dynamic palette, Liquid Glass, idioma, rendimiento, audio, tutoriales y avisos de versión. |
 | Pruebas de regresión iOS/macOS | Pendiente | iOS será otro target; la PWA no cambia. |
 

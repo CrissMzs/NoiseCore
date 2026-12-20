@@ -187,6 +187,7 @@ struct MainView: View {
         case .dj: DJView(model:model,player:model.player)
         case .store: StoreView(model:model,preview:model.preview)
         case .approvals: ApprovalView(model:model)
+        case .users: ManagedUsersView(model:model)
         case .person(let uid): PublicProfileView(model:model,owner:uid).id(uid)
         case .personPlaylist(let uid,let id): PublicProfileView(model:model,owner:uid,playlistID:id).id(uid+"|"+id)
         case .capsule(let month): CapsuleView(model:model,month:month)

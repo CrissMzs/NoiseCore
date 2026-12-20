@@ -1,4 +1,4 @@
-# NøiseCore · 0.25.0
+# NøiseCore · 0.26.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.26.0
+
+- Usuarios colaboradores desde Aprobaciones: listado paginado, alta, suspensión/reactivación, cambio de contraseña, rol de moderador con sus cuatro permisos y eliminación confirmada. Revalida los permisos del Worker antes de cada consulta o acción; no persiste contraseñas ni toca cuentas de producción durante el desarrollo.
 
 ## Novedades 0.25.0
 

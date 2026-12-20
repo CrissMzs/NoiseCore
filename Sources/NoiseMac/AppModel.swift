@@ -4,7 +4,7 @@ import AVFoundation
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String)
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -27,6 +27,7 @@ enum Route: Hashable {
         case .approvals:return "Solicitudes"
         case .person:return "Perfil"
         case .personPlaylist:return "Playlist compartida"
+        case .users:return "Usuarios"
         case .chat: return "Chat"
         }
     }
@@ -122,6 +123,25 @@ final class AppModel: ObservableObject {
         let epoch=generation,result=try await client.resolvePlaylist(code)
         guard generation==epoch else{throw NoiseError.changedAccount}
         return result
+    }
+    func loadManagedUsers(page:Int=1)async throws->ManagedUsersPage{
+        guard account != nil,!offlinePrefs.offlineOnly,let client else{throw NoiseError.noSession}
+        let epoch=generation
+        let permission=try await client.approvalDirectory()
+        guard generation==epoch,permission.allows(.addUsers) || permission.allows(.deleteUsers) else{throw NoiseError.unauthorized}
+        approvals=permission
+        let result=try await client.managedUsers(page:page)
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        return result
+    }
+    func changeUser(_ action:ManagedUserAction)async throws{
+        guard let uid=account?.id,!offlinePrefs.offlineOnly,let client else{throw NoiseError.noSession}
+        let epoch=generation
+        let permission=try await client.approvalDirectory()
+        guard generation==epoch,action.permitted(by:permission,me:uid)else{throw NoiseError.unauthorized}
+        approvals=permission
+        try await client.changeManagedUser(action)
+        guard generation==epoch else{throw NoiseError.changedAccount}
     }
     @Published private(set) var approvals:ApprovalDirectory?
     @Published private(set) var approvalBusy=false

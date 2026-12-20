@@ -15,7 +15,7 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | 10 · Flow, DJ, reproducir a continuación, Data | music-discovery.js, dj-session.js, app.js | 0.12 Flow y reproducción automática; 0.15 DJ offline/híbrido y relay; 0.17 Data de canción/artista/álbum y preguntas; afinado avanzado, proactividad, Song DNA y comparación pendientes |
 | 11 · Connections, Universe, Moments, Car Mode | app.js, visualizadores, player-132.css | 0.13 Connections/Universe con ramas reales; 0.16 Moments (historial/selección/ambientes), modo carro inicial; 0.21 retratos R2 con lectura pasiva y revisión diaria desde perfil; galería, animaciones y QA pendientes |
 | 12 · Share, Party, control remoto, compartir canciones | app.js, servicios Realtime y Worker | 0.18 control entre dispositivos conectado al RPC; 0.23 enlace de invitado y códigos SNR de playlist; 0.24 seguir playlists públicas; Share/Party y referencias de chat pendientes |
-| 13 · Tienda, importación autorizada, cola y moderación | app.js, Worker | 0.19 catálogo integrado Deezer y previews; 0.22 cola de aprobación, álbum y permisos por rol; Spotify, importaciones autorizadas y gestión de usuarios pendientes |
+| 13 · Tienda, importación autorizada, cola y moderación | app.js, Worker | 0.19 catálogo integrado Deezer y previews; 0.22 cola de aprobación, álbum y permisos por rol; 0.26 gestión de usuarios y permisos; Spotify, importaciones autorizadas y mantenimiento pendientes |
 | 14 · Ajustes, temas, Liquid Glass, idiomas, onboarding | app.js, appearance.css | Parcial |
 | 15 · Comparativa visual y funcional, hardware M2 y coexistencia | pruebas PWA y pruebas nativas | Pendiente |
 
@@ -51,3 +51,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.24.0: perfiles proyectados y playlists públicas vinculadas por RPC.
 
 - 0.25.0: historial de Inicio por origen real, navegación de álbum/playlist y orden de uso de playlists.
+
+- 0.26.0: administración de colaboradores y roles del Worker, confirmaciones y validación por permiso.
