@@ -153,3 +153,12 @@ public struct SearchCollection:Identifiable,Sendable{
         return ranked.sorted{a,b in a.1==b.1 ? a.0.label.localizedStandardCompare(b.0.label) == .orderedAscending:a.1>b.1}.first?.0
     }
 }
+
+
+/// PWA search exposes an incremental 40-item window per section rather than
+/// mounting an unbounded list of artwork and track controls.
+public enum SearchWindow{
+    public static let initial=40
+    public static func next(_ current:Int)->Int{max(initial,min(100000,current)+initial)}
+    public static func more(_ limit:Int,counts:[Int])->Bool{(counts.max() ?? 0)>limit}
+}

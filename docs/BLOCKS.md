@@ -4,7 +4,7 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | Bloque | Referencia web | Estado nativo |
 |---|---|---|
 | 01 · Cuenta, inicio de sesión, catálogo, caché | config.js, cloud.js, library-sync.js | Portado inicial 0.1–0.2; 0.8 shell superior/lateral; QA pendiente |
-| 02 · Biblioteca, playlists, búsquedas, álbum y artista | app.js, library-index.js, playlist-visibility.js | Parcial 0.1–0.2; 0.25 recientes por colección y orden al reproducir; 0.27 discografía, destacados e historial de búsqueda; Selection y QA pendientes |
+| 02 · Biblioteca, playlists, búsquedas, álbum y artista | app.js, library-index.js, playlist-visibility.js | Parcial 0.1–0.2; 0.25 recientes por colección y orden al reproducir; 0.27 discografía y recientes; 0.29 portadas r2j; 0.30 Selection; 0.31 ranking exacto/fuzzy, categorías y destacados; búsqueda global, collage y QA pendientes |
 | 03 · Player, cola, controles del sistema | player.js, playback-source.js, player-sheet.js | 0.8 transporte superior y expansión explícita; QA pendiente |
 | 04 · Mix Mode: modelo, editor, persistencia y audio | playlist-mix.js, mix-editor.js, player.js | 0.5: editor/persistencia/preview; 0.6: transporte PCM local conectado; QA y caso remoto pendientes |
 | 05 · Audio: transporte PCM, reproducción continua, crossfade, EQ, K, normalización | player.js, audio-preferences.js, equalizer.js, audio-processing.js | 0.6: PCM, gapless/crossfade/EQ local; 0.20 caché acotada del siguiente audio remoto cuando hay buffer; K, normalización, transición inicial desde streaming y QA pendientes |
@@ -63,3 +63,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.30.0: Nøise Selection por artista, radio filtrada por evidencia, selección temporal y guardado explícito.
 
 - 0.31.0: índice de búsqueda musical exacta/fuzzy, últimos escuchados, categorías y destacados por tipo.
+
+- 0.31.1: ventana incremental de 40 por sección, fichas de resultados y estados vacíos.

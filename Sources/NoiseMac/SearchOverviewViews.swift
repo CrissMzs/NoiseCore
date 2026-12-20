@@ -54,3 +54,88 @@ struct SearchOverviewCollections:View{
         else{GenreCardsView(model:model,genres:genres,limit:18)}
     }
 }
+
+@MainActor
+struct SearchResultsPage:View{
+    @ObservedObject var model:AppModel
+    let filter:String
+    @Binding var limit:Int
+    private func show(_ name:String)->Bool{filter=="Todo" || filter==name}
+    var body:some View{
+        let tracks=filter=="Playlists" ? []:model.rankedSearch(model.search)
+        let albums=show("Álbumes") ? SearchCollection.groups(tracks,kind:.album):[]
+        let artists=show("Artistas") ? SearchCollection.groups(tracks,kind:.artist):[]
+        let genres=show("Géneros") ? rankedGenres():[]
+        let playlists=show("Playlists") ? rankedPlaylists():[]
+        let featured=model.featuredSearch(model.search,filter:filter)
+        let counts=[show("Canciones") ? tracks.count:0,albums.count,artists.count,genres.count,playlists.count]
+        if let featured{SearchFeaturedCollection(model:model,group:featured)}
+        if show("Canciones"),!tracks.isEmpty || filter=="Canciones"{
+            SectionTitle(title:"Canciones")
+            if tracks.isEmpty{empty("music.note","Sin canciones")}
+            else{TrackList(model:model,tracks:Array(tracks.prefix(limit)))}
+        }
+        if show("Álbumes"),!albums.isEmpty || filter=="Álbumes"{
+            SectionTitle(title:"Álbumes")
+            if albums.isEmpty{empty("square.stack","Sin álbumes")}else{SearchCollectionGrid(model:model,rows:Array(albums.prefix(limit)))}
+        }
+        if show("Artistas"),!artists.isEmpty || filter=="Artistas"{
+            SectionTitle(title:"Artistas")
+            if artists.isEmpty{empty("person.crop.circle","Sin artistas")}else{SearchCollectionGrid(model:model,rows:Array(artists.prefix(limit)))}
+        }
+        if show("Géneros"),!genres.isEmpty || filter=="Géneros"{
+            SectionTitle(title:"Géneros")
+            if genres.isEmpty{empty("music.note","Sin géneros")}else{SearchCollectionGrid(model:model,rows:Array(genres.prefix(limit)))}
+        }
+        if show("Playlists"),!playlists.isEmpty || filter=="Playlists"{
+            SectionTitle(title:"Playlists")
+            if playlists.isEmpty{empty("music.note.list","Sin playlists")}
+            else{
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:14)],alignment:.leading,spacing:18){
+                    ForEach(Array(playlists.prefix(limit))){p in
+                        CoverCard(model:model,song:model.items(p).first,title:p.name,subtitle:"\(p.trackIDs.count) canciones",personalCover:p.cover){model.navigate(.playlist(p.id))}
+                    }
+                }
+            }
+        }
+        if filter=="Todo",featured==nil,counts.allSatisfy({$0==0}){EmptyMessage(icon:"magnifyingglass",title:"Sin resultados",detail:model.offlinePrefs.offlineOnly ? "Busca entre tus descargas.":"Prueba con otro nombre.")}
+        if SearchWindow.more(limit,counts:counts){
+            Button(filter=="Canciones" ? "Mostrar más · \(tracks.count) resultados":"Mostrar más"){limit=SearchWindow.next(limit)}.buttonStyle(.bordered)
+        }
+    }
+    private func empty(_ icon:String,_ title:String)->some View{
+        EmptyMessage(icon:icon,title:title,detail:"No encontramos coincidencias.")
+    }
+    private func rankedGenres()->[SearchCollection]{
+        var query=MusicSearchQuery(model.search)
+        return query.rankNames(model.searchCollections(.genre),label:{$0.label})
+    }
+    private func rankedPlaylists()->[Playlist]{
+        var query=MusicSearchQuery(model.search)
+        let rows=model.playlists.filter{!model.offlinePrefs.offlineOnly || $0.trackIDs.contains(where:{model.downloadIDs.contains($0)})}
+        return query.rankNames(rows,label:{$0.name})
+    }
+}
+@MainActor
+private struct SearchCollectionGrid:View{
+    @ObservedObject var model:AppModel
+    let rows:[SearchCollection]
+    var body:some View{
+        LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:14)],alignment:.leading,spacing:18){
+            ForEach(rows){group in
+                if group.kind == .artist{
+                    Button{model.navigate(.artist(group.key))}label:{
+                        VStack(alignment:.leading,spacing:7){
+                            ArtistPortrait(model:model,name:group.label,fallback:group.tracks.first,radius:13)
+                            Text(group.label).font(.system(size:13,weight:.semibold)).lineLimit(1)
+                            Text("\(group.tracks.count) canciones").font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1)
+                        }.frame(width:140,alignment:.leading)
+                    }.buttonStyle(.plain)
+                }else{
+                    let subtitle=group.kind == .album ? (group.tracks.first?.albumArtist ?? group.tracks.first?.artistLabel ?? ""):"\(group.tracks.count) canciones"
+                    CoverCard(model:model,song:group.tracks.first,title:group.label,subtitle:subtitle){model.navigate(group.kind == .album ? .album(group.key):.genre(group.key))}
+                }
+            }
+        }
+    }
+}

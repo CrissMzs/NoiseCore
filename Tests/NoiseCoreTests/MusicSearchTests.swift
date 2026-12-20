@@ -6,6 +6,12 @@ final class MusicSearchTests:XCTestCase{
         var t=Track(id:id,title:title,artist:artist,album:album,duration:40)
         t.genres=genres;return t
     }
+    func testSearchWindowGrowsInFortyItemSteps(){
+        XCTAssertEqual(SearchWindow.initial,40)
+        XCTAssertTrue(SearchWindow.more(40,counts:[0,20,41,0]))
+        XCTAssertFalse(SearchWindow.more(40,counts:[40,10,0]))
+        XCTAssertEqual(SearchWindow.next(40),80)
+    }
     func testExactRankAndAccentPunctuationNormalization(){
         let a=song("a",title:"Song",artist:"Beyoncé")
         let b=song("b",title:"Beyoncé",artist:"Other")

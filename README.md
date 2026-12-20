@@ -1,4 +1,4 @@
-# NøiseCore · 0.31.0
+# NøiseCore · 0.31.1
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.31.1
+
+- Resultados en ventanas de 40 elementos por sección, ampliables con Mostrar más, igual que la PWA. Secciones vacías explícitas, fichas nativas de artistas, álbumes, géneros y playlist con los metadatos y portadas reales.
 
 ## Novedades 0.31.0
 

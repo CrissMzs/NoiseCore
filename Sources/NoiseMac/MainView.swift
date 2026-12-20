@@ -11,6 +11,7 @@ struct MainView: View {
     @State private var deleteID: String?
     @State private var showDelete = false
     @State private var searchFilter = "Todo"
+    @State private var searchLimit=SearchWindow.initial
     @FocusState private var searchFocused: Bool
     private var colors: NoiseColors { NoiseColors(model: model, scheme: scheme) }
 
@@ -87,7 +88,7 @@ struct MainView: View {
             HStack(spacing:7){
                 Image(systemName:"magnifyingglass").foregroundStyle(colors.muted)
                 TextField("Buscar música",text:$model.search).textFieldStyle(.plain).focused($searchFocused)
-                    .onChange(of:model.search){_,value in if model.route != .search,!value.isEmpty{model.navigate(.search,topLevel:true)};if !value.isEmpty{model.rememberSearch(value,debounced:true)}}
+                    .onChange(of:model.search){_,value in searchLimit=SearchWindow.initial;if model.route != .search,!value.isEmpty{model.navigate(.search,topLevel:true)};if !value.isEmpty{model.rememberSearch(value,debounced:true)}}
                     .onSubmit{model.rememberSearch(model.search);model.navigate(.search,topLevel:true)}
                 if !model.search.isEmpty{Button{model.rememberSearch(model.search);model.search=""}label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).foregroundStyle(colors.muted)}
             }.padding(10).background(colors.soft,in:RoundedRectangle(cornerRadius:9))
@@ -321,53 +322,12 @@ struct MainView: View {
         }else{
         HStack(spacing: 7) {
             ForEach(["Todo","Canciones","Artistas","Álbumes","Géneros","Playlists"], id: \.self) { filter in
-                Button { searchFilter = filter } label: { Text(filter).font(.system(size: 13, weight: .medium)).padding(.horizontal, 13).padding(.vertical, 8).background(searchFilter == filter ? colors.selected : colors.soft, in: Capsule()) }
+                Button { searchFilter = filter;searchLimit=SearchWindow.initial } label: { Text(filter).font(.system(size: 13, weight: .medium)).padding(.horizontal, 13).padding(.vertical, 8).background(searchFilter == filter ? colors.selected : colors.soft, in: Capsule()) }
                     .buttonStyle(.plain).foregroundStyle(searchFilter == filter ? colors.accent : colors.muted)
             }
         }
-        let rows=searchFilter=="Playlists" ? []:model.rankedSearch(model.search)
-        if let featured=model.featuredSearch(model.search,filter:searchFilter){
-            SearchFeaturedCollection(model:model,group:featured)
+        SearchResultsPage(model:model,filter:searchFilter,limit:$searchLimit)
         }
-        if searchFilter == "Todo" || searchFilter == "Canciones" {
-            SectionTitle(title: "Canciones")
-            TrackList(model: model, tracks: searchFilter == "Todo" ? Array(rows.prefix(30)) : rows)
-        }
-        if searchFilter == "Todo" || searchFilter == "Álbumes" {
-            let albums = albumGroups(rows)
-            if !albums.isEmpty { SectionTitle(title: "Álbumes"); albumCards(searchFilter == "Todo" ? Array(albums.prefix(12)) : albums) }
-        }
-        if searchFilter == "Todo" || searchFilter == "Artistas" {
-            let artists = Array(Set(rows.flatMap { $0.artists ?? [$0.artist] })).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            if !artists.isEmpty {
-                SectionTitle(title: "Artistas")
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 12)], alignment: .leading) {
-                    ForEach(searchFilter == "Todo" ? Array(artists.prefix(12)) : artists, id: \.self) { artist in
-                        Button { model.navigate(.artist(artist.folded)) } label: {
-                            HStack { Image(systemName: "person.crop.circle").font(.title2); Text(artist).font(.callout).lineLimit(1); Spacer(minLength: 0) }.padding(10).background(colors.soft, in: RoundedRectangle(cornerRadius: 10))
-                        }.buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        if searchFilter == "Todo" || searchFilter == "Géneros"{
-            let groups=rankedGenres()
-            if !groups.isEmpty{SectionTitle(title:"Géneros");GenreCardsView(model:model,genres:groups,limit:searchFilter=="Todo" ? 18:nil)}
-        }
-        if searchFilter == "Todo" || searchFilter == "Playlists" {
-            let rows = rankedPlaylists()
-            if !rows.isEmpty { SectionTitle(title: "Playlists"); playlistCards(rows) }
-        }
-        }
-    }
-    private func rankedPlaylists()->[Playlist]{
-        var query=MusicSearchQuery(model.search)
-        let rows=model.playlists.filter{!model.offlinePrefs.offlineOnly || $0.trackIDs.contains(where:{model.downloadIDs.contains($0)})}
-        return query.rankNames(rows,label:{ $0.name })
-    }
-    private func rankedGenres()->[SearchCollection]{
-        var query=MusicSearchQuery(model.search)
-        return query.rankNames(model.searchCollections(.genre),label:{ $0.label })
     }
     private var libraryPage: some View {
         VStack(alignment: .leading, spacing: 20) {
