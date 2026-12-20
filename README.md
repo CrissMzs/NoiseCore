@@ -1,4 +1,4 @@
-# NøiseCore · 0.29.0
+# NøiseCore · 0.30.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.30.0
+
+- Nøise Selection desde búsqueda por artista: selección temporal de hasta 50 canciones con referencia representativa, filtros de escena/idioma/afinidad, radio nativa, alternancia tres propias y una descubrimiento; regeneración y guardado explícito con portada. El ranking de búsqueda y la equivalencia numérica del motor de radio con PWA aún requieren comprobación.
 
 ## Novedades 0.29.0
 

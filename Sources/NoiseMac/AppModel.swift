@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String)
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String)
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -23,6 +23,7 @@ enum Route: Hashable {
         case .session:return "Nøise Session"
         case .connections:return "Nøise Connections"
         case .capsule:return "Nøise Capsule"
+        case .selection:return "Nøise Selection"
         case .dj:return "Nøise DJ"
         case .store:return "Tienda"
         case .approvals:return "Solicitudes"
@@ -203,6 +204,10 @@ final class AppModel: ObservableObject {
     private var momentsTask:Task<Void,Never>?
     private var momentLastSync=Date.distantPast
     @Published private(set) var capsule:WrappedSummary?
+    @Published private(set) var selections:[String:SearchSelection]=[:]
+    @Published private(set) var selectionBusy=Set<String>()
+    @Published private(set) var selectionSaving=Set<String>()
+    private var selectionOrder:[String]=[]
     @Published private(set) var sessions=ListeningSessions()
     @Published private(set) var statsStatus="Local"
     private var listenTracker=ListeningTracker()
@@ -465,6 +470,7 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         generation = UUID()
+        selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[]
         homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
         cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
         approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil;linked=[];linkedBusy=false;linkedAt = .distantPast
@@ -869,6 +875,46 @@ final class AppModel: ObservableObject {
         tracks.filter{track in
             (track.isLocal || track.source != nil) && (!offlinePrefs.offlineOnly || track.isLocal || downloadIDs.contains(track.id))
         }
+    }
+    func selection(_ name:String)->SearchSelection?{selections[name.folded]}
+    func selectionRows(_ name:String)->[Track]{
+        (selection(name)?.ids ?? []).compactMap{track($0)}.filter{
+            $0.visible != false && ($0.isLocal || $0.source != nil) && (!offlinePrefs.offlineOnly || $0.isLocal || downloadIDs.contains($0.id))
+        }
+    }
+    func generateSelection(_ name:String,regenerate:Bool=false)async{
+        let key=name.folded
+        guard !key.isEmpty,name.count<=250,!selectionBusy.contains(key),regenerate || selections[key]==nil else{return}
+        selectionBusy.insert(key)
+        let epoch=generation,revision=discoveryRevision,offline=offlinePrefs.offlineOnly,pool=discoveryPool
+        defer{if generation==epoch{selectionBusy.remove(key)}}
+        let stats=listening.rows,favorites=library.favorites,cached=graphCacheOffline==offline ? graphCache:nil
+        let work=Task.detached(priority:.utility){()->(DiscoveryGraph,[String]) in
+            let graph=cached ?? DiscoveryGraph(catalog:pool)
+            return (graph,graph.selection(artist:name,stats:stats,favorites:favorites).map(\.id))
+        }
+        let (graph,ids)=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
+        guard generation==epoch,revision==discoveryRevision,!Task.isCancelled else{return}
+        graphCache=graph;graphCacheOffline=offline
+        selections[key]=SearchSelection(name:name,ids:ids,saved:nil)
+        selectionOrder.removeAll{$0==key};selectionOrder.insert(key,at:0)
+        while selectionOrder.count>12{if let removed=selectionOrder.popLast(){selections.removeValue(forKey:removed)}}
+    }
+    func saveSelection(_ name:String)async{
+        let key=name.folded
+        guard let entry=selections[key],!entry.ids.isEmpty,!selectionSaving.contains(key)else{return}
+        if let id=entry.saved,playlist(id) != nil{navigate(.playlist(id));return}
+        selectionSaving.insert(key);let epoch=generation
+        defer{if generation==epoch{selectionSaving.remove(key)}}
+        let photo=await cachedArtistPhoto(entry.name)
+        guard generation==epoch,selections[key]==entry,!Task.isCancelled else{return}
+        let cover=SearchSelectionArt.savedCover(name:entry.name,photo:photo)
+        if let cover,let bytes=PersonalCover.bytes(cover){_ = try? store.cacheArtwork(bytes,key:"personal:"+PersonalCover.reference(bytes))}
+        let id=UUID().uuidString.lowercased(),title=String((entry.name+" · Nøise Selection").prefix(70))
+        edit(LibraryOperation(.createSelection,target:id,text:title,trackIDs:entry.ids,cover:cover,description:"Selección personalizada de "+entry.name))
+        guard playlist(id) != nil else{return}
+        selections[key]?.saved=id
+        if route == .selection(name){navigate(.playlist(id))}
     }
     func connectionTree(anchor:Track,universe:Bool)async->ConnectionTree?{
         let offline=offlinePrefs.offlineOnly,revision=discoveryRevision,epoch=generation,pool=discoveryPool

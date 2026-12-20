@@ -138,7 +138,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
             if operation.flag == true { if !list.contains(operation.target) { list.append(operation.target) } }
             else { list.removeAll { $0 == operation.target } }
             object["favorites"] = .array(list.map(JSONValue.string))
-        case .createPlaylist, .createBlend, .createCapsule:
+        case .createPlaylist, .createBlend, .createCapsule, .createSelection:
             var list = playlists.map(\.raw)
             if !playlists.contains(where: { $0.id == operation.target }), let name = operation.text {
                 var fields: [String: JSONValue] = ["id": .string(operation.target), "name": .string(name), "tracks": .array([]), "isPublic": .bool(false), "created": .number(operation.created)]
@@ -151,6 +151,13 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
                     var seen=Set<String>();fields["tracks"] = .array((operation.trackIDs ?? []).filter{seen.insert($0).inserted}.prefix(25).map(JSONValue.string))
                     fields["description"] = .string("Tu música. Tu momento.")
                     fields["auto"] = .bool(false)
+                }
+                if operation.action == .createSelection{
+                    var seen=Set<String>()
+                    fields["tracks"] = .array((operation.trackIDs ?? []).filter{seen.insert($0).inserted}.prefix(50).map(JSONValue.string))
+                    fields["description"] = .string(operation.description ?? "")
+                    fields["auto"] = .bool(false)
+                    if let cover=operation.cover,PersonalCover.valid(cover){fields["cover"] = .string(cover)}
                 }
                 list.append(.object(fields))
             }
@@ -220,15 +227,17 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     }
 }
 public struct LibraryOperation: Codable, Equatable, Identifiable, Sendable {
-    public enum Action: String, Codable, Sendable { case favorite, createPlaylist, createBlend, createCapsule, renamePlaylist, playlistCover, deletePlaylist, addTrack, removeTrack, visibility, pin, played, mixEnabled, mixPair, removeMixPair }
+    public enum Action: String, Codable, Sendable { case favorite, createPlaylist, createBlend, createCapsule, createSelection, renamePlaylist, playlistCover, deletePlaylist, addTrack, removeTrack, visibility, pin, played, mixEnabled, mixPair, removeMixPair }
     public var id = UUID()
     public var action: Action; public var target: String
     public var text: String?; public var flag: Bool?
     public var trackIDs: [String]?
     public var mixPlan: MixPlan?
+    public var cover:String?
+    public var description:String?
     public var created: Double
-    public init(_ action: Action, target: String, text: String? = nil, flag: Bool? = nil, trackIDs: [String]? = nil, mixPlan: MixPlan? = nil, created: Double = Date().timeIntervalSince1970 * 1000) {
-        self.action = action; self.target = target; self.text = text; self.flag = flag; self.trackIDs = trackIDs; self.mixPlan = mixPlan; self.created = created
+    public init(_ action: Action, target: String, text: String? = nil, flag: Bool? = nil, trackIDs: [String]? = nil, mixPlan: MixPlan? = nil, cover:String?=nil,description:String?=nil, created: Double = Date().timeIntervalSince1970 * 1000) {
+        self.action = action; self.target = target; self.text = text; self.flag = flag; self.trackIDs = trackIDs; self.mixPlan = mixPlan; self.cover=cover;self.description=description; self.created = created
     }
 }
 public struct VersionedLibrary: Sendable {

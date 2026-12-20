@@ -59,3 +59,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.28.0: reglas de descarga automática, alimentación acotada, promoción manual y cancelación selectiva.
 
 - 0.29.0: portadas de playlist, JPEG de 24 KiB, caché local y sincronización r2j compatible.
+
+- 0.30.0: Nøise Selection por artista, radio filtrada por evidencia, selección temporal y guardado explícito.

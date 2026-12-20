@@ -30,6 +30,17 @@ public enum ArtistLibrary{
         let ids=Set(own.map(\.id))
         return (own,all.filter{!ids.contains($0.id)})
     }
+    public static func featuredArtist(_ query:String,tracks:[Track])->String?{
+        let key=query.folded.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !key.isEmpty else{return nil}
+        let names=Set(tracks.flatMap{$0.artists?.isEmpty==false ? $0.artists!:[$0.artist]})
+        let matches=names.filter{$0.folded==key || $0.folded.hasPrefix(key+" ") || $0.folded.contains(key)}
+        return matches.sorted{a,b in
+            func rank(_ name:String)->Int{let n=name.folded;return n==key ? 3:n.hasPrefix(key) ? 2:1}
+            if rank(a) != rank(b){return rank(a)>rank(b)}
+            if a.count != b.count{return a.count<b.count};return a.localizedStandardCompare(b) == .orderedAscending
+        }.first
+    }
     public static func highlights(_ tracks:[Track],stats:[ListeningStat],recent:[String])->(title:String,shown:[Track]){
         var seen=Set<String>(),scores:[String:(Int,Double)]=[:],recency:[String:Int]=[:]
         let unique=tracks.filter{seen.insert($0.id).inserted}

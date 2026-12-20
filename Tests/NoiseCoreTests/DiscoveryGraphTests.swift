@@ -47,6 +47,24 @@ final class DiscoveryGraphTests:XCTestCase{
             XCTAssertEqual(node.level==1 ? 0:(parents[node.parent] ?? -1),node.level-1)
         }
     }
+    func testSelectionUsesRepresentativeArtistAndDoesNotFillWithUnrelatedFavorites(){
+        let own=(0..<9).map{song("own\($0)","Root","indie rock","en")}
+        let discoveries=(0..<12).map{song("other\($0)","Related \($0)","indie rock","en")}
+        let wrong=song("wrong","Root","banda","es"),favorite=song("favorite","Unrelated","banda","es")
+        let graph=DiscoveryGraph(catalog:own+discoveries+[wrong,favorite])
+        let selected=graph.selection(artist:"Root",stats:[],favorites:["favorite","wrong"],limit:12,random:{0})
+        XCTAssertEqual(selected.count,12)
+        XCTAssertFalse(selected.contains{$0.id=="wrong" || $0.id=="favorite"})
+        XCTAssertEqual(Set(selected.map(\.id)).count,selected.count)
+        XCTAssertTrue(selected.prefix(3).allSatisfy{$0.artist=="Root"})
+        XCTAssertNotEqual(selected[3].artist,"Root")
+        XCTAssertTrue(graph.selection(artist:"Unknown",stats:[],favorites:[],random:{0}).isEmpty)
+    }
+    func testSelectionCanBeShortAndDoesNotInventMusic(){
+        let own=song("one","Root","hip hop","en"),other=song("two","Different","hip hop","es")
+        let graph=DiscoveryGraph(catalog:[own,other])
+        XCTAssertEqual(graph.selection(artist:"Root",stats:[],favorites:["two"],random:{0}).map(\.id),["one"])
+    }
     func testSnapshotCompatibility()throws{
         let data=Data(#"{"trackIDs":["one"],"index":0,"position":0,"shuffle":false,"repeatMode":"off","volume":0.5}"#.utf8)
         XCTAssertNil(try JSONDecoder().decode(PlaybackSnapshot.self,from:data).automaticIDs)

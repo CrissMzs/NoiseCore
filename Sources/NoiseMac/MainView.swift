@@ -212,6 +212,7 @@ struct MainView: View {
         case .person(let uid): PublicProfileView(model:model,owner:uid).id(uid)
         case .personPlaylist(let uid,let id): PublicProfileView(model:model,owner:uid,playlistID:id).id(uid+"|"+id)
         case .capsule(let month): CapsuleView(model:model,month:month)
+        case .selection(let name): SearchSelectionPage(model:model,name:name).id(name)
         case .wrapped: ListeningStatsView(model:model)
         case .session(let id): ListeningSessionView(model:model,id:id)
         case .chat(let peer, let name): ChatPageView(model: model, peer: peer, name: name).id(peer)
@@ -317,6 +318,9 @@ struct MainView: View {
             }
         }
         let rows = model.tracks.filter { $0.matches(model.search) }
+        if (searchFilter == "Todo" || searchFilter == "Artistas"),let artist=ArtistLibrary.featuredArtist(model.search,tracks:rows){
+            SearchFeaturedArtist(model:model,name:artist)
+        }
         if searchFilter == "Todo" || searchFilter == "Canciones" {
             SectionTitle(title: "Canciones")
             TrackList(model: model, tracks: searchFilter == "Todo" ? Array(rows.prefix(30)) : rows)

@@ -421,6 +421,69 @@ public struct DiscoveryGraph:Sendable{
         let last=queue.last.map{rows[$0.id] ?? Self.info($0)},prior=last.flatMap{p in (radioStyle(root,p)?.score ?? 0)>=floor && (rootScene==nil || scene(p)==rootScene) ? p:nil} ?? root
         return sequence(candidates,limit:limit,previous:prior,taste:taste,queue:queue,radio:true,continuity:c,variety:v,discovery:d,diversity:[anchor]+queue)
     }
+    /// Search-generated temporary collection. Select a representative primary
+    /// recording, reject contradictory recordings, then reuse native radio
+    /// ranking rather than adding unrelated favorites to fill the limit.
+    public func selection(artist:String,stats:[ListeningStat],favorites:[String],limit:Int=50,random:()->Double={Double.random(in:0...1)})->[Track]{
+        let key=Self.compact(artist),cap=max(1,min(50,limit))
+        guard !key.isEmpty else{return []}
+        let own=rows.values.filter{$0.names.contains(key)}.sorted{$0.id<$1.id}
+        guard !own.isEmpty else{return []}
+        let main=own.filter{$0.main==key},references=main.isEmpty ? own:main
+        var counts:[String:Int]=[:]
+        for p in references{if let scene=scene(p){counts[scene,default:0]+=1}}
+        let dominant=counts.sorted{a,b in a.value==b.value ? a.key<b.key:a.value>b.value}.first?.key
+        let relevant=references.filter{dominant==nil || scene($0)==dominant}
+        var profiles:[String:(Profile,Int)]=[:]
+        for p in relevant{
+            let style=radioProfile(p).0.sorted().joined(separator:"|")
+            if let (prior,count)=profiles[style]{profiles[style]=(popularity(p)>popularity(prior) ? p:prior,count+1)}
+            else{profiles[style]=(p,1)}
+        }
+        let samples=Array(profiles.values.sorted{a,b in a.1==b.1 ? a.0.id<b.0.id:a.1>b.1}.prefix(16))
+        let scores=samples.map{p,count in (p,samples.reduce(Double(count)*0.1){sum,x in sum+Double(x.1)*(radioStyle(p,x.0)?.score ?? (p.id==x.0.id ? 1:0))})}
+        let root=scores.sorted{a,b in a.1==b.1 ? a.0.id<b.0.id:a.1>b.1}.first?.0 ?? references[0]
+        let rootScene=scene(root),rootLang=Self.language(root),rootCue=cue(root)
+        func compatible(_ p:Profile)->Bool{
+            let other=scene(p),lang=Self.language(p),style=radioStyle(root,p),sound=audio(root,p),otherCue=cue(p)
+            if let rootScene,let other,rootScene != other{return false}
+            if rootScene != nil,let rootCue,let otherCue,rootCue != otherCue{return false}
+            if let rootLang,let lang,rootLang != lang{return false}
+            if let style,style.best==0 && style.confidence>=0.78{return false}
+            if sound.strong>=2,(sound.score ?? 0)<0.28{return false}
+            if p.names.contains(key){return style==nil || (style?.score ?? 0)>=0.48 || p.id==root.id}
+            return (rootScene==nil || other==rootScene) && (style?.score ?? 0)>=0.62
+        }
+        let model=taste(stats:stats,favorites:favorites,recent:[])
+        func rank(_ p:Profile)->Double{
+            (radioStyle(root,p)?.score ?? 0.55)*2+(p.main==key ? 0.65:0)+model.dna.explain(p.track).total*0.18+popularity(p)
+        }
+        let primary=own.filter(compatible).map{($0,rank($0))}.sorted{a,b in a.1==b.1 ? a.0.id<b.0.id:a.1>b.1}.map{$0.0.track}
+        let blocked=Set(rows.values.filter{$0.names.contains(key) || !compatible($0)}.map(\.id))
+        let ranked=autoplay(anchor:root.track,stats:stats,favorites:favorites,recent:[],playlists:[],blocked:blocked,limit:cap,random:random)
+        let genericRap=rootScene=="hip-hop" && radioProfile(root).0.allSatisfy{$0=="hip hop"}
+        let related=relations(root.names,depth:1)
+        var broadCount=0
+        let secondary=ranked.filter{track in
+            guard genericRap,let p=rows[track.id]else{return true}
+            let sound=audio(root,p),relation=p.names.map{related[$0] ?? 0}.max() ?? 0,style=radioStyle(root,p)
+            let strong=relation>=0.76 || (!Self.label(root).isEmpty && Self.label(root)==Self.label(p)) ||
+                (sound.strong>=2 && (sound.score ?? 0)>=0.78) ||
+                (radioProfile(p).0.contains{$0 != "hip hop"} && (style?.score ?? 0)>=0.85)
+            if strong{return true};broadCount+=1;return broadCount<=16
+        }
+        var a=Array(primary.prefix(Int(ceil(Double(cap)*0.7)))),b=Array(secondary.prefix(max(0,cap-a.count)))
+        var used=Set((a+b).map(\.id))
+        for track in primary+secondary where used.count<cap && used.insert(track.id).inserted{
+            if Self.creditedArtists(track).contains(key){a.append(track)}else{b.append(track)}
+        }
+        var result:[Track]=[]
+        while !a.isEmpty || !b.isEmpty{
+            for _ in 0..<min(3,a.count){result.append(a.removeFirst())}
+            if !b.isEmpty{result.append(b.removeFirst())}
+        }
+        return Array(result.prefix(cap))
+    }
     public func connections(anchor:Track,limit:Int=7,excluding:Set<String>=[])->[Connection]{
         let root=rows[anchor.id] ?? Self.info(anchor);guard let current=artists[root.main]else{return []}
         let profile=root.styles.isEmpty ? self.profile(root):root.styles

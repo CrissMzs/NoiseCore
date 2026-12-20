@@ -11,7 +11,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Bibliotecas | Implementado parcial | Favoritos, playlist crear/editar/borrar/añadir/quitar/privacidad, orden de uso y fijación (hasta cuatro). |
 | Portadas personalizadas, compartir | Parcial | 0.23 código persistente y vista previa de playlist pública; 0.29: selección y eliminación de portada, JPEG acotado, caché local y referencia r2j con autenticación en el Worker; se muestra en biblioteca, Inicio, perfil y detalle. Referencias de chat/PWA, collage y QA pendientes. |
 | Inicio | Parcial | Actual, recientes por origen real (0.25), últimos añadidos, playlists; faltan módulos dinámicos y personalización de PWA. |
-| Búsqueda | Parcial | Local, títulos/álbumes/artistas/playlist. 0.27 historial de búsqueda, cinco recientes visibles; faltan destacados Nøise Selection e integración global de proveedores. |
+| Búsqueda | Parcial | Local, títulos/álbumes/artistas/playlist. 0.27 historial de búsqueda, cinco recientes visibles; 0.30: destacado de artista y Nøise Selection temporal/regenerable y guardado explícito. Ranking de destacados de otros tipos, categorías, búsqueda global y QA pendientes. |
 | Reproductor básico | Implementado | AVPlayer, URL firmada, archivo local primero, controles macOS, seek, cola persistente. Expansión exclusiva por botón a la derecha de Siguiente. |
 | Audio preciso | Parcial | AVAudioEngine, reloj común PCM, crossfade/gapless y EQ para archivos locales y descargados. Falta integración de streaming, normalización, Nøise K y QA de audio. |
 | Mix Mode | Parcial | Modelo de marcas y curvas, editor nativo, persistencia por pareja, formas de onda y previsualización PCM local; transporte PCM conectado a la cola local; falta precarga remota y QA 1:1. |

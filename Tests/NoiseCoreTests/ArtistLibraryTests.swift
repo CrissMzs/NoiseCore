@@ -13,6 +13,19 @@ final class ArtistLibraryTests:XCTestCase{
         XCTAssertEqual(result.appears.map(\.title),["Their Album"])
         XCTAssertEqual(ArtistLibrary.highlights([first,second,featured],stats:[],recent:["second"]).shown.first?.id,"second")
     }
+    func testFeaturedArtistPrefersExactNameAndSelectionSaveIsBounded(){
+        let tracks=[Track(id:"a",title:"One",artist:"Beyoncé",duration:5),Track(id:"b",title:"Two",artist:"Beyonce Tribute",duration:5)]
+        XCTAssertEqual(ArtistLibrary.featuredArtist("beyonce",tracks:tracks),"Beyoncé")
+        XCTAssertNil(ArtistLibrary.featuredArtist("One",tracks:tracks))
+        var library=LibrarySnapshot()
+        let ids=(0..<80).map{String($0)}
+        let op=LibraryOperation(.createSelection,target:"s",text:"Beyoncé · Nøise Selection",trackIDs:ids+ids,description:"Selección personalizada")
+        library.apply(op);library.apply(op)
+        XCTAssertEqual(library.playlists.count,1)
+        XCTAssertEqual(library.playlists.first?.trackIDs.count,50)
+        XCTAssertEqual(library.playlists.first?.raw["description"].string,"Selección personalizada")
+        XCTAssertEqual(library.playlists.first?.isPublic,false)
+    }
     func testSearchTermNormalizationAndBound(){
         var history=SearchHistory()
         history.remember("  Beyoncé ");history.remember("Beyonce")
