@@ -3,7 +3,7 @@ import AppKit
 import NoiseCore
 
 @MainActor
-private struct Avatar: View {
+struct Avatar: View {
     var person: SocialPerson
     var size: CGFloat = 43
     var body: some View {
@@ -54,8 +54,8 @@ struct FriendsPage: View {
                 if directory.friends.isEmpty { EmptyMessage(icon:"person.2",title:"Aún no tienes amigos",detail:"Usa su código de Nøise para añadirlos.") }
                 ForEach(directory.friends) { friend in
                     HStack(spacing:12) {
-                        Avatar(person:friend)
-                        Text(friend.name).font(.headline).lineLimit(1)
+                        Button{model.navigate(.person(friend.id))}label:{Avatar(person:friend)}.buttonStyle(.plain)
+                        Button{model.navigate(.person(friend.id))}label:{Text(friend.name).font(.headline).lineLimit(1)}.buttonStyle(.plain)
                         Spacer()
                         IconButton(symbol:"bubble.left.and.bubble.right",label:"Conversar",color:model.color) { model.navigate(.chat(friend.id,friend.name)) }
                         Menu {

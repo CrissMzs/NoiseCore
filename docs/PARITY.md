@@ -25,7 +25,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Wrapped / Sessions / Capsule | Parcial | Estadísticas R2 y sesiones locales desde las 20:00, panel de actividad; 0.14 historias, heatmap y Capsule conectados; audio de recap, animaciones y QA pendientes. |
 | Amigos y chat | Parcial | Directorio y código, añadir/eliminar, mensajes, historial y reconexión por inbox privado; aún sin QA con dos cuentas. |
 | Blend | Parcial | Consentimiento bilateral en RPC existente, IDs candidatos, playlist privada sin duplicados; falta probar con dos cuentas y portar animación completa. |
-| Perfiles sociales | Pendiente | Actividad, perfiles públicos y notificaciones globales. |
+| Perfiles sociales | Parcial | 0.24 perfiles públicos proyectados y playlists vinculadas; actividad, edición de perfil, mezclas compartidas y notificaciones globales pendientes. |
 | Nøise Share / Party / control remoto | Parcial | 0.18 control por lease/RPC y transferencia; 0.23 enlaces de invitado y códigos SNR; Realtime global, Share, Party y prueba entre dispositivos pendientes. |
 | Tienda | Parcial | 0.19 catálogo Deezer y previews públicas; Spotify, importaciones autorizadas y gestión de tareas pendientes. |
 | Moderación/administración | Parcial | 0.22 solicitudes, decisiones de canción/álbum y permisos del Worker; cuentas, mantenimiento y señal Realtime pendientes. |

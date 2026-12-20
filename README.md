@@ -1,4 +1,4 @@
-# NøiseCore · 0.23.0
+# NøiseCore · 0.24.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.24.0
+
+- Perfiles públicos y playlists vinculadas con RPC noise_profile_view y noise_follow_list: navegación desde Amigos, paginación, fichas, guardar/quitar y reproducción de la colección original. No duplica una playlist vinculada; revalida el acceso al entrar. Actividad musical de amigos, perfiles editables y mezclas del propietario en playlists vinculadas pendientes.
 
 ## Novedades 0.23.0
 

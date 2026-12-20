@@ -26,6 +26,7 @@ public struct GuestSongLink:Equatable,Sendable{
 }
 public struct SharedPlaylist:Sendable{
     public let name:String,trackIDs:[String],owner:String?
+    public let ownerID:String?,playlistID:String?
     public init(raw:JSONValue)throws{
         guard raw["unavailable"].bool != true else{throw NoiseError.unauthorized}
         let p=raw["playlist"].object != nil ? raw["playlist"]:raw
@@ -33,5 +34,37 @@ public struct SharedPlaylist:Sendable{
         self.name=String(name.prefix(120));var seen=Set<String>()
         trackIDs=Array(tracks.compactMap(\.string).filter{UUID(uuidString:$0) != nil && seen.insert($0).inserted}.prefix(999))
         owner=raw["profile"]["display_name"].string ?? raw["owner_name"].string
+        ownerID=raw["owner_id"].string.flatMap{UUID(uuidString:$0) != nil ? $0:nil}
+        playlistID=raw["playlist_id"].string.flatMap{!$0.isEmpty && $0.count<=128 ? $0:nil}
+    }
+}
+
+public struct PublicPlaylistSummary:Identifiable,Sendable,Equatable{
+    public let ownerID:String,playlistID:String,name:String,ownerName:String
+    public let count:Int
+    public var id:String{ownerID+"|"+playlistID}
+    public init?(raw:JSONValue,owner:String?=nil,ownerName:String?=nil){
+        guard let ownerID=owner ?? raw["owner_id"].string,UUID(uuidString:ownerID) != nil,
+              let playlistID=raw["id"].string,!playlistID.isEmpty,playlistID.count<=128,
+              let name=raw["name"].string,!name.isEmpty else{return nil}
+        self.ownerID=ownerID;self.playlistID=playlistID;self.name=name
+        self.ownerName=ownerName ?? raw["owner_name"].string ?? "Perfil Nøise"
+        let n=raw["count"].number ?? 0;count=n.isFinite ? Int(max(0,min(999,n))):0
+    }
+}
+public struct PublicProfile:Sendable{
+    public let person:SocialPerson
+    public let playlists:[PublicPlaylistSummary]
+    public let more:Bool
+    public let detail:SharedPlaylist?
+    public init(raw:JSONValue,owner:String,playlist:String?)throws{
+        guard let person=SocialPerson(json:raw["profile"]),person.id==owner,let list=raw["playlists"].array else{throw NoiseError.invalidResponse}
+        self.person=person
+        playlists=list.compactMap{PublicPlaylistSummary(raw:$0,owner:owner,ownerName:person.name)}
+        more=raw["more"].bool ?? false
+        if let playlist{
+            guard let row=list.first(where:{$0["id"].string==playlist})else{throw NoiseError.unauthorized}
+            detail=try SharedPlaylist(raw:.object(["playlist":row,"owner_id":.string(owner),"playlist_id":.string(playlist),"profile":raw["profile"]]))
+        }else{detail=nil}
     }
 }

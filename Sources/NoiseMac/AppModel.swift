@@ -4,7 +4,7 @@ import AVFoundation
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String)
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -25,6 +25,8 @@ enum Route: Hashable {
         case .dj:return "Nøise DJ"
         case .store:return "Tienda"
         case .approvals:return "Solicitudes"
+        case .person:return "Perfil"
+        case .personPlaylist:return "Playlist compartida"
         case .chat: return "Chat"
         }
     }
@@ -53,7 +55,44 @@ extension Color {
 }
 @MainActor
 final class AppModel: ObservableObject {
+    @Published private(set) var linked:[PublicPlaylistSummary]=[]
+    @Published private(set) var linkedBusy=false
+    private var linkedAt=Date.distantPast
+    func refreshLinked(force:Bool=false)async{
+        guard account != nil,!offlinePrefs.offlineOnly,!linkedBusy,let client,force || Date().timeIntervalSince(linkedAt)>=60 else{return}
+        let epoch=generation;linkedBusy=true
+        defer{if generation==epoch{linkedBusy=false}}
+        do{
+            let rows=try await client.linkedPlaylists()
+            guard generation==epoch,!Task.isCancelled else{return}
+            linked=rows;linkedAt=Date()
+        }catch{}
+    }
+    func followPlaylist(_ list:SharedPlaylist)async throws{
+        guard account != nil,!offlinePrefs.offlineOnly,!linkedBusy,let client,let owner=list.ownerID,let id=list.playlistID,owner != account?.id else{throw NoiseError.unauthorized}
+        let epoch=generation;linkedBusy=true
+        defer{if generation==epoch{linkedBusy=false}}
+        let saved=linked.contains{$0.ownerID==owner && $0.playlistID==id}
+        let rows=try await client.linkedPlaylists(action:saved ? "remove":"add",owner:owner,playlist:id)
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        linked=rows;linkedAt=Date()
+    }
+    func isLinked(_ list:SharedPlaylist)->Bool{
+        linked.contains{$0.ownerID==list.ownerID && $0.playlistID==list.playlistID}
+    }
+    func fetchPublicProfile(owner:String,playlist:String?=nil,offset:Int=0)async throws->PublicProfile{
+        guard account != nil,!offlinePrefs.offlineOnly,let client else{throw NoiseError.noSession}
+        let epoch=generation,result=try await client.publicProfile(owner:owner,playlist:playlist,offset:offset)
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        return result
+    }
     @Published var shareTarget:MusicShareTarget?
+    func playShared(_ list:SharedPlaylist,at selected:String?=nil){
+        let rows=list.trackIDs.compactMap{track($0)}.filter{!$0.isLocal && $0.visible != false && (!offlinePrefs.offlineOnly || downloadIDs.contains($0.id))}
+        guard let first=selected.flatMap({id in rows.first{$0.id==id}}) ?? rows.first else{return}
+        cancelRecommendations();cancelDJWork();if dj.active{dj.active=false;persistDJ()}
+        player.start(rows,at:first.id)
+    }
     func shareSong(_ track:Track){
         guard account != nil,!track.isLocal,track.visible != false,UUID(uuidString:track.id) != nil else{return}
         shareTarget = .song(track)
@@ -382,7 +421,7 @@ final class AppModel: ObservableObject {
     private func resetWork() {
         generation = UUID()
         cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
-        approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil
+        approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil;linked=[];linkedBusy=false;linkedAt = .distantPast
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()

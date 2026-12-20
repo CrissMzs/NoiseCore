@@ -247,6 +247,20 @@ public actor CloudClient {
         guard generation == epoch else { throw NoiseError.changedAccount }
         return result
     }
+    public func publicProfile(owner:String,playlist:String?=nil,offset:Int=0)async throws->PublicProfile{
+        guard UUID(uuidString:owner) != nil,(0...10000).contains(offset),
+              playlist.map({!$0.isEmpty && $0.count<=128}) != false else{throw NoiseError.invalidResponse}
+        let raw=try await authorized(path:"/rest/v1/rpc/noise_profile_view",worker:false,method:"POST",body:.object(["p_user":.string(owner),"p_playlist":playlist.map(JSONValue.string) ?? .null,"p_offset":.number(Double(offset))]))
+        return try PublicProfile(raw:raw,owner:owner,playlist:playlist)
+    }
+    public func linkedPlaylists(action:String="list",owner:String?=nil,playlist:String?=nil)async throws->[PublicPlaylistSummary]{
+        guard ["list","add","remove"].contains(action)else{throw NoiseError.invalidResponse}
+        if action != "list"{guard let owner,UUID(uuidString:owner) != nil,let playlist,!playlist.isEmpty,playlist.count<=128 else{throw NoiseError.invalidResponse}}
+        let raw=try await authorized(path:"/rest/v1/rpc/noise_follow_list",worker:false,method:"POST",body:.object(["p_action":.string(action),"p_owner":owner.map(JSONValue.string) ?? .null,"p_playlist":playlist.map(JSONValue.string) ?? .null]))
+        guard let rows=raw.array else{throw NoiseError.invalidResponse}
+        var seen=Set<String>()
+        return rows.compactMap{PublicPlaylistSummary(raw:$0)}.filter{seen.insert($0.id).inserted}
+    }
     public func createGuestSongLink(_ id:String)async throws->GuestSongLink{
         guard UUID(uuidString:id) != nil else{throw NoiseError.invalidResponse}
         let answer=try await authorized(path:"/guest-song-link",worker:true,method:"POST",body:.object(["id":.string(id)]))

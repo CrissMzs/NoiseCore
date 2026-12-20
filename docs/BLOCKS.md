@@ -10,11 +10,11 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | 05 · Audio: transporte PCM, reproducción continua, crossfade, EQ, K, normalización | player.js, audio-preferences.js, equalizer.js, audio-processing.js | 0.6: PCM, gapless/crossfade/EQ local; 0.20 caché acotada del siguiente audio remoto cuando hay buffer; K, normalización, transición inicial desde streaming y QA pendientes |
 | 06 · Descargas offline y calidad | app.js, playback-source.js, large-audio.js | 0.9: cola durable, reanudación de trabajos, calidad, descargas de colección manuales y modo offline; auto-descargas/rangos y QA pendientes |
 | 07 · Letras y portada animada, player completo | app.js, player-sheet.js, player-132.css | 0.8 player panorámico y LRC; 0.10 portadas animadas y caché; 0.11 letras por palabra, roles, Kanji y descarga; compartir, timeline, ondas y QA pendientes |
-| 08 · Amigos, perfiles, chat y Blend | social.js, social-chat.js, noise-blend.js | Parcial 0.3–0.4 |
+| 08 · Amigos, perfiles, chat y Blend | social.js, social-chat.js, noise-blend.js | Parcial 0.3–0.4; 0.24 perfiles públicos y playlists vinculadas; actividad y QA pendientes |
 | 09 · Estadísticas, ADN, Wrapped, Sessions, Capsule | music-discovery.js, monthly-wrapped.js, listening-sessions.js | 0.7: captura, diario CAS, panel de actividad y Sessions locales; 0.14 Wrapped, Capsule y mapa de actividad; audio de recap y admin pendientes |
 | 10 · Flow, DJ, reproducir a continuación, Data | music-discovery.js, dj-session.js, app.js | 0.12 Flow y reproducción automática; 0.15 DJ offline/híbrido y relay; 0.17 Data de canción/artista/álbum y preguntas; afinado avanzado, proactividad, Song DNA y comparación pendientes |
 | 11 · Connections, Universe, Moments, Car Mode | app.js, visualizadores, player-132.css | 0.13 Connections/Universe con ramas reales; 0.16 Moments (historial/selección/ambientes), modo carro inicial; 0.21 retratos R2 con lectura pasiva y revisión diaria desde perfil; galería, animaciones y QA pendientes |
-| 12 · Share, Party, control remoto, compartir canciones | app.js, servicios Realtime y Worker | 0.18 control entre dispositivos conectado al RPC; 0.23 enlace de invitado y códigos SNR de playlist; Share/Party, seguir playlists y referencias de chat pendientes |
+| 12 · Share, Party, control remoto, compartir canciones | app.js, servicios Realtime y Worker | 0.18 control entre dispositivos conectado al RPC; 0.23 enlace de invitado y códigos SNR de playlist; 0.24 seguir playlists públicas; Share/Party y referencias de chat pendientes |
 | 13 · Tienda, importación autorizada, cola y moderación | app.js, Worker | 0.19 catálogo integrado Deezer y previews; 0.22 cola de aprobación, álbum y permisos por rol; Spotify, importaciones autorizadas y gestión de usuarios pendientes |
 | 14 · Ajustes, temas, Liquid Glass, idiomas, onboarding | app.js, appearance.css | Parcial |
 | 15 · Comparativa visual y funcional, hardware M2 y coexistencia | pruebas PWA y pruebas nativas | Pendiente |
@@ -47,3 +47,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.22.0: solicitudes y moderación de canciones/álbumes por permisos del Worker.
 
 - 0.23.0: enlaces de invitado de canciones y código de playlist pública, compartir nativo y vista previa.
+
+- 0.24.0: perfiles proyectados y playlists públicas vinculadas por RPC.

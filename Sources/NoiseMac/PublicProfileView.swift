@@ -1,0 +1,77 @@
+import SwiftUI
+import NoiseCore
+@MainActor
+struct PublicPlaylistRow:View{
+    @ObservedObject var model:AppModel
+    let summary:PublicPlaylistSummary
+    var body:some View{
+        Button{model.navigate(.personPlaylist(summary.ownerID,summary.playlistID))}label:{
+            HStack(spacing:12){
+                Image(systemName:"music.note.list").font(.title2).foregroundStyle(model.color).frame(width:52,height:52).background(model.color.opacity(0.12),in:RoundedRectangle(cornerRadius:9))
+                VStack(alignment:.leading){Text(summary.name).font(.headline);Text(summary.ownerName+" · \(summary.count) canciones").font(.caption).foregroundStyle(.secondary)}
+                Spacer()
+                Image(systemName:"chevron.right").foregroundStyle(.secondary)
+            }.padding(8).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}
+@MainActor
+struct PublicProfileView:View{
+    @ObservedObject var model:AppModel
+    let owner:String
+    var playlistID:String?
+    @State private var profile:PublicProfile?
+    @State private var summaries:[PublicPlaylistSummary]=[]
+    @State private var loading=false
+    @State private var error=""
+    var body:some View{
+        VStack(alignment:.leading,spacing:18){
+            if model.offlinePrefs.offlineOnly{Text("Conéctate para consultar este contenido.").foregroundStyle(.secondary)}
+            else{
+                HStack{
+                    Text(playlistID == nil ? "Perfil":"Playlist compartida").font(.largeTitle.bold())
+                    Spacer()
+                    if loading{ProgressView().controlSize(.small)}
+                    Button{Task{await fetch()}}label:{Label("Actualizar",systemImage:"arrow.clockwise")}.disabled(loading)
+                }
+                if let profile{
+                    if let list=profile.detail{
+                        Text(list.name).font(.title.bold())
+                        Button(profile.person.name){model.navigate(.person(owner))}.buttonStyle(.plain)
+                        let tracks=list.trackIDs.compactMap{model.track($0)}.filter{!$0.isLocal && $0.visible != false}
+                        Text("\(tracks.count) canciones disponibles").foregroundStyle(.secondary)
+                        HStack{
+                            if !tracks.isEmpty{Button{model.playShared(list)}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent)}
+                            if owner != model.account?.id{Button(model.isLinked(list) ? "Quitar de biblioteca":"Guardar en biblioteca"){Task{do{try await model.followPlaylist(list)}catch{self.error=error.localizedDescription}}}.disabled(model.linkedBusy)}
+                        }
+                        TrackList(model:model,tracks:tracks,numbered:true)
+                    }else{
+                        HStack(spacing:16){
+                            Avatar(person:profile.person,size:85)
+                            VStack(alignment:.leading){Text(profile.person.name).font(.title.bold());Text(profile.person.isFriend ? "Amigo":"Colaborador").foregroundStyle(.secondary)}
+                            Spacer()
+                            if profile.person.isFriend{Button{model.navigate(.chat(owner,profile.person.name))}label:{Label("Mensaje",systemImage:"bubble.left")}}
+                        }
+                        SectionTitle(title:"Playlists públicas")
+                        if summaries.isEmpty{Text("No hay playlists públicas.").foregroundStyle(.secondary)}
+                        ForEach(summaries){row in PublicPlaylistRow(model:model,summary:row)}
+                        if profile.more{Button("Mostrar más"){Task{await fetch(more:true)}}.disabled(loading)}
+                    }
+                }
+                if !error.isEmpty{Text(error).font(.callout).foregroundStyle(.secondary)}
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+        .task(id:owner+"|"+(playlistID ?? "")){await fetch();await model.refreshLinked()}
+    }
+    private func fetch(more:Bool=false)async{
+        guard !loading else{return}
+        loading=true;error="";defer{loading=false}
+        do{
+            let result=try await model.fetchPublicProfile(owner:owner,playlist:playlistID,offset:more ? summaries.count:0)
+            guard !Task.isCancelled else{return}
+            profile=result
+            if !more{summaries=[]}
+            var seen=Set(summaries.map(\.id));summaries+=result.playlists.filter{seen.insert($0.id).inserted}
+        }catch{if !Task.isCancelled{self.error=error.localizedDescription;if !more{profile=nil;summaries=[]}}}
+    }
+}

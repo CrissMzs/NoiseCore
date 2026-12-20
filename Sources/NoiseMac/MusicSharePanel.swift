@@ -38,16 +38,22 @@ struct MusicSharePanel:View{
                 Button("Abrir playlist"){run{playlist=try await model.sharedPlaylist(input)}}.buttonStyle(.borderedProminent).disabled(busy || PlaylistShareCode.normalize(input)==nil)
                 if let playlist{
                     Text(playlist.name).font(.title3.bold())
-                    if let name=playlist.owner{Text(name).foregroundStyle(.secondary)}
-                    let rows=playlist.trackIDs.compactMap{model.track($0)}
+                    if let name=playlist.owner{
+                        if let uid=playlist.ownerID{Button(name){dismiss();model.navigate(.person(uid))}.buttonStyle(.plain)}
+                        else{Text(name).foregroundStyle(.secondary)}
+                    }
+                    if playlist.ownerID != nil,playlist.playlistID != nil,playlist.ownerID != model.account?.id{
+                        Button(model.isLinked(playlist) ? "Quitar de biblioteca":"Guardar en biblioteca"){run{try await model.followPlaylist(playlist)}}.disabled(busy || model.linkedBusy)
+                    }
+                    let rows=playlist.trackIDs.compactMap{model.track($0)}.filter{!$0.isLocal && $0.visible != false}
                     Text("\(rows.count) de \(playlist.trackIDs.count) canciones disponibles").font(.caption)
-                    if let first=rows.first{Button{model.play(first,in:rows);dismiss()}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent)}
+                    if !rows.isEmpty{Button{model.playShared(playlist);dismiss()}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent)}
                     ScrollView{VStack(alignment:.leading){ForEach(rows){song in HStack{SongArt(model:model,track:song).frame(width:38);Text(song.title);Spacer();Text(song.artistLabel).foregroundStyle(.secondary)}.font(.callout)}}}.frame(maxHeight:250)
                 }
             }
             if busy{ProgressView().controlSize(.small)}
             if !error.isEmpty{Text(error).foregroundStyle(.secondary).font(.callout)}
-        }.padding(24).frame(width:450)
+        }.padding(24).frame(width:450).task{await model.refreshLinked()}
     }
     private var title:String{switch target{case .song:"Compartir canción";case .playlist:"Compartir playlist";case .resolve:"Abrir código Nøise"}}
     private func output(_ value:String)->some View{

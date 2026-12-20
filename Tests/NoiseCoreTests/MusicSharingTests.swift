@@ -26,3 +26,16 @@ final class MusicSharingTests:XCTestCase{
         XCTAssertThrowsError(try SharedPlaylist(raw:.object(["unavailable":.bool(true)])))
     }
 }
+
+extension MusicSharingTests{
+    func testScopedProfileRejectsWrongOwnerAndPlaylist()throws{
+        let uid=UUID().uuidString,id=UUID().uuidString
+        let raw=JSONValue.object(["profile":.object(["user_id":.string(uid),"display_name":.string("Friend")]),"playlists":.array([.object(["id":.string(id),"name":.string("Public"),"count":.number(2),"tracks":.array([])])])])
+        let profile=try PublicProfile(raw:raw,owner:uid,playlist:id)
+        XCTAssertEqual(profile.detail?.playlistID,id)
+        XCTAssertEqual(profile.detail?.ownerID,uid)
+        XCTAssertEqual(profile.playlists.first?.count,2)
+        XCTAssertThrowsError(try PublicProfile(raw:raw,owner:UUID().uuidString,playlist:nil))
+        XCTAssertThrowsError(try PublicProfile(raw:raw,owner:uid,playlist:"not-public"))
+    }
+}

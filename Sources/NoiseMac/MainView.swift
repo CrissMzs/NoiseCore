@@ -112,6 +112,7 @@ struct MainView: View {
                     ForEach(model.playlists) { p in
                         nav(.playlist(p.id), icon: p.pinned ? "pin.fill" : "music.note.list", title: p.name)
                     }
+                    if !model.offlinePrefs.offlineOnly{ForEach(model.linked){p in nav(.personPlaylist(p.ownerID,p.playlistID),icon:"link",title:p.name)}}
                 }
             }
             Spacer(minLength: 4)
@@ -186,6 +187,8 @@ struct MainView: View {
         case .dj: DJView(model:model,player:model.player)
         case .store: StoreView(model:model,preview:model.preview)
         case .approvals: ApprovalView(model:model)
+        case .person(let uid): PublicProfileView(model:model,owner:uid).id(uid)
+        case .personPlaylist(let uid,let id): PublicProfileView(model:model,owner:uid,playlistID:id).id(uid+"|"+id)
         case .capsule(let month): CapsuleView(model:model,month:month)
         case .wrapped: ListeningStatsView(model:model)
         case .session(let id): ListeningSessionView(model:model,id:id)
@@ -334,7 +337,11 @@ struct MainView: View {
                     }.padding(8).background(colors.panel, in: RoundedRectangle(cornerRadius: 11))
                 }
             }
-        }
+            if !model.offlinePrefs.offlineOnly,!model.linked.isEmpty{
+                SectionTitle(title:"Playlists guardadas")
+                ForEach(model.linked){p in PublicPlaylistRow(model:model,summary:p)}
+            }
+        }.task(id:model.account?.id){await model.refreshLinked()}
     }
     private func shortcut(_ title: String, _ subtitle: String, _ icon: String, _ route: Route) -> some View {
         Button { model.navigate(route) } label: {
