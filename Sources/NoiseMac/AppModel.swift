@@ -53,6 +53,37 @@ extension Color {
 }
 @MainActor
 final class AppModel: ObservableObject {
+    @Published var shareTarget:MusicShareTarget?
+    func shareSong(_ track:Track){
+        guard account != nil,!track.isLocal,track.visible != false,UUID(uuidString:track.id) != nil else{return}
+        shareTarget = .song(track)
+    }
+    func sharePlaylist(_ playlist:Playlist){
+        guard account != nil else{return}
+        guard playlist.isPublic else{notification="Haz pública la playlist desde sus opciones para compartirla.";return}
+        shareTarget = .playlist(playlist)
+    }
+    func guestLink(_ track:Track)async throws->GuestSongLink{
+        guard account != nil,!offlinePrefs.offlineOnly,!track.isLocal,track.visible != false,let client else{throw NoiseError.noSession}
+        let epoch=generation,result=try await client.createGuestSongLink(track.id)
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        return result
+    }
+    func playlistCode(_ playlist:Playlist)async throws->String{
+        guard account != nil,!offlinePrefs.offlineOnly,let client, self.playlist(playlist.id)?.isPublic==true else{throw NoiseError.unauthorized}
+        let epoch=generation
+        sync();if let existing=syncTask{await existing.value}
+        guard generation==epoch,journal.pending.isEmpty,self.playlist(playlist.id)?.isPublic==true else{throw NoiseError.conflict}
+        let code=try await client.publishPlaylist(playlist.id)
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        return code
+    }
+    func sharedPlaylist(_ code:String)async throws->SharedPlaylist{
+        guard account != nil,!offlinePrefs.offlineOnly,let client else{throw NoiseError.noSession}
+        let epoch=generation,result=try await client.resolvePlaylist(code)
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        return result
+    }
     @Published private(set) var approvals:ApprovalDirectory?
     @Published private(set) var approvalBusy=false
     @Published private(set) var approvalStatus=""
@@ -351,7 +382,7 @@ final class AppModel: ObservableObject {
     private func resetWork() {
         generation = UUID()
         cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
-        approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil
+        approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()

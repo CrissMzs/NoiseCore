@@ -50,6 +50,7 @@ struct MainView: View {
         .foregroundStyle(colors.text)
         .background(colors.background)
         .sheet(isPresented: $model.settings) { SettingsView(model: model) }
+        .sheet(item:$model.shareTarget){target in MusicSharePanel(model:model,target:target)}
         .sheet(isPresented: $playlistEditor) {
             VStack(alignment: .leading, spacing: 17) {
                 Text(editingPlaylist == nil ? "Nueva playlist" : "Editar playlist").font(.title2.bold())
@@ -163,6 +164,7 @@ struct MainView: View {
                     detailHeader(playlist.name, subtitle: "\(playlist.trackIDs.count) canciones · " + (playlist.isPublic ? "Pública" : "Privada"), rows: rows)
                     Menu {
                         Button("Editar nombre") { openPlaylistEditor(playlist) }
+                        if model.account != nil{Button("Compartir playlist"){model.sharePlaylist(playlist)}}
                         Button(playlist.pinned ? "Desfijar playlist" : "Fijar playlist") { model.edit(LibraryOperation(.pin, target: playlist.id, flag: !playlist.pinned)) }
                         Button(playlist.isPublic ? "Hacer privada" : "Hacer pública") { model.edit(LibraryOperation(.visibility, target: id, flag: !playlist.isPublic)) }
                         Button("Eliminar", role: .destructive) { deleteID = id; showDelete = true }
@@ -308,6 +310,7 @@ struct MainView: View {
                 SectionTitle(title: "Tus playlists")
                 Text("\(model.playlists.filter { $0.pinned }.count)/4 fijadas").font(.caption).foregroundStyle(colors.muted)
                 IconButton(symbol: "plus.circle.fill", label: "Nueva playlist", color: colors.accent, size: 23) { openPlaylistEditor(nil) }
+                if model.account != nil{IconButton(symbol:"link",label:"Abrir código de playlist",color:colors.accent){model.shareTarget = .resolve}}
             }
             if model.playlists.isEmpty {
                 EmptyMessage(icon: "music.note.list", title: "Tu primera playlist", detail: "Organiza tu música favorita.")
@@ -323,6 +326,7 @@ struct MainView: View {
                         }.buttonStyle(.plain)
                         Menu {
                             Button("Editar nombre") { openPlaylistEditor(playlist) }
+                        if model.account != nil{Button("Compartir playlist"){model.sharePlaylist(playlist)}}
                             Button(playlist.pinned ? "Desfijar playlist" : "Fijar playlist") { model.edit(LibraryOperation(.pin, target: playlist.id, flag: !playlist.pinned)) }
                             Button(playlist.isPublic ? "Hacer privada" : "Hacer pública") { model.edit(LibraryOperation(.visibility, target: playlist.id, flag: !playlist.isPublic)) }
                             Button("Eliminar", role: .destructive) { deleteID = playlist.id; showDelete = true }

@@ -1,0 +1,64 @@
+import SwiftUI
+import AppKit
+import NoiseCore
+
+enum MusicShareTarget:Identifiable{
+    case song(Track),playlist(Playlist),resolve
+    var id:String{switch self{case .song(let song):"song:"+song.id;case .playlist(let list):"playlist:"+list.id;case .resolve:"resolve"}}
+}
+@MainActor
+struct MusicSharePanel:View{
+    @ObservedObject var model:AppModel
+    let target:MusicShareTarget
+    @Environment(\.dismiss) private var dismiss
+    @State private var guest:GuestSongLink?
+    @State private var code=""
+    @State private var input=""
+    @State private var playlist:SharedPlaylist?
+    @State private var busy=false
+    @State private var error=""
+    @State private var copied=false
+    var body:some View{
+        VStack(alignment:.leading,spacing:16){
+            HStack{Text(title).font(.title2.bold());Spacer();IconButton(symbol:"xmark",label:"Cerrar"){dismiss()}}
+            switch target{
+            case .song(let track):
+                HStack{SongArt(model:model,track:track).frame(width:64);VStack(alignment:.leading){Text(track.title).font(.headline);Text(track.artistLabel).foregroundStyle(.secondary)}}
+                Text("Cualquiera que tenga el enlace de invitado podrá escuchar solamente esta canción durante 24 horas.").font(.callout)
+                if let guest{
+                    output(guest.url.absoluteString)
+                    HStack{ShareLink(item:guest.url);Spacer();Text("Caduca "+guest.expires.formatted(date:.abbreviated,time:.shortened)).font(.caption)}
+                }else{Button("Crear enlace de invitado (24 h)"){run{guest=try await model.guestLink(track)}}.buttonStyle(.borderedProminent).disabled(busy)}
+            case .playlist(let list):
+                Text(list.name).font(.headline);Text("Comparte tu playlist pública original por código de Nøise.").foregroundStyle(.secondary)
+                if !code.isEmpty{output(code);ShareLink(item:code)}
+                else{Button("Generar código"){run{code=try await model.playlistCode(list)}}.buttonStyle(.borderedProminent).disabled(busy)}
+            case .resolve:
+                TextField("Código SNR-XXXX-XXXX-XXXX-XXXX",text:$input).textFieldStyle(.roundedBorder)
+                Button("Abrir playlist"){run{playlist=try await model.sharedPlaylist(input)}}.buttonStyle(.borderedProminent).disabled(busy || PlaylistShareCode.normalize(input)==nil)
+                if let playlist{
+                    Text(playlist.name).font(.title3.bold())
+                    if let name=playlist.owner{Text(name).foregroundStyle(.secondary)}
+                    let rows=playlist.trackIDs.compactMap{model.track($0)}
+                    Text("\(rows.count) de \(playlist.trackIDs.count) canciones disponibles").font(.caption)
+                    if let first=rows.first{Button{model.play(first,in:rows);dismiss()}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent)}
+                    ScrollView{VStack(alignment:.leading){ForEach(rows){song in HStack{SongArt(model:model,track:song).frame(width:38);Text(song.title);Spacer();Text(song.artistLabel).foregroundStyle(.secondary)}.font(.callout)}}}.frame(maxHeight:250)
+                }
+            }
+            if busy{ProgressView().controlSize(.small)}
+            if !error.isEmpty{Text(error).foregroundStyle(.secondary).font(.callout)}
+        }.padding(24).frame(width:450)
+    }
+    private var title:String{switch target{case .song:"Compartir canción";case .playlist:"Compartir playlist";case .resolve:"Abrir código Nøise"}}
+    private func output(_ value:String)->some View{
+        HStack{
+            Text(value).font(.system(.callout,design:.monospaced)).textSelection(.enabled).lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)
+            Button(copied ? "Copiado":"Copiar"){NSPasteboard.general.clearContents();NSPasteboard.general.setString(value,forType:.string);copied=true}
+        }.padding(11).background(.quaternary.opacity(0.3),in:RoundedRectangle(cornerRadius:8))
+    }
+    private func run(_ work:@escaping @MainActor ()async throws->Void){
+        guard !busy else{return}
+        busy=true;error=""
+        Task{@MainActor in defer{busy=false};do{try await work()}catch{self.error=error.localizedDescription}}
+    }
+}

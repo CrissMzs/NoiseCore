@@ -9,7 +9,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Cuenta | Implementado | Email + contraseña, /me, Keychain, renovación, credenciales importables. |
 | Catálogo R2 | Implementado | Paginación 100, metadatos y género, deduplicación, caché. |
 | Bibliotecas | Implementado parcial | Favoritos, playlist crear/editar/borrar/añadir/quitar/privacidad, orden de uso y fijación (hasta cuatro). |
-| Portadas personalizadas, compartir | Pendiente | Cover r2j, perfiles públicos, follows. |
+| Portadas personalizadas, compartir | Parcial | 0.23 código persistente y vista previa de playlist pública; Cover r2j, perfiles públicos, follows y referencias PWA pendientes. |
 | Inicio | Parcial | Actual, recientes por canción, últimos añadidos, playlists; faltan módulos dinámicos de PWA. |
 | Búsqueda | Parcial | Local, títulos/álbumes/artistas/playlist. Falta integración Spotify/Deezer y sugerencias. |
 | Reproductor básico | Implementado | AVPlayer, URL firmada, archivo local primero, controles macOS, seek, cola persistente. Expansión exclusiva por botón a la derecha de Siguiente. |
@@ -26,7 +26,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Amigos y chat | Parcial | Directorio y código, añadir/eliminar, mensajes, historial y reconexión por inbox privado; aún sin QA con dos cuentas. |
 | Blend | Parcial | Consentimiento bilateral en RPC existente, IDs candidatos, playlist privada sin duplicados; falta probar con dos cuentas y portar animación completa. |
 | Perfiles sociales | Pendiente | Actividad, perfiles públicos y notificaciones globales. |
-| Nøise Share / Party / control remoto | Parcial | 0.18 control por lease/RPC y transferencia; Realtime global, Share, Party y prueba entre dispositivos pendientes. |
+| Nøise Share / Party / control remoto | Parcial | 0.18 control por lease/RPC y transferencia; 0.23 enlaces de invitado y códigos SNR; Realtime global, Share, Party y prueba entre dispositivos pendientes. |
 | Tienda | Parcial | 0.19 catálogo Deezer y previews públicas; Spotify, importaciones autorizadas y gestión de tareas pendientes. |
 | Moderación/administración | Parcial | 0.22 solicitudes, decisiones de canción/álbum y permisos del Worker; cuentas, mantenimiento y señal Realtime pendientes. |
 | Ajustes avanzados | Pendiente | Dynamic palette, Liquid Glass, idioma, rendimiento, audio, tutoriales y avisos de versión. |

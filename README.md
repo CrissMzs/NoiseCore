@@ -1,4 +1,4 @@
-# NøiseCore · 0.22.0
+# NøiseCore · 0.23.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.23.0
+
+- Compartir canción con enlace de invitado de 24 horas validado contra el Worker; creación explícita, copia y panel de compartir de macOS. Compartir playlists públicas con código SNR persistente mediante noise_live_playlist, resolución y vista previa reproducible desde biblioteca. Seguir playlists vinculadas, referencias de chat y enlaces PWA aún pendientes.
 
 ## Novedades 0.22.0
 

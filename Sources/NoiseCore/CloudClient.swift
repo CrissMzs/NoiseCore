@@ -247,6 +247,25 @@ public actor CloudClient {
         guard generation == epoch else { throw NoiseError.changedAccount }
         return result
     }
+    public func createGuestSongLink(_ id:String)async throws->GuestSongLink{
+        guard UUID(uuidString:id) != nil else{throw NoiseError.invalidResponse}
+        let answer=try await authorized(path:"/guest-song-link",worker:true,method:"POST",body:.object(["id":.string(id)]))
+        return try GuestSongLink(raw:answer,worker:config.url("/guest-song-link",worker:true),trackID:id)
+    }
+    public func publishPlaylist(_ id:String)async throws->String{
+        guard UUID(uuidString:id) != nil else{throw NoiseError.invalidResponse}
+        let value=try await authorized(path:"/rest/v1/rpc/noise_live_playlist",worker:false,method:"POST",body:.object(["p_action":.string("publish"),"p_value":.string(id)]))
+        guard let code=value["code"].string.flatMap(PlaylistShareCode.normalize)else{throw NoiseError.invalidResponse}
+        return code
+    }
+    public func resolvePlaylist(_ input:String)async throws->SharedPlaylist{
+        guard let code=PlaylistShareCode.normalize(input) else{throw NoiseError.invalidResponse}
+        let live=try await authorized(path:"/rest/v1/rpc/noise_live_playlist",worker:false,method:"POST",body:.object(["p_action":.string("resolve"),"p_value":.string(code)]))
+        if live["unavailable"].bool==true{throw NoiseError.unauthorized}
+        if live["playlist"].object != nil{return try SharedPlaylist(raw:live)}
+        let old=try await authorized(path:"/playlist-share",worker:true,query:[.init(name:"code",value:code)])
+        return try SharedPlaylist(raw:old)
+    }
     public func approvalDirectory()async throws->ApprovalDirectory{
         let epoch=generation
         var items:[ApprovalItem]=[],seen=Set<String>(),cursor:String?,admin:Bool?,role:String?,permissions=Set<ModerationPermission>()

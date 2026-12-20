@@ -159,6 +159,7 @@ struct TrackRow: View {
                 Button("Añadir a la cola") { player.enqueue(song) }
                 Button("Ver álbum") { model.navigate(.album(song.albumKey)) }
                 Button("Ver artista") { model.navigate(.artist(song.artist.folded)) }
+                if model.account != nil,!song.isLocal{Button("Compartir canción"){model.shareSong(song)}}
                 if !model.playlists.isEmpty {
                     Menu("Añadir a playlist") {
                         ForEach(model.playlists) { p in

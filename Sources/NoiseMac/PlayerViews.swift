@@ -176,6 +176,7 @@ struct FullPlayer: View {
                                     Button("Ver álbum"){model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}
                                     Button("Ver artista"){model.closeExpandedPlayer();model.navigate(.artist(song.artist.folded))}
                                     Button("Ver cola"){model.closeExpandedPlayer();model.navigate(.queue)}
+                                    if model.account != nil,!song.isLocal{Button("Compartir canción"){model.shareSong(song)}}
                                 }label:{Image(systemName:"ellipsis.circle").font(.system(size:20))}
                                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                             }
