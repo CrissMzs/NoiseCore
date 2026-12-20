@@ -14,7 +14,7 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | 09 · Estadísticas, ADN, Wrapped, Sessions, Capsule | music-discovery.js, monthly-wrapped.js, listening-sessions.js | 0.7: captura, diario CAS, panel de actividad y Sessions locales; 0.14 Wrapped, Capsule y mapa de actividad; audio de recap y admin pendientes |
 | 10 · Flow, DJ, reproducir a continuación, Data | music-discovery.js, dj-session.js, app.js | 0.12 Flow y reproducción automática; 0.15 DJ offline/híbrido y relay; 0.17 Data de canción/artista/álbum y preguntas; afinado avanzado, proactividad, Song DNA y comparación pendientes |
 | 11 · Connections, Universe, Moments, Car Mode | app.js, visualizadores, player-132.css | 0.13 Connections/Universe con ramas reales; 0.16 Moments (historial/selección/ambientes), modo carro inicial; fotos, animaciones y QA pendientes |
-| 12 · Share, Party, control remoto, compartir canciones | app.js, servicios Realtime y Worker | Pendiente |
+| 12 · Share, Party, control remoto, compartir canciones | app.js, servicios Realtime y Worker | 0.18 control entre dispositivos conectado al RPC; Share/Party y compartir canciones pendientes |
 | 13 · Tienda, importación autorizada, cola y moderación | app.js, Worker | Pendiente |
 | 14 · Ajustes, temas, Liquid Glass, idiomas, onboarding | app.js, appearance.css | Parcial |
 | 15 · Comparativa visual y funcional, hardware M2 y coexistencia | pruebas PWA y pruebas nativas | Pendiente |
@@ -37,3 +37,4 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.15.0: DJ con comandos, intención estricta, relay, llavero y modo perpetuo; ask sin sustituir música.
 - 0.16.0: Moments con franjas acumulativas, RPC de sincronización, ambientes nativos y vista previa horaria, modo carro inicial.
 - 0.17.0: Nøise Data, relay SSE, cache de descripciones y tres preguntas con respuestas de seguimiento.
+- 0.18.0: control por propietario, lease, transporte/conmutación remotos y transferencia mediante el RPC existente.

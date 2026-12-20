@@ -26,7 +26,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Amigos y chat | Parcial | Directorio y código, añadir/eliminar, mensajes, historial y reconexión por inbox privado; aún sin QA con dos cuentas. |
 | Blend | Parcial | Consentimiento bilateral en RPC existente, IDs candidatos, playlist privada sin duplicados; falta probar con dos cuentas y portar animación completa. |
 | Perfiles sociales | Pendiente | Actividad, perfiles públicos y notificaciones globales. |
-| Nøise Share / Party / control remoto | Pendiente | Realtime, sincronización de posición, votos, sesiones. |
+| Nøise Share / Party / control remoto | Parcial | 0.18 control por lease/RPC y transferencia; Realtime global, Share, Party y prueba entre dispositivos pendientes. |
 | Tienda | Pendiente | Integración Spotify/Deezer y flujos de importación autorizados. |
 | Moderación/administración | Pendiente | Permisos, aprobaciones, usuario y mantenimiento. |
 | Ajustes avanzados | Pendiente | Dynamic palette, Liquid Glass, idioma, rendimiento, audio, tutoriales y avisos de versión. |

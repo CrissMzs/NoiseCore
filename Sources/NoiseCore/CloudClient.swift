@@ -183,6 +183,13 @@ public actor CloudClient {
         let packet=try await authorized(path:"/functions/v1/noise-ai",worker:false,method:"POST",body:.object(["action":.string("generate"),"kind":.string("dj_intent_v6"),"provider":.string(provider.rawValue),"credential":.string(credential),"context":.string(context)]))
         return try DJIntent(strict:packet)
     }
+    public func deviceControl(action:String,device:String,args:[String:JSONValue]=[:],expectedUID:String)async throws->DeviceSnapshot{
+        guard session?.user.id==expectedUID,UUID(uuidString:device) != nil,["snapshot","claim","publish","heartbeat","takeover","command","ack","release"].contains(action),args.keys.allSatisfy({["p_label","p_state","p_command","p_ack"].contains($0)})else{throw NoiseError.invalidResponse}
+        var body=args;body["p_action"] = .string(action);body["p_device"] = .string(device)
+        let value=try await authorized(path:"/rest/v1/rpc/noise_device_control",worker:false,method:"POST",body:.object(body))
+        guard session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        return try DeviceSnapshot(value)
+    }
     public func verifyMembership() async throws -> JSONValue {
         let result = try await authorized(path: "/me", worker: true)
         guard result["id"].string == session?.user.id else { throw NoiseError.unauthorized }

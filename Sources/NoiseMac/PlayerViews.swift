@@ -10,7 +10,7 @@ struct PlayerTransport: View {
     var expandAction:(()->Void)? = nil
     var body: some View {
         HStack(spacing: large ? 12 : 3) {
-            if !player.djMode{IconButton(symbol: "shuffle", label: "Aleatorio", color: player.shuffle ? accent : .secondary, size: large ? 21 : 15) { player.shuffle.toggle() }}
+            if !player.djMode{IconButton(symbol: "shuffle", label: "Aleatorio", color: player.shuffle ? accent : .secondary, size: large ? 21 : 15) { player.toggleShuffle() }}
             IconButton(symbol: "backward.end.fill", label: "Anterior", color: .primary, size: large ? 24 : 17) { player.previous() }
             Button { player.toggle() } label: {
                 ZStack {
@@ -25,8 +25,7 @@ struct PlayerTransport: View {
                     .accessibilityIdentifier("noise.expandPlayer")
             }
             if !player.djMode{IconButton(symbol: player.repeatMode == .one ? "repeat.1" : "repeat", label: "Repetir: " + player.repeatMode.rawValue, color: player.repeatMode == .off ? .secondary : accent, size: large ? 21 : 15) {
-                let all = NativePlayer.RepeatMode.allCases
-                if let i = all.firstIndex(of: player.repeatMode) { player.repeatMode = all[(i + 1) % all.count] }
+                player.cycleRepeat()
             }}
         }.disabled(player.track == nil)
     }
@@ -71,7 +70,7 @@ struct DesktopPlayerBar: View {
                         Button{model.navigate(.album(song.albumKey))}label:{
                             Text(song.title).font(.system(size:12,weight:.semibold)).lineLimit(1)
                         }.buttonStyle(.plain).help("Ver álbum")
-                        Text(song.artistLabel+" · "+song.albumLabel).font(.system(size:10)).foregroundStyle(colors.muted).lineLimit(1)
+                        Text(model.remoteDeviceLabel.map{"Escuchando en "+$0} ?? (song.artistLabel+" · "+song.albumLabel)).font(.system(size:10)).foregroundStyle(colors.muted).lineLimit(1)
                     }else{
                         Text("Nøise").font(.system(size:13,weight:.semibold))
                         Text("Elige una canción").font(.caption2).foregroundStyle(colors.muted).lineLimit(1)
@@ -93,6 +92,10 @@ struct DesktopPlayerBar: View {
                     }
                 }
             HStack(spacing:1){
+                if let label=model.remoteDeviceLabel{
+                    Button{model.transferDeviceHere()}label:{Image(systemName:"rectangle.connected.to.line.below").foregroundStyle(colors.accent)}
+                        .buttonStyle(.plain).help("Escuchando en "+label+" · Transferir a este Mac")
+                }
                 IconButton(symbol:player.volume<0.01 ? "speaker.slash":"speaker.wave.2",label:"Volumen",color:colors.muted){volumePopover.toggle()}
                     .popover(isPresented:$volumePopover){
                         HStack{Image(systemName:"speaker.wave.2");Slider(value:$player.volume,in:0...1).tint(colors.accent)}.padding(16).frame(width:220)

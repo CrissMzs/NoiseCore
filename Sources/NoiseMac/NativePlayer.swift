@@ -18,6 +18,31 @@ final class NativePlayer: ObservableObject {
     private(set) var blockedAutomaticIDs:Set<String>=[]
     private var waitingContinuation=false
     var onNeedRecommendations:(()->Void)?
+    var remoteGate:((String,Track?,Double)->Bool)?
+    @Published private(set) var remoteDisplay=false
+    var wantsLocalPlayback:Bool{wantsPlay && !remoteDisplay}
+    var deviceTransport:DeviceTransport{
+        DeviceTransport(track:track?.id,entry:track == nil ? nil:listenEntry.uuidString.lowercased(),position:position,duration:duration,playing:playing && !loading && !remoteDisplay)
+    }
+    func applyRemoteDisplay(song:Track?,state:DeviceTransport,position:Double){
+        let entering = !remoteDisplay
+        if entering{
+            onListenBoundary?(.pause);generation=UUID();flight?.cancel();flight=nil;wantsPlay=false;clearItem();remoteDisplay=true
+            flowMode=false;djMode=false;momentsMode=false;automaticIDs=[];originPlaylist=nil
+        }
+        if entering || track?.id != song?.id{track=song;queue=song.map{[$0]} ?? [];index=0}
+        self.position=position;duration=state.duration;playing=state.playing;loading=false;error=nil
+        publishNowPlaying()
+    }
+    func leaveRemoteDisplay(){
+        guard remoteDisplay else{return}
+        remoteDisplay=false;playing=false;wantsPlay=false;publishNowPlaying()
+    }
+    func toggleShuffle(){if remoteGate?("shuffle",nil,0)==true{return};shuffle.toggle()}
+    func cycleRepeat(){if remoteGate?("repeat",nil,0)==true{return};let all=RepeatMode.allCases;if let i=all.firstIndex(of:repeatMode){repeatMode=all[(i+1)%all.count]}}
+    func playCommand(){if remoteGate?("play",nil,0)==true{return};if !wantsPlay{toggle()}}
+    func pauseCommand(){if remoteGate?("pause",nil,0)==true{return};if wantsPlay{toggle()}}
+
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var playing = false
@@ -77,7 +102,7 @@ final class NativePlayer: ObservableObject {
         }
         statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
-                guard let self,!self.usingPCM else { return }
+                guard let self,!self.usingPCM,!self.remoteDisplay else { return }
                 let wasPlaying=self.playing
                 self.playing = self.player.timeControlStatus == .playing
                 if wasPlaying && !self.playing {self.onListenBoundary?(.pause)}
@@ -115,12 +140,14 @@ final class NativePlayer: ObservableObject {
         publishNowPlaying()
     }
     func saveSnapshot(force: Bool = false) {
-        guard track != nil, position.isFinite, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
+        guard !remoteDisplay,track != nil, position.isFinite, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
         lastSnapshot = Date()
         onSnapshot?(PlaybackSnapshot(trackIDs: queue.map(\.id), index: index, position: position, shuffle: shuffle, repeatMode: repeatMode.rawValue, volume: volume, originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode,momentsMode:momentsMode))
     }
     func start(_ tracks: [Track], at id: String, play: Bool = true, offset: Double = 0, originPlaylist:String?=nil,flowMode:Bool=false,djMode:Bool=false,momentsMode:Bool=false) {
         guard let initial = tracks.firstIndex(where: { $0.id == id }) else { return }
+        if remoteGate?("select",tracks[initial],0)==true{return}
+        leaveRemoteDisplay()
         if flowMode || djMode{onListenBoundary?(.switchTrack);flight?.cancel();clearItem();shuffle=false;repeatMode = .off}
         playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false
         queue=tracks;index=initial;self.originPlaylist=originPlaylist;self.flowMode=flowMode;self.djMode=djMode;self.momentsMode=momentsMode
@@ -206,6 +233,7 @@ final class NativePlayer: ObservableObject {
     }
     func pauseForPreview() { if wantsPlay { toggle() } }
     func toggle() {
+        if remoteGate?("toggle",nil,0)==true{return}
         guard let track else { return }
         if waitingContinuation{waitingContinuation=false;if position>=max(0,duration-0.2){load(track);return}}
         if wantsPlay {onListenBoundary?(.pause)}
@@ -225,6 +253,7 @@ final class NativePlayer: ObservableObject {
         publishNowPlaying(); saveSnapshot(force: true)
     }
     func seek(_ seconds: Double) {
+        if remoteGate?("seek",nil,seconds)==true{return}
         guard seconds.isFinite, track != nil else { return }
         let value = max(0, min(duration > 0 ? duration : seconds, seconds))
         onListenBoundary?(.seek);position = value
@@ -239,11 +268,12 @@ final class NativePlayer: ObservableObject {
         publishNowPlaying(); saveSnapshot(force: true)
     }
     func previous() {
+        if remoteGate?("prev",nil,0)==true{return}
         if position > 3 { seek(0); return }
         guard !queue.isEmpty else { return }
         index = max(0, index - 1); load(queue[index])
     }
-    func next() { advance(automatic: false) }
+    func next() { if remoteGate?("next",nil,0)==true{return};advance(automatic: false) }
     private func advance(automatic: Bool) {
         guard !queue.isEmpty else { return }
         if automatic{onListenBoundary?(.ended)}
@@ -320,17 +350,17 @@ final class NativePlayer: ObservableObject {
         if track == nil { start([song], at: song.id); return }
         queue.insert(song, at: min(index + 1, queue.count)); updateLookahead(resetCommitted:true);saveSnapshot(force: true)
     }
-    func enqueue(_ song: Track) { if track == nil { start([song], at: song.id) } else { queue.append(song); updateLookahead(resetCommitted:true);saveSnapshot(force: true) } }
+    func enqueue(_ song: Track) { if remoteGate?("enqueue",song,0)==true{return};if track == nil { start([song], at: song.id) } else { queue.append(song); updateLookahead(resetCommitted:true);saveSnapshot(force: true) } }
     func remove(at offset: Int) {
         guard queue.indices.contains(offset), offset != index else { return }
         let removed=queue[offset];if automaticIDs.contains(removed.id){blockedAutomaticIDs.insert(removed.id);automaticIDs.remove(removed.id)}
         queue.remove(at: offset); if offset < index { index -= 1; if usingPCM,let track{load(track,offset:position,play:wantsPlay,continuation:true); return} };updateLookahead(resetCommitted:true);saveSnapshot(force:true);onNeedRecommendations?()
     }
-    func jump(to offset: Int) { guard queue.indices.contains(offset) else { return };waitingContinuation=false;index=offset;load(queue[index]) }
+    func jump(to offset: Int) { guard queue.indices.contains(offset) else { return };if remoteGate?("select",queue[offset],0)==true{return};waitingContinuation=false;index=offset;load(queue[index]) }
     func stop() {
         onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
-        track = nil; queue = []; originPlaylist=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
+        remoteDisplay=false;track = nil; queue = []; originPlaylist=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
     private func setupRemoteCommands() {
@@ -340,8 +370,8 @@ final class NativePlayer: ObservableObject {
             let token = command.addTarget { _ in Task { @MainActor in action() }; return .success }
             remoteCommands.append((command, token))
         }
-        register(center.playCommand) { [weak self] in if self?.wantsPlay == false { self?.toggle() } }
-        register(center.pauseCommand) { [weak self] in if self?.wantsPlay == true { self?.toggle() } }
+        register(center.playCommand) { [weak self] in self?.playCommand() }
+        register(center.pauseCommand) { [weak self] in self?.pauseCommand() }
         register(center.togglePlayPauseCommand) { [weak self] in self?.toggle() }
         register(center.nextTrackCommand) { [weak self] in self?.next() }
         register(center.previousTrackCommand) { [weak self] in self?.previous() }

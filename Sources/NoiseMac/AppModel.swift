@@ -64,6 +64,19 @@ final class AppModel: ObservableObject {
     @Published private(set) var statsStatus="Local"
     private var listenTracker=ListeningTracker()
     private var statsTask:Task<Void,Never>?
+    @Published private(set) var remoteDeviceLabel:String?
+    @Published private(set) var deviceStatus=""
+    private var deviceSnapshot:DeviceSnapshot?
+    private var deviceLoop:Task<Void,Never>?
+    private var deviceCommands:[(String,[String:JSONValue])]=[]
+    private var deviceSeen:Set<String>=[]
+    private var deviceLastTransport:DeviceTransport?
+    private var deviceLastPublish=Date.distantPast,deviceRetry=Date.distantPast,deviceLastRead=Date.distantPast
+    private let deviceID:String={
+        let key="noise.native.device.id"
+        if let old=UserDefaults.standard.string(forKey:key),UUID(uuidString:old) != nil{return old.lowercased()}
+        let id=UUID().uuidString.lowercased();UserDefaults.standard.set(id,forKey:key);return id
+    }()
     @Published private(set) var account: Member?
     @Published private(set) var config: Deployment?
     @Published private(set) var downloadIDs = Set<String>()
@@ -159,6 +172,7 @@ final class AppModel: ObservableObject {
         }
         player.onStarted = { [weak self] song in self?.recordRecent(song);self?.refillRecommendations() }
         player.onNeedRecommendations={[weak self] in self?.refillRecommendations()}
+        player.remoteGate={[weak self] type,track,position in self?.gateDevice(type,track:track,position:position) ?? false}
         player.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
             try? self.store.write(snapshot, name: "playback")
@@ -275,6 +289,7 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         generation = UUID()
+        stopDeviceLoop()
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
@@ -287,7 +302,7 @@ final class AppModel: ObservableObject {
         local = []; folderName = ""
         catalog = []; journal = LibraryJournal(); recentIDs = []; downloadIDs = []
         store = OfflineStore.scoped(root: root, deployment: config, userID: member.id)
-        loadDisk(); syncStatus = "Biblioteca local";pumpDownloads()
+        loadDisk(); syncStatus = "Biblioteca local";pumpDownloads();startDeviceLoop()
     }
     private func loadDisk() {
         motionCache=MotionArtworkCache(root:store.root)
@@ -476,6 +491,105 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    private func gateDevice(_ action:String,track:Track?,position:Double)->Bool{
+        guard !offlinePrefs.offlineOnly,let snap=deviceSnapshot,snap.active(),snap.session?.device != deviceID else{
+            if remoteDeviceLabel != nil{remoteDeviceLabel=nil;player.leaveRemoteDisplay();deviceCommands=[]}
+            return false
+        }
+        guard ["select","enqueue","toggle","play","pause","next","prev","seek","shuffle","repeat"].contains(action)else{return true}
+        if let track,track.isLocal{notification="Esta canción local no se puede controlar desde otro dispositivo.";return true}
+        let packet:JSONValue = .object(["type":.string(action),"track":track.map{.string($0.id)} ?? .null,"position":.number(MixPlan.clamp(position,0,86400))])
+        if deviceCommands.count<20{deviceCommands.append(("command",["p_command":packet]))}
+        return true
+    }
+    func transferDeviceHere(){
+        guard remoteDeviceLabel != nil,let owner=deviceSnapshot?.session?.device,!deviceCommands.contains(where:{$0.0=="takeover"})else{return}
+        deviceCommands.append(("takeover",["p_label":.string(Host.current().localizedName ?? "Mac"),"p_command":.object(["device":.string(owner)])]))
+        deviceStatus="Transfiriendo…"
+    }
+    private func stopDeviceLoop(){
+        deviceLoop?.cancel();deviceLoop=nil;deviceSnapshot=nil;remoteDeviceLabel=nil;deviceCommands=[];deviceSeen=[];deviceLastTransport=nil
+        deviceLastPublish = .distantPast;deviceLastRead = .distantPast;deviceRetry = .distantPast;deviceStatus=""
+        player.leaveRemoteDisplay()
+    }
+    private func startDeviceLoop(){
+        guard account != nil,!offlinePrefs.offlineOnly,deviceLoop==nil else{return}
+        let epoch=generation
+        deviceLoop=Task{[weak self] in
+            while !Task.isCancelled{
+                guard let self,generation==epoch,account != nil,!offlinePrefs.offlineOnly else{return}
+                await deviceStep(epoch:epoch)
+                do{try await Task.sleep(for:.seconds(1))}catch{return}
+            }
+        }
+    }
+    private func updateDeviceDisplay(now:Date=Date()){
+        if let snapshot=deviceSnapshot,let state=snapshot.session,snapshot.active(now:now),state.device != deviceID{
+            if remoteDeviceLabel==nil{
+                cancelRecommendations();cancelDJWork()
+                if dj.active{dj.active=false;persistDJ()}
+            }
+            if remoteDeviceLabel != state.label{remoteDeviceLabel=state.label}
+            player.applyRemoteDisplay(song:state.transport.track.flatMap{track($0)},state:state.transport,position:snapshot.position(now:now))
+        }else if remoteDeviceLabel != nil{
+            remoteDeviceLabel=nil;player.leaveRemoteDisplay();deviceCommands=[]
+        }
+    }
+    private func deviceStep(epoch:UUID)async{
+        guard generation==epoch,let client,let uid=account?.id,!offlinePrefs.offlineOnly else{return}
+        let now=Date(),snapshot=deviceSnapshot,owner=snapshot?.session?.device==deviceID && snapshot?.active(now:now)==true
+        updateDeviceDisplay(now:now)
+        guard now>=deviceRetry else{return}
+        var action:String,args:[String:JSONValue]=[:]
+        let local=player.deviceTransport,elapsed=now.timeIntervalSince(deviceLastPublish)
+        if !deviceCommands.isEmpty{(action,args)=deviceCommands.removeFirst()}
+        else if owner,let pending=snapshot?.session?.commands.first{
+            if deviceSeen.insert(pending.id).inserted{
+                if deviceSeen.count>128{deviceSeen=[pending.id]}
+                if (snapshot?.serverMS ?? 0)-pending.at<=30000{
+                    switch pending.type{
+                    case "select":if let song=pending.track.flatMap({track($0)}){player.start([song],at:song.id)}
+                    case "enqueue":if let song=pending.track.flatMap({track($0)}){player.enqueue(song)}
+                    case "toggle":player.toggle()
+                    case "play":player.playCommand()
+                    case "pause":player.pauseCommand()
+                    case "next":player.next()
+                    case "prev":player.previous()
+                    case "seek":player.seek(pending.position)
+                    case "shuffle":if !player.djMode{player.toggleShuffle()}
+                    case "repeat":if !player.djMode{player.cycleRepeat()}
+                    default:break
+                    }
+                }
+            }
+            action="ack";args=["p_ack":.string(pending.id)]
+        }else if owner && local.changed(from:deviceLastTransport,elapsed:elapsed) && !player.loading{
+            action="publish";args=["p_state":local.raw]
+        }else if owner && player.wantsLocalPlayback && elapsed>=30{
+            action="heartbeat";args=["p_state":local.raw]
+        }else if !owner && remoteDeviceLabel==nil && player.wantsLocalPlayback{
+            action="claim";args=["p_label":.string(Host.current().localizedName ?? "Mac")]
+        }else if now.timeIntervalSince(deviceLastRead)>=(remoteDeviceLabel==nil && !owner ? 120:30){
+            action="snapshot"
+        }else{return}
+        do{
+            let next=try await client.deviceControl(action:action,device:deviceID,args:args,expectedUID:uid)
+            guard generation==epoch,!Task.isCancelled,!offlinePrefs.offlineOnly else{return}
+            deviceSnapshot=next;deviceLastRead=Date();deviceStatus="";updateDeviceDisplay()
+            if action=="publish" || action=="heartbeat"{deviceLastTransport=local;deviceLastPublish=now}
+            if action=="takeover",let state=next.session,state.device==deviceID,next.active(){
+                remoteDeviceLabel=nil;player.leaveRemoteDisplay()
+                if let song=state.transport.track.flatMap({track($0)}){
+                    let pos=next.position(),start=song.duration>0 && pos>=song.duration-0.25 ? 0:pos
+                    player.start([song],at:song.id,offset:start)
+                }
+            }
+        }catch{
+            guard generation==epoch,!Task.isCancelled else{return}
+            deviceRetry=Date().addingTimeInterval(5);deviceStatus="Control remoto sin conexión"
+            if action=="command" || action=="takeover"{notification="No se pudo enviar el control al otro dispositivo."}
+        }
+    }
     private func syncMoments(){
         guard !offlinePrefs.offlineOnly,let client,let uid=account?.id,momentsTask==nil else{return}
         guard !moments.patch.isEmpty || Date().timeIntervalSince(momentLastSync)>120 else{return}
@@ -496,6 +610,7 @@ final class AppModel: ObservableObject {
     }
     func currentMoment(now:Date=Date())->MomentSelection{MomentSelection(catalog:discoveryPool,daily:listening.rows,hourly:moments.rows,now:now)}
     func startMoment(){
+        guard remoteDeviceLabel==nil else{notification="Transfiere la reproducción a este Mac primero.";return}
         flushListening()
         let selection=currentMoment()
         guard selection.ready,let first=selection.tracks.first else{return}
@@ -559,10 +674,12 @@ final class AppModel: ObservableObject {
         return tree
     }
     func startFlow(){
+        guard remoteDeviceLabel==nil else{notification="Transfiere la reproducción a este Mac para iniciar Flow.";return}
         cancelDJWork();if dj.active{dj.active=false;persistDJ()}
         cancelRecommendations();computeRecommendations(startFlow:true)
     }
     func refillRecommendations(){
+        if remoteDeviceLabel != nil{return}
         if player.djMode{refillDJ();return}
         guard recommendationTask==nil,let _=player.track,!player.shuffle,player.repeatMode == .off,
               player.flowMode || autoplayTuning.enabled,player.queue.count-player.index-1<=5 else{return}
@@ -679,7 +796,7 @@ final class AppModel: ObservableObject {
     }
     func submitDJ(_ value:String,continuation:Bool=false,storedIntent:DJIntent?=nil){
         let prompt=String(value.trimmingCharacters(in:.whitespacesAndNewlines).prefix(1000))
-        guard !prompt.isEmpty,djTask==nil else{return}
+        guard !prompt.isEmpty,djTask==nil,remoteDeviceLabel==nil else{return}
         flushListening()
         let request=UUID();djEpoch=request
         let epoch=generation,session=player.playbackSessionID,pool=discoveryPool,rows=listening.rows,favorites=library.favorites,recent=recentIDs,lists=playlists,current=player.track
@@ -777,7 +894,7 @@ final class AppModel: ObservableObject {
             var updated=downloadQueue;updated.restored()
             if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
         }
-        if changedOffline{momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
+        if changedOffline{if preferences.offlineOnly{stopDeviceLoop()}else{startDeviceLoop()};momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
         pumpDownloads()
     }
     func enqueueDownloads(_ tracks:[Track]){

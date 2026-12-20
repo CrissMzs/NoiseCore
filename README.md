@@ -1,4 +1,4 @@
-# NøiseCore · 0.17.0
+# NøiseCore · 0.18.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,11 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.18.0
+
+- Control entre dispositivos: mismo RPC, identidad de instalación, propietario por lease, transporte remoto, chip de dispositivo activo, comandos y transferencia al Mac. Solo la sesión propietaria emite audio.
+- Polling de respaldo; señal Realtime global, liberación anticipada al salir y verificación cruzada con iOS pendientes.
 
 ## Novedades 0.17.0
 
