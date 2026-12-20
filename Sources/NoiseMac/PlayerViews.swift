@@ -120,6 +120,7 @@ struct FullPlayer: View {
     @ObservedObject var player:NativePlayer
     @Environment(\.colorScheme) private var scheme
     @State private var showLyrics=true
+    @State private var carMode=false
     @State private var backgroundArt:NSImage?
     private var colors:NoiseColors{
         var value=NoiseColors(model:model,scheme:scheme)
@@ -135,8 +136,14 @@ struct FullPlayer: View {
                     IconButton(symbol:"arrow.down.right.and.arrow.up.left",label:"Cerrar pantalla completa",color:.white,size:20){model.closeExpandedPlayer()}
                         .keyboardShortcut(.cancelAction).accessibilityIdentifier("noise.closeExpandedPlayer")
                     Spacer()
-                    NoiseMark().frame(width:25,height:24).foregroundStyle(.white.opacity(0.75))
+                    if carMode{
+                        TimelineView(.periodic(from:Date(),by:60)){context in
+                            let c=Calendar.current.dateComponents([.hour,.minute],from:context.date)
+                            Text(String(format:"%02d:%02d",c.hour ?? 0,c.minute ?? 0)).font(.title2.monospacedDigit().bold())
+                        }
+                    }else{NoiseMark().frame(width:25,height:24).foregroundStyle(.white.opacity(0.75))}
                     Spacer()
+                    IconButton(symbol:"car",label:carMode ? "Salir de modo carro":"Modo carro",color:carMode ? colors.accent:.white,size:19){carMode.toggle();if carMode{showLyrics=true}}
                     IconButton(symbol:"quote.bubble",label:showLyrics ? "Ocultar letras":"Mostrar letras",color:showLyrics ? colors.accent:.white.opacity(0.65),size:19){
                         withAnimation(.easeInOut(duration:0.20)){showLyrics.toggle()}
                     }
@@ -178,7 +185,7 @@ struct FullPlayer: View {
                             Image(systemName:"speaker.wave.2.fill").font(.caption2)
                         }.foregroundStyle(.white.opacity(0.8))
                         if let error=player.error{Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)}
-                    }.frame(width:panelWidth)
+                    }.padding(player.momentsMode ? 14:0).background{if player.momentsMode{RoundedRectangle(cornerRadius:22).fill(.ultraThinMaterial)}}.frame(width:panelWidth)
                     if showLyrics{
                         LyricsPanel(model:model,player:player,colors:colors)
                             .frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -194,12 +201,17 @@ struct FullPlayer: View {
                 GeometryReader{g in
                     ZStack{
                         colors.background
-                        if let backgroundArt{
+                        if player.momentsMode{
+                            TimelineView(.periodic(from:Date(),by:60)){context in
+                                let c=Calendar.current.dateComponents([.hour,.minute],from:context.date)
+                                MomentBackdrop(minute:(c.hour ?? 0)*60+(c.minute ?? 0),date:context.date)
+                            }
+                        }else if let backgroundArt{
                             Image(nsImage:backgroundArt).resizable().scaledToFill()
                                 .frame(width:g.size.width,height:g.size.height).clipped()
                                 .blur(radius:90).scaleEffect(1.36).opacity(colors.oled ? 0.40:0.82)
                         }
-                        LinearGradient(colors:[colors.accent.opacity(0.19),.black.opacity(0.72)],startPoint:.topLeading,endPoint:.bottomTrailing)
+                        if !player.momentsMode{LinearGradient(colors:[colors.accent.opacity(0.19),.black.opacity(0.72)],startPoint:.topLeading,endPoint:.bottomTrailing)}
                     }.clipped()
                 }.allowsHitTesting(false)
             }

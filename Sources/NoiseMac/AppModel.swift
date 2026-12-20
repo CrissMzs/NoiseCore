@@ -56,6 +56,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var local: [Track] = []
     @Published private(set) var journal = LibraryJournal()
     @Published private(set) var listening=ListeningJournal()
+    @Published private(set) var moments=MomentJournal()
+    private var momentsTask:Task<Void,Never>?
+    private var momentLastSync=Date.distantPast
     @Published private(set) var capsule:WrappedSummary?
     @Published private(set) var sessions=ListeningSessions()
     @Published private(set) var statsStatus="Local"
@@ -273,7 +276,7 @@ final class AppModel: ObservableObject {
     private func resetWork() {
         generation = UUID()
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
-        loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil; lyricsTask?.cancel(); folderTask?.cancel()
+        loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
         imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
         downloadManifest = [];manifestByID=[:]
@@ -310,6 +313,8 @@ final class AppModel: ObservableObject {
             autoplayTuning=(try store.read(AutoplayTuning.self,name:"autoplay-tuning") ?? AutoplayTuning()).normalized
             journal = try store.read(LibraryJournal.self, name: "library") ?? LibraryJournal()
             listening=try store.read(ListeningJournal.self,name:"listening") ?? ListeningJournal()
+            moments=try store.read(MomentJournal.self,name:"moments") ?? MomentJournal()
+            moments.prune();try store.write(moments,name:"moments")
             sessions=try store.read(ListeningSessions.self,name:"sessions") ?? ListeningSessions()
             try store.write(listening,name:"listening")
             recentIDs = try store.read([String].self, name: "recents") ?? []
@@ -435,16 +440,18 @@ final class AppModel: ObservableObject {
     }
     private func recordListening(_ deltas:[ListeningDelta]){
         guard account != nil,!deltas.isEmpty else{return}
-        var stats=listening,localSessions=sessions
-        for delta in deltas where !delta.track.isLocal{stats.record(delta);localSessions.record(delta)}
+        var stats=listening,localSessions=sessions,history=moments
+        for delta in deltas where !delta.track.isLocal{stats.record(delta);localSessions.record(delta);history.record(delta)}
         do{
             try store.write(stats,name:"listening");listening=stats
             try store.write(localSessions,name:"sessions");sessions=localSessions
+            try store.write(history,name:"moments");moments=history
             statsStatus="Cambios pendientes"
         }catch{notification="No se pudieron guardar las estadísticas locales."}
     }
     func flushListening(){let deltas=listenTracker.flush();recordListening(deltas)}
     func syncStats(){
+        syncMoments()
         guard let client,let uid=account?.id,statsTask==nil else{return}
         let epoch=generation,currentStore=store
         statsTask=Task{[weak self] in
@@ -468,6 +475,32 @@ final class AppModel: ObservableObject {
                 statsStatus="Estadísticas locales · sin sincronizar"
             }
         }
+    }
+    private func syncMoments(){
+        guard !offlinePrefs.offlineOnly,let client,let uid=account?.id,momentsTask==nil else{return}
+        guard !moments.patch.isEmpty || Date().timeIntervalSince(momentLastSync)>120 else{return}
+        let epoch=generation
+        momentsTask=Task{[weak self] in
+            guard let self else{return}
+            defer{if generation==epoch,!Task.isCancelled{momentsTask=nil}}
+            do{
+                for _ in 0..<16{
+                    let sent=moments.patch,device=moments.device
+                    let answer=try await client.syncMoments(device:device,rows:sent,expectedUID:uid)
+                    guard generation==epoch,!Task.isCancelled else{return}
+                    var changed=moments;changed.acknowledge(sent:sent,others:answer);try store.write(changed,name:"moments");moments=changed;momentLastSync=Date()
+                    if changed.patch.isEmpty{break}
+                }
+            }catch{}
+        }
+    }
+    func currentMoment(now:Date=Date())->MomentSelection{MomentSelection(catalog:discoveryPool,daily:listening.rows,hourly:moments.rows,now:now)}
+    func startMoment(){
+        flushListening()
+        let selection=currentMoment()
+        guard selection.ready,let first=selection.tracks.first else{return}
+        cancelRecommendations();cancelDJWork();if dj.active{dj.active=false;persistDJ()}
+        player.start(selection.tracks,at:first.id,momentsMode:true)
     }
     func chooseFolder() {
         guard account == nil, let folder = LocalMusic.chooseFolder() else { return }
@@ -713,7 +746,7 @@ final class AppModel: ObservableObject {
             var updated=downloadQueue;updated.restored()
             if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
         }
-        if changedOffline{cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
+        if changedOffline{momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
         pumpDownloads()
     }
     func enqueueDownloads(_ tracks:[Track]){

@@ -12,6 +12,7 @@ final class NativePlayer: ObservableObject {
     @Published private(set) var automaticIDs:Set<String>=[]
     @Published private(set) var flowMode=false
     @Published private(set) var djMode=false
+    @Published private(set) var momentsMode=false
     private(set) var autoplayAnchorID:String?
     private(set) var playbackSessionID=UUID()
     private(set) var blockedAutomaticIDs:Set<String>=[]
@@ -105,7 +106,7 @@ final class NativePlayer: ObservableObject {
         let suffix = saved.trackIDs.dropFirst(saved.index + 1).compactMap { tracks[$0] }
         playbackSessionID=UUID();waitingContinuation=false;blockedAutomaticIDs=[]
         queue = prefix + [song] + suffix; index = prefix.count; track = song; originPlaylist=saved.originPlaylist
-        automaticIDs=(saved.automaticIDs ?? []).intersection(queue.map(\.id));flowMode=saved.flowMode ?? false;djMode=saved.djMode ?? false
+        automaticIDs=(saved.automaticIDs ?? []).intersection(queue.map(\.id));flowMode=saved.flowMode ?? false;djMode=saved.djMode ?? false;momentsMode=saved.momentsMode ?? false
         autoplayAnchorID=saved.autoplayAnchorID ?? song.id
         position = max(0, min(song.duration, saved.position.isFinite ? saved.position : 0))
         duration = song.duration; volume = saved.volume.isFinite ? max(0,min(1,saved.volume)) : 0.9
@@ -116,13 +117,13 @@ final class NativePlayer: ObservableObject {
     func saveSnapshot(force: Bool = false) {
         guard track != nil, position.isFinite, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
         lastSnapshot = Date()
-        onSnapshot?(PlaybackSnapshot(trackIDs: queue.map(\.id), index: index, position: position, shuffle: shuffle, repeatMode: repeatMode.rawValue, volume: volume, originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode))
+        onSnapshot?(PlaybackSnapshot(trackIDs: queue.map(\.id), index: index, position: position, shuffle: shuffle, repeatMode: repeatMode.rawValue, volume: volume, originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode,momentsMode:momentsMode))
     }
-    func start(_ tracks: [Track], at id: String, play: Bool = true, offset: Double = 0, originPlaylist:String?=nil,flowMode:Bool=false,djMode:Bool=false) {
+    func start(_ tracks: [Track], at id: String, play: Bool = true, offset: Double = 0, originPlaylist:String?=nil,flowMode:Bool=false,djMode:Bool=false,momentsMode:Bool=false) {
         guard let initial = tracks.firstIndex(where: { $0.id == id }) else { return }
         if flowMode || djMode{onListenBoundary?(.switchTrack);flight?.cancel();clearItem();shuffle=false;repeatMode = .off}
         playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false
-        queue=tracks;index=initial;self.originPlaylist=originPlaylist;self.flowMode=flowMode;self.djMode=djMode
+        queue=tracks;index=initial;self.originPlaylist=originPlaylist;self.flowMode=flowMode;self.djMode=djMode;self.momentsMode=momentsMode
         automaticIDs=(flowMode || djMode) ? Set(tracks.map(\.id)):[];autoplayAnchorID=(flowMode || djMode) ? nil:id
         load(tracks[initial],offset:offset,play:play)
         onNeedRecommendations?()
@@ -329,7 +330,7 @@ final class NativePlayer: ObservableObject {
     func stop() {
         onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
-        track = nil; queue = []; originPlaylist=nil;automaticIDs=[];flowMode=false;djMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
+        track = nil; queue = []; originPlaylist=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
     private func setupRemoteCommands() {

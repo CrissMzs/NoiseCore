@@ -207,6 +207,7 @@ struct MainView: View {
         } else {
             HomeHero(model: model, player: model.player, colors: colors)
             FlowLaunchCard(model:model,player:model.player)
+            MomentsLaunchCard(model:model,player:model.player)
             if !model.recents.isEmpty {
                 SectionTitle(title: "Recientes")
                 songCards(Array(model.recents.prefix(12)))

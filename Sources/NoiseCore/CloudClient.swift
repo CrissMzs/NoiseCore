@@ -402,6 +402,14 @@ public extension CloudClient {
 }
 
 public extension CloudClient {
+    func syncMoments(device:String,rows:[MomentRow],expectedUID:String)async throws->[MomentRow]{
+        guard session?.user.id==expectedUID,UUID(uuidString:device) != nil,rows.count<=250,rows.allSatisfy({$0.valid && $0.seconds<=86400})else{throw NoiseError.invalidResponse}
+        let value=try await authorized(path:"/rest/v1/rpc/noise_sync_moments",worker:false,method:"POST",body:.object(["p_device":.string(device),"p_rows":.array(rows.map(\.raw))]))
+        guard let raw=value.array,raw.count<=50000 else{throw NoiseError.invalidResponse}
+        let decoded=raw.compactMap(MomentRow.init(raw:))
+        guard decoded.count==raw.count else{throw NoiseError.invalidResponse}
+        return decoded
+    }
     func syncListeningStats(version:String?,rows:[ListeningStat],expectedUID:String) async throws -> (version:String?,snapshot:[ListeningStat]?) {
         guard session?.user.id==expectedUID,rows.count<=250 else{throw NoiseError.changedAccount}
         let value=try await authorized(path:"/personal-stats",worker:true,method:"POST",body:.object([

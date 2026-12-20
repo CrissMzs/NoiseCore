@@ -105,6 +105,7 @@ struct SettingsView: View {
             Text("Modo de apariencia").font(.headline)
             Picker("Tema", selection: $model.theme) { ForEach(ThemeMode.allCases) { theme in Text(theme.label).tag(theme) } }.pickerStyle(.segmented)
             Toggle("Portadas animadas",isOn:$model.animatedArtworkEnabled)
+            MomentPreviewSettings()
             Text("Color de acento").font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 12) {
                 ForEach(Palette.all) { palette in
@@ -125,7 +126,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.15.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.16.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             Text("Base inicial de la migración desde Nøise 4.2.12.").font(.callout)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

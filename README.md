@@ -1,4 +1,4 @@
-# NøiseCore · 0.15.0
+# NøiseCore · 0.16.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,11 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.16.0
+
+- Moments: historial por franja con sincronización acumulativa sobre el RPC existente, selección por hábitos y fondo nativo que cambia según la hora. Vista previa de 00:00–23:59.
+- Modo carro desde el reproductor abierto explícitamente; reloj de 24 h y letras panorámicas. Fase lunar aproximada y cielo ilustrativo (no carta astronómica). Ajustes visuales y comparación en Mac pendientes.
 
 ## Novedades 0.15.0
 
