@@ -1,4 +1,4 @@
-# NøiseCore · 0.30.0
+# NøiseCore · 0.31.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.31.0
+
+- Búsqueda musical con normalización de acentos/puntuación, ranking exacto primero y tolerancia tipográfica acotada solo cuando no hay coincidencias, títulos/álbum/artista/tags/géneros. Índice reutilizable y caché de consultas. Destacados de artista/álbum/género, historial de reproducción y categorías por tamaño de biblioteca, filtro offline.
 
 ## Novedades 0.30.0
 

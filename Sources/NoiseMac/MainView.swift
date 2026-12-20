@@ -213,6 +213,13 @@ struct MainView: View {
         case .personPlaylist(let uid,let id): PublicProfileView(model:model,owner:uid,playlistID:id).id(uid+"|"+id)
         case .capsule(let month): CapsuleView(model:model,month:month)
         case .selection(let name): SearchSelectionPage(model:model,name:name).id(name)
+        case .genres:
+            heading("Géneros");GenreCardsView(model:model,genres:model.searchCollections(.genre),limit:nil)
+        case .genre(let key):
+            if let group=model.searchCollections(.genre).first(where:{$0.key==key}){
+                heading(group.label,"\(group.tracks.count) canciones")
+                collectionActions(group.tracks);TrackList(model:model,tracks:group.tracks)
+            }else{EmptyMessage(icon:"music.note",title:"Género no disponible",detail:"No hay canciones disponibles.")}
         case .wrapped: ListeningStatsView(model:model)
         case .session(let id): ListeningSessionView(model:model,id:id)
         case .chat(let peer, let name): ChatPageView(model: model, peer: peer, name: name).id(peer)
@@ -298,7 +305,7 @@ struct MainView: View {
     }
     @ViewBuilder private var searchPage: some View {
         heading("Buscar")
-        if model.search.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{
+        if MusicSearchQuery.normalize(model.search).isEmpty{
             HStack{
                 SectionTitle(title:"Búsquedas recientes")
                 if !model.searchHistory.terms.isEmpty{Button("Limpiar"){model.removeSearch()}.buttonStyle(.plain).foregroundStyle(colors.accent)}
@@ -310,16 +317,17 @@ struct MainView: View {
                     IconButton(symbol:"xmark",label:"Quitar búsqueda"){model.removeSearch(term)}
                 }.padding(7)
             }
+            SearchOverviewCollections(model:model)
         }else{
         HStack(spacing: 7) {
-            ForEach(["Todo","Canciones","Artistas","Álbumes","Playlists"], id: \.self) { filter in
+            ForEach(["Todo","Canciones","Artistas","Álbumes","Géneros","Playlists"], id: \.self) { filter in
                 Button { searchFilter = filter } label: { Text(filter).font(.system(size: 13, weight: .medium)).padding(.horizontal, 13).padding(.vertical, 8).background(searchFilter == filter ? colors.selected : colors.soft, in: Capsule()) }
                     .buttonStyle(.plain).foregroundStyle(searchFilter == filter ? colors.accent : colors.muted)
             }
         }
-        let rows = model.tracks.filter { $0.matches(model.search) }
-        if (searchFilter == "Todo" || searchFilter == "Artistas"),let artist=ArtistLibrary.featuredArtist(model.search,tracks:rows){
-            SearchFeaturedArtist(model:model,name:artist)
+        let rows=searchFilter=="Playlists" ? []:model.rankedSearch(model.search)
+        if let featured=model.featuredSearch(model.search,filter:searchFilter){
+            SearchFeaturedCollection(model:model,group:featured)
         }
         if searchFilter == "Todo" || searchFilter == "Canciones" {
             SectionTitle(title: "Canciones")
@@ -342,11 +350,24 @@ struct MainView: View {
                 }
             }
         }
+        if searchFilter == "Todo" || searchFilter == "Géneros"{
+            let groups=rankedGenres()
+            if !groups.isEmpty{SectionTitle(title:"Géneros");GenreCardsView(model:model,genres:groups,limit:searchFilter=="Todo" ? 18:nil)}
+        }
         if searchFilter == "Todo" || searchFilter == "Playlists" {
-            let rows = model.playlists.filter { model.search.isEmpty || $0.name.folded.contains(model.search.folded) }
+            let rows = rankedPlaylists()
             if !rows.isEmpty { SectionTitle(title: "Playlists"); playlistCards(rows) }
         }
         }
+    }
+    private func rankedPlaylists()->[Playlist]{
+        var query=MusicSearchQuery(model.search)
+        let rows=model.playlists.filter{!model.offlinePrefs.offlineOnly || $0.trackIDs.contains(where:{model.downloadIDs.contains($0)})}
+        return query.rankNames(rows,label:{ $0.name })
+    }
+    private func rankedGenres()->[SearchCollection]{
+        var query=MusicSearchQuery(model.search)
+        return query.rankNames(model.searchCollections(.genre),label:{ $0.label })
     }
     private var libraryPage: some View {
         VStack(alignment: .leading, spacing: 20) {

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String)
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -24,6 +24,8 @@ enum Route: Hashable {
         case .connections:return "Nøise Connections"
         case .capsule:return "Nøise Capsule"
         case .selection:return "Nøise Selection"
+        case .genres:return "Géneros"
+        case .genre:return "Género"
         case .dj:return "Nøise DJ"
         case .store:return "Tienda"
         case .approvals:return "Solicitudes"
@@ -252,6 +254,35 @@ final class AppModel: ObservableObject {
     private var downloadWakeTask:Task<Void,Never>?
     @Published private(set) var searchHistory=SearchHistory()
     private var searchHistoryTask:Task<Void,Never>?
+    private var searchIndex=MusicSearchIndex([])
+    private var rankedSearchCache:[String:[Track]]=[:]
+    private var groupedSearchCache:[String:[SearchCollection]]=[:]
+    private var featuredSearchCache:[String:SearchCollection?]=[:]
+    var searchableTracks:[Track]{tracks.filter{$0.visible != false && (!offlinePrefs.offlineOnly || $0.isLocal || downloadIDs.contains($0.id))}}
+    func rankedSearch(_ query:String)->[Track]{
+        let key=String(offlinePrefs.offlineOnly)+"|"+MusicSearchQuery.normalize(String(query.prefix(150)))
+        if let hit=rankedSearchCache[key]{return hit}
+        let allowed=offlinePrefs.offlineOnly ? Set(searchableTracks.map(\.id)):nil
+        let rows=searchIndex.search(query,allowed:allowed)
+        if rankedSearchCache.count>=8{rankedSearchCache=[:]}
+        rankedSearchCache[key]=rows;return rows
+    }
+    func searchCollections(_ kind:SearchCollection.Kind)->[SearchCollection]{
+        let key=String(offlinePrefs.offlineOnly)+"|"+kind.rawValue
+        if let cached=groupedSearchCache[key]{return cached}
+        let rows=SearchCollection.groups(searchableTracks,kind:kind)
+        groupedSearchCache[key]=rows;return rows
+    }
+    func featuredSearch(_ query:String,filter:String)->SearchCollection?{
+        let kinds:[SearchCollection.Kind]
+        switch filter{case "Todo":kinds=[.artist,.genre,.album];case "Artistas":kinds=[.artist];case "Álbumes":kinds=[.album];case "Géneros":kinds=[.genre];default:return nil}
+        let key=String(offlinePrefs.offlineOnly)+"|"+filter+"|"+MusicSearchQuery.normalize(String(query.prefix(150)))
+        if let cached=featuredSearchCache[key]{return cached}
+        let featured=SearchCollection.featured(query,groups:kinds.flatMap{searchCollections($0)})
+        if featuredSearchCache.count>=8{featuredSearchCache=[:]}
+        featuredSearchCache[key] = .some(featured)
+        return featured
+    }
     func rememberSearch(_ value:String,debounced:Bool=false){
         searchHistoryTask?.cancel();searchHistoryTask=nil
         if debounced{
@@ -470,7 +501,7 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         generation = UUID()
-        selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[]
+        selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[];searchIndex=MusicSearchIndex([]);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
         homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
         cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
         approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil;linked=[];linkedBusy=false;linkedAt = .distantPast
@@ -532,6 +563,7 @@ final class AppModel: ObservableObject {
     }
     private func rebuildIndex() {
         graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID()
+        searchIndex=MusicSearchIndex(tracks,previous:searchIndex);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
         manifestByID=Dictionary(downloadManifest.map{($0.id,$0)},uniquingKeysWith:{_,new in new})
         byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
         downloadIDs=store.downloadedIDs(tracks+downloadManifest)

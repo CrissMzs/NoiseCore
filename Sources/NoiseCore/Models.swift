@@ -36,6 +36,7 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
     public var quality: String?
     public var createdAt: String?
     public var genres: [String]?
+    public var tags:[String]?
     public var year: Int?
     public var explicit_lyrics: Bool?
     public var visible: Bool?
@@ -57,7 +58,9 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
         trackNumber = Self.integer(remote["trackNumber"]); discNumber = Self.integer(remote["discNumber"])
         coverKey = remote["coverKey"].string; cover = remote["cover"].string
         quality = remote["quality"].string; createdAt = remote["createdAt"].string
-        genres = remote["genres"].array?.compactMap(\.string) ?? remote["genre"].string.map { [$0] }
+        let remoteGenres=remote["genres"].array?.compactMap(\.string) ?? []
+        genres = remoteGenres.isEmpty ? remote["genre"].string.map { [$0] }:remoteGenres
+        tags=remote["tags"].array?.compactMap(\.string)
         year = Self.integer(remote["year"]); explicit_lyrics = remote["explicit_lyrics"].bool ?? remote["explicit_content_lyrics"].bool
         visible = remote["visible"].bool
         var meta=TrackAudioMetadata();meta.merge(remote);audioMetadata=meta
