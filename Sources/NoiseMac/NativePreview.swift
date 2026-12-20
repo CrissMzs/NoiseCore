@@ -31,7 +31,7 @@ final class NativePreview:ObservableObject{
         item=track;let request=UUID();epoch=request
         let av=AVPlayerItem(url:url);audio.replaceCurrentItem(with:av)
         observation=av.observe(\.status,options:[.initial,.new]){[weak self,weak av] _,_ in
-            Task{@MainActor in guard let self,epoch==request,let av else{return};if av.status == .failed{stop(resume:true)}}
+            Task{@MainActor in guard let self,self.epoch==request,let av else{return};if av.status == .failed{self.stop(resume:true)}}
         }
         end=NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:av,queue:.main){[weak self] _ in
             Task{@MainActor in if let self,self.epoch==request{self.stop(resume:true)}}
