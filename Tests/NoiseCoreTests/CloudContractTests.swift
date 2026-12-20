@@ -65,6 +65,36 @@ final class CloudContractTests: XCTestCase {
         let member = try await cloud.signIn(email: "test@example.invalid", password: "fake")
         XCTAssertEqual(member.id, uid); XCTAssertEqual(try vault.read()?.user.id, uid)
     }
+    func testPersonalCoverUsesWorkerAndConfirmsHashBeforeLibrarySync()async throws{
+        let uid=uid,auth=try authFixture(),vault=TestVault(),data=Data([0xff,0xd8,0xff,0xd9])
+        let ref=PersonalCover.reference(data),inline=try XCTUnwrap(PersonalCover.inline(data))
+        var calls=0
+        FixtureProtocol.handler={req in
+            switch req.url?.path{
+            case "/auth/v1/token":return (200,auth)
+            case "/me":return (200,.object(["id":.string(uid)]))
+            case "/rest/v1/sonora_library":
+                return (200,.array([.object(["updated_at":.string("v1"),"data":.object(["playlists":.array([.object(["id":.string("p"),"name":.string("P"),"tracks":.array([])])])])])]))
+            case "/personal-cover":
+                calls+=1
+                XCTAssertEqual(req.httpMethod,"PUT")
+                XCTAssertEqual(req.url?.host,"demo.workers.dev")
+                XCTAssertEqual(req.value(forHTTPHeaderField:"Content-Type"),"image/jpeg")
+                XCTAssertNotNil(req.value(forHTTPHeaderField:"Authorization"))
+                XCTAssertNil(req.value(forHTTPHeaderField:"apikey"))
+                return (200,.object(["ref":.string(ref)]))
+            case "/rest/v1/rpc/noise_library_sync":
+                XCTAssertEqual(calls,1)
+                return (200,.object(["version":.string("v2")]))
+            default:throw NoiseError.invalidResponse
+            }
+        }
+        defer{FixtureProtocol.handler=nil}
+        let client=try CloudClient(config:deployment,vault:vault,network:session())
+        _=try await client.signIn(email:"test@example.invalid",password:"fake")
+        let result=try await client.flush([.init(.playlistCover,target:"p",text:inline)])
+        XCTAssertEqual(result.playlists.first?.cover,ref);XCTAssertEqual(calls,1)
+    }
     func testCASReappliesOnlyExplicitEditsAfterRemoteConflict() async throws {
         let vault = TestVault(), auth = try authFixture(), uid = uid
         let old = JSONValue.object(["playlists":.array([]), "favorites":.array([])])

@@ -57,3 +57,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.27.0: clasificación de álbumes y colaboraciones, destacados de artista e historial de búsqueda.
 
 - 0.28.0: reglas de descarga automática, alimentación acotada, promoción manual y cancelación selectiva.
+
+- 0.29.0: portadas de playlist, JPEG de 24 KiB, caché local y sincronización r2j compatible.

@@ -1,4 +1,4 @@
-# NøiseCore · 0.28.0
+# NøiseCore · 0.29.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.29.0
+
+- Portadas personalizadas con selección de imagen nativa, recorte cuadrado, límite 24 KiB, caché por cuenta y conversión al identificador R2 r2j existente durante sincronización. Eliminación solo de la referencia en la playlist; no se borran imágenes de R2.
 
 ## Novedades 0.28.0
 

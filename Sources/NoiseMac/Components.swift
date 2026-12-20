@@ -62,6 +62,7 @@ struct SongArt: View {
     @ObservedObject var model: AppModel
     var track: Track?
     var radius: CGFloat = 10
+    var personalCover:String?=nil
     @State private var image: NSImage?
     var body: some View {
         ZStack {
@@ -71,8 +72,9 @@ struct SongArt: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: radius))
         .aspectRatio(1, contentMode: .fit)
-        .task(id: (model.account?.id ?? "local") + (track?.id ?? "") + (track?.coverKey ?? "")) {
+        .task(id: (model.account?.id ?? "local") + (track?.id ?? "") + (track?.coverKey ?? "") + (personalCover ?? "") + (personalCover == nil ? "" : String(model.offlinePrefs.offlineOnly))) {
             image = nil
+            if let personalCover,let art=await model.personalArtwork(personalCover){if !Task.isCancelled{image=art};return}
             if let track { let result = await model.artwork(track); if !Task.isCancelled { image = result } }
         }
     }
@@ -198,11 +200,12 @@ struct CoverCard: View {
     var song: Track?
     var title: String
     var subtitle: String
+    var personalCover:String?=nil
     var action: () -> Void
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 7) {
-                SongArt(model: model, track: song, radius: 13)
+                SongArt(model: model, track: song, radius: 13,personalCover:personalCover)
                 Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }.frame(width: 140, alignment: .leading).contentShape(Rectangle())

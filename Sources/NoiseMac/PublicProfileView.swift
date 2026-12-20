@@ -7,7 +7,7 @@ struct PublicPlaylistRow:View{
     var body:some View{
         Button{model.navigate(.personPlaylist(summary.ownerID,summary.playlistID))}label:{
             HStack(spacing:12){
-                Image(systemName:"music.note.list").font(.title2).foregroundStyle(model.color).frame(width:52,height:52).background(model.color.opacity(0.12),in:RoundedRectangle(cornerRadius:9))
+                SongArt(model:model,track:nil,personalCover:summary.cover).frame(width:52,height:52)
                 VStack(alignment:.leading){Text(summary.name).font(.headline);Text(summary.ownerName+" · \(summary.count) canciones").font(.caption).foregroundStyle(.secondary)}
                 Spacer()
                 Image(systemName:"chevron.right").foregroundStyle(.secondary)
@@ -36,6 +36,7 @@ struct PublicProfileView:View{
                 }
                 if let profile{
                     if let list=profile.detail{
+                        SongArt(model:model,track:list.trackIDs.compactMap{model.track($0)}.first,personalCover:list.cover).frame(width:144)
                         Text(list.name).font(.title.bold())
                         Button(profile.person.name){model.navigate(.person(owner))}.buttonStyle(.plain)
                         let tracks=list.trackIDs.compactMap{model.track($0)}.filter{!$0.isLocal && $0.visible != false}

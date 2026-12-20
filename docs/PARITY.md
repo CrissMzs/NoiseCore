@@ -9,7 +9,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Cuenta | Implementado | Email + contraseña, /me, Keychain, renovación, credenciales importables. |
 | Catálogo R2 | Implementado | Paginación 100, metadatos y género, deduplicación, caché. |
 | Bibliotecas | Implementado parcial | Favoritos, playlist crear/editar/borrar/añadir/quitar/privacidad, orden de uso y fijación (hasta cuatro). |
-| Portadas personalizadas, compartir | Parcial | 0.23 código persistente y vista previa de playlist pública; Cover r2j, perfiles públicos, follows y referencias PWA pendientes. |
+| Portadas personalizadas, compartir | Parcial | 0.23 código persistente y vista previa de playlist pública; 0.29: selección y eliminación de portada, JPEG acotado, caché local y referencia r2j con autenticación en el Worker; se muestra en biblioteca, Inicio, perfil y detalle. Referencias de chat/PWA, collage y QA pendientes. |
 | Inicio | Parcial | Actual, recientes por origen real (0.25), últimos añadidos, playlists; faltan módulos dinámicos y personalización de PWA. |
 | Búsqueda | Parcial | Local, títulos/álbumes/artistas/playlist. 0.27 historial de búsqueda, cinco recientes visibles; faltan destacados Nøise Selection e integración global de proveedores. |
 | Reproductor básico | Implementado | AVPlayer, URL firmada, archivo local primero, controles macOS, seek, cola persistente. Expansión exclusiva por botón a la derecha de Siguiente. |

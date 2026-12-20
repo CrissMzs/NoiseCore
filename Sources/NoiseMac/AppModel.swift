@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import AVFoundation
+import UniformTypeIdentifiers
 import NoiseCore
 
 enum Route: Hashable {
@@ -269,6 +270,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var online = false
     @Published private(set) var busy = false
     @Published private(set) var syncStatus = "Modo local"
+    @Published private(set) var playlistCoverBusy=Set<String>()
     @Published var notification: String?
     @Published var route: Route = .home
     @Published var search = ""
@@ -470,7 +472,7 @@ final class AppModel: ObservableObject {
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
-        imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
+        playlistCoverBusy=[];imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
         downloadManifest = [];manifestByID=[:]
         player.stop();closeExpandedPlayer();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
     }
@@ -1331,6 +1333,55 @@ final class AppModel: ObservableObject {
         let epoch=generation,data=await artistPhotos.refresh(name,client:client,profile:profile)
         guard generation==epoch,!Task.isCancelled,let data else{return nil}
         return NSImage(data:data)
+    }
+    func choosePlaylistCover(_ playlist:Playlist){
+        guard !playlistCoverBusy.contains(playlist.id)else{return}
+        let panel=NSOpenPanel();panel.allowedContentTypes=[.image];panel.allowsMultipleSelection=false;panel.canChooseDirectories=false
+        panel.message="Selecciona una imagen de hasta 12 MB."
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        let epoch=generation,id=playlist.id
+        playlistCoverBusy.insert(id)
+        Task{[weak self] in
+            defer{if let self,self.generation==epoch{self.playlistCoverBusy.remove(id)}}
+            do{
+                let data=try await Task.detached(priority:.userInitiated){try PersonalCover.prepare(url)}.value
+                guard let self,self.generation==epoch,self.playlist(id) != nil,let inline=PersonalCover.inline(data)else{return}
+                _=try? self.store.cacheArtwork(data,key:"personal:"+PersonalCover.reference(data))
+                self.edit(LibraryOperation(.playlistCover,target:id,text:inline))
+            }catch{if let self,self.generation==epoch{self.notification="No se pudo preparar la portada. Selecciona una imagen de hasta 12 MB."}}
+        }
+    }
+    func personalArtwork(_ value:String)async->NSImage?{
+        if let data=PersonalCover.bytes(value){return NSImage(data:data)}
+        guard PersonalCover.validReference(value)else{return nil}
+        let key="personal:"+value,epoch=generation,currentStore=store
+        if let image=imageMemory.object(forKey:key as NSString){return image}
+        if let job=imageJobs[key]{
+            let data=await job.value
+            guard generation==epoch else{return nil}
+            return data.flatMap{NSImage(data:$0)}
+        }
+        let job=Task<Data?,Never>{[weak self] in
+            guard let self else{return nil}
+            let data:Data
+            if let url=currentStore.artwork(key),let cached=try? Data(contentsOf:url),PersonalCover.validJPEG(cached),PersonalCover.reference(cached)==value{data=cached}
+            else{
+                guard !self.offlinePrefs.offlineOnly,let client=self.client,let uid=self.account?.id else{return nil}
+                do{
+                    data=try await client.personalCover(value,expectedUID:uid)
+                    guard self.generation==epoch,!Task.isCancelled else{return nil}
+                    _=try? currentStore.cacheArtwork(data,key:key)
+                }catch{return nil}
+            }
+            guard self.generation==epoch,let image=NSImage(data:data)else{return nil}
+            self.imageMemory.setObject(image,forKey:key as NSString,cost:Int(min(4_000_000,max(1,image.size.width*image.size.height*4))))
+            return data
+        }
+        imageJobs[key]=job
+        let data=await job.value
+        guard generation==epoch else{return nil}
+        imageJobs[key]=nil
+        return data.flatMap{NSImage(data:$0)}
     }
     func artwork(_ track: Track) async -> NSImage? {
         if let cover = track.cover, cover.hasPrefix("data:"), let comma = cover.firstIndex(of: ","),

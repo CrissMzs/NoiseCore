@@ -27,10 +27,12 @@ public struct GuestSongLink:Equatable,Sendable{
 public struct SharedPlaylist:Sendable{
     public let name:String,trackIDs:[String],owner:String?
     public let ownerID:String?,playlistID:String?
+    public let cover:String?
     public init(raw:JSONValue)throws{
         guard raw["unavailable"].bool != true else{throw NoiseError.unauthorized}
         let p=raw["playlist"].object != nil ? raw["playlist"]:raw
         guard let name=p["name"].string,!name.isEmpty,let tracks=p["tracks"].array else{throw NoiseError.invalidResponse}
+        cover=p["cover"].string.flatMap{PersonalCover.valid($0) ? $0:nil}
         self.name=String(name.prefix(120));var seen=Set<String>()
         trackIDs=Array(tracks.compactMap(\.string).filter{UUID(uuidString:$0) != nil && seen.insert($0).inserted}.prefix(999))
         owner=raw["profile"]["display_name"].string ?? raw["owner_name"].string
@@ -42,12 +44,14 @@ public struct SharedPlaylist:Sendable{
 public struct PublicPlaylistSummary:Identifiable,Sendable,Equatable{
     public let ownerID:String,playlistID:String,name:String,ownerName:String
     public let count:Int
+    public let cover:String?
     public var id:String{ownerID+"|"+playlistID}
     public init?(raw:JSONValue,owner:String?=nil,ownerName:String?=nil){
         guard let ownerID=owner ?? raw["owner_id"].string,UUID(uuidString:ownerID) != nil,
               let playlistID=raw["id"].string,!playlistID.isEmpty,playlistID.count<=128,
               let name=raw["name"].string,!name.isEmpty else{return nil}
         self.ownerID=ownerID;self.playlistID=playlistID;self.name=name
+        cover=raw["cover"].string.flatMap{PersonalCover.valid($0) ? $0:nil}
         self.ownerName=ownerName ?? raw["owner_name"].string ?? "Perfil Nøise"
         let n=raw["count"].number ?? 0;count=n.isFinite ? Int(max(0,min(999,n))):0
     }

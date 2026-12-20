@@ -346,6 +346,44 @@ public actor CloudClient {
               !data.isEmpty, data.count <= 8*1024*1024 else { throw NoiseError.invalidFile }
         return data
     }
+    private func personalCoverRequest(ref:String?,payload:Data?,expectedUID:String)async throws->(Data,HTTPURLResponse){
+        let epoch=generation
+        guard session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        if let ref{guard PersonalCover.validReference(ref)else{throw NoiseError.invalidFile}}
+        if let payload{guard PersonalCover.validJPEG(payload)else{throw NoiseError.invalidFile}}
+        func request(_ jwt:String)throws->URLRequest{
+            let query=ref.map{[URLQueryItem(name:"hash",value:String($0.dropFirst(4)))]} ?? []
+            var request=URLRequest(url:try config.url("/personal-cover",worker:true,query:query))
+            request.httpMethod=payload == nil ? "GET":"PUT";request.timeoutInterval=20
+            request.setValue("Bearer "+jwt,forHTTPHeaderField:"Authorization")
+            if let payload{request.setValue("image/jpeg",forHTTPHeaderField:"Content-Type");request.httpBody=payload}
+            return request
+        }
+        let jwt=try await token()
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        var (data,response)=try await network.data(for:request(jwt))
+        if (response as? HTTPURLResponse)?.statusCode==401{
+            let renewed=try await token(rejected:jwt)
+            guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+            (data,response)=try await network.data(for:request(renewed))
+        }
+        try Task.checkCancellation()
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        guard let http=response as? HTTPURLResponse else{throw NoiseError.invalidResponse}
+        guard (200..<300).contains(http.statusCode)else{throw NoiseError.remote(http.statusCode)}
+        return (data,http)
+    }
+    public func personalCover(_ ref:String,expectedUID:String)async throws->Data{
+        let (data,http)=try await personalCoverRequest(ref:ref,payload:nil,expectedUID:expectedUID)
+        guard http.mimeType=="image/jpeg",PersonalCover.validJPEG(data),PersonalCover.reference(data)==ref else{throw NoiseError.invalidFile}
+        return data
+    }
+    public func uploadPersonalCover(_ data:Data,expectedUID:String)async throws->String{
+        let (bytes,_)=try await personalCoverRequest(ref:nil,payload:data,expectedUID:expectedUID)
+        let ref=PersonalCover.reference(data)
+        guard (try JSONDecoder().decode(JSONValue.self,from:bytes))["ref"].string==ref else{throw NoiseError.invalidResponse}
+        return ref
+    }
     public func readLibrary() async throws -> VersionedLibrary {
         guard let uid = session?.user.id else { throw NoiseError.noSession }
         let result = try await authorized(path: "/rest/v1/sonora_library", worker: false,
@@ -359,13 +397,25 @@ public actor CloudClient {
     /// changes and never send listening counters to the legacy DB.
     public func flush(_ operations: [LibraryOperation]) async throws -> LibrarySnapshot {
         let epoch = generation
+        guard let uid=session?.user.id else{throw NoiseError.noSession}
         var remote = try await readLibrary()
+        var uploaded:[String:String]=[:]
         if operations.isEmpty { return remote.snapshot }
         for _ in 0..<8 {
             try Task.checkCancellation()
             guard generation == epoch else { throw NoiseError.changedAccount }
             var merged = remote.snapshot
             operations.forEach { merged.apply($0) }
+            // Convert legacy inline covers only at synchronization, preserving
+            // the offline journal and every unrelated playlist field.
+            for playlist in merged.playlists{
+                guard let cover=playlist.cover,let data=PersonalCover.bytes(cover)else{continue}
+                let hash=PersonalCover.reference(data)
+                let ref:String
+                if let cached=uploaded[hash]{ref=cached}else{ref=try await uploadPersonalCover(data,expectedUID:uid);uploaded[hash]=ref}
+                merged.apply(LibraryOperation(.playlistCover,target:playlist.id,text:ref))
+            }
+            guard generation==epoch,session?.user.id==uid else{throw NoiseError.changedAccount}
             let result = try await authorized(path: "/rest/v1/rpc/noise_library_sync", worker: false, method: "POST",
                 body: .object(["p_version": remote.version.map(JSONValue.string) ?? .null,
                                "p_stats": .array([]), "p_library": merged.payload]))

@@ -179,9 +179,13 @@ struct MainView: View {
             if let playlist = model.playlist(id) {
                 let rows = model.items(playlist)
                 HStack(alignment: .top) {
-                    detailHeader(playlist.name, subtitle: "\(playlist.trackIDs.count) canciones · " + (playlist.isPublic ? "Pública" : "Privada"), rows: rows)
+                    detailHeader(playlist.name, subtitle: "\(playlist.trackIDs.count) canciones · " + (playlist.isPublic ? "Pública" : "Privada"), rows: rows,personalCover:playlist.cover)
                     Menu {
                         Button("Editar nombre") { openPlaylistEditor(playlist) }
+                        Menu("Subir portada"){
+                            Button("Seleccionar archivo"){model.choosePlaylistCover(playlist)}
+                            Button("Eliminar portada",role:.destructive){model.edit(LibraryOperation(.playlistCover,target:playlist.id))}.disabled(playlist.cover == nil)
+                        }.disabled(model.playlistCoverBusy.contains(playlist.id))
                         if model.account != nil{Button("Compartir playlist"){model.sharePlaylist(playlist)}}
                         Button(playlist.pinned ? "Desfijar playlist" : "Fijar playlist") { model.edit(LibraryOperation(.pin, target: playlist.id, flag: !playlist.pinned)) }
                         Button(playlist.isPublic ? "Hacer privada" : "Hacer pública") { model.edit(LibraryOperation(.visibility, target: id, flag: !playlist.isPublic)) }
@@ -242,7 +246,7 @@ struct MainView: View {
                 ScrollView(.horizontal,showsIndicators:false){
                     HStack(alignment:.top,spacing:13){
                         ForEach(model.recentCards){card in
-                            CoverCard(model:model,song:card.track,title:card.title,subtitle:card.subtitle){
+                            CoverCard(model:model,song:card.track,title:card.title,subtitle:card.subtitle,personalCover:card.kind == .playlist ? model.playlist(String(card.id.dropFirst(9)))?.cover:nil){
                                 switch card.kind{
                                 case .song:model.play(card.track,in:[card.track])
                                 case .album:model.navigate(.album(String(card.id.dropFirst(6))))
@@ -271,7 +275,7 @@ struct MainView: View {
     private func playlistCards(_ rows: [Playlist]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 13) {
-                ForEach(rows) { p in CoverCard(model: model, song: model.items(p).first, title: p.name, subtitle: "\(p.trackIDs.count) canciones") { model.navigate(.playlist(p.id)) } }
+                ForEach(rows) { p in CoverCard(model: model, song: model.items(p).first, title: p.name, subtitle: "\(p.trackIDs.count) canciones",personalCover:p.cover) { model.navigate(.playlist(p.id)) } }
             }
         }
     }
@@ -373,7 +377,7 @@ struct MainView: View {
                     HStack {
                         Button { model.navigate(.playlist(playlist.id)) } label: {
                             HStack(spacing: 12) {
-                                SongArt(model: model, track: model.items(playlist).first).frame(width: 52)
+                                SongArt(model: model, track: model.items(playlist).first,personalCover:playlist.cover).frame(width: 52)
                                 VStack(alignment: .leading, spacing: 4) { Text(playlist.name).font(.headline); Text("\(playlist.trackIDs.count) canciones").font(.caption).foregroundStyle(colors.muted) }
                                 Spacer()
                             }.contentShape(Rectangle())
@@ -419,11 +423,11 @@ struct MainView: View {
             collectionActions(model.local); TrackList(model: model, tracks: model.local)
         }
     }
-    private func detailHeader(_ title: String, subtitle: String, rows: [Track],animated:Bool=false,artistName:String?=nil) -> some View {
+    private func detailHeader(_ title: String, subtitle: String, rows: [Track],animated:Bool=false,artistName:String?=nil,personalCover:String?=nil) -> some View {
         HStack(alignment: .bottom, spacing: 24) {
             if let artistName{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:17,profile:true).frame(width:180,height:180)}
             else if animated{MotionCover(model:model,track:rows.first,radius:17,visible:!model.expandedPlayer).frame(width:180,height:180)}
-            else{SongArt(model:model,track:rows.first,radius:17).frame(width:180,height:180)}
+            else{SongArt(model:model,track:rows.first,radius:17,personalCover:personalCover).frame(width:180,height:180)}
             VStack(alignment: .leading, spacing: 9) {
                 heading(title, subtitle)
                 Text("\(rows.count) canciones · " + durationLabel(rows.reduce(0) { $0 + $1.duration })).foregroundStyle(colors.muted)
