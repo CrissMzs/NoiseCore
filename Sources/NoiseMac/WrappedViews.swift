@@ -6,35 +6,49 @@ struct WrappedEntry:View{
     @ObservedObject var model:AppModel
     @State private var shown:WrappedSummary?
     var body:some View{
-        let summary=WrappedSummary(rows:model.listening.rows)
         VStack(alignment:.leading,spacing:11){
-            HStack{
-                Image(systemName:summary.current>=3 ? "flame.fill":"flame").foregroundStyle(summary.current>50 ? .purple:summary.current>=3 ? .orange:.secondary).font(.title2)
-                Text("\(summary.current) días de racha este mes").font(.headline)
-                Spacer()
-                if summary.available{
-                    Button{model.flushListening();shown=WrappedSummary(rows:model.listening.rows)}label:{Label("Ver Wrapped mensual",systemImage:"sparkles")}.buttonStyle(.borderedProminent).tint(model.color)
-                }
-            }
+            header(WrappedSummary(rows:model.listening.rows))
             SectionTitle(title:"Mapa de actividad")
-            let weeks=WrappedSummary.heatmapCalendar(rows:model.listening.rows)
-            HStack(spacing:4){
-                ForEach(weeks.indices,id:\.self){i in
-                    VStack(spacing:4){
-                        ForEach(weeks[i].indices,id:\.self){j in
-                            if let day=weeks[i][j]{
-                                RoundedRectangle(cornerRadius:3).fill(model.color.opacity(day.level==0 ? 0.07:Double(day.level)*0.23)).frame(height:14)
-                                    .help(day.id+" · "+String(Int(day.seconds/60))+" min")
-                                    .accessibilityLabel(day.id+", "+String(Int(day.seconds/60))+" minutos")
-                            }else{Color.clear.frame(height:14).accessibilityHidden(true)}
-                        }
-                    }.frame(maxWidth:.infinity)
-                }
-            }
+            HeatmapGrid(weeks:WrappedSummary.heatmapCalendar(rows:model.listening.rows),accent:model.color)
         }.padding(15).background(.secondary.opacity(0.06),in:RoundedRectangle(cornerRadius:14))
-            .sheet(isPresented:Binding(get:{shown != nil},set:{if !$0{shown=nil}})){
-                if let shown{WrappedStoryView(model:model,summary:shown,close:{self.shown=nil},capsule:{self.shown=nil;model.openCapsule(shown)})}
+            .sheet(item:$shown){summary in
+                WrappedStoryView(model:model,summary:summary,close:{shown=nil},capsule:{shown=nil;model.openCapsule(summary)})
             }
+    }
+    private func header(_ summary:WrappedSummary)->some View{
+        let color:Color=summary.current>50 ? Color.purple:summary.current>=3 ? Color.orange:Color.secondary
+        return HStack{
+            Image(systemName:summary.current>=3 ? "flame.fill":"flame").foregroundStyle(color).font(.title2)
+            Text("\(summary.current) días de racha este mes").font(.headline)
+            Spacer()
+            if summary.available{
+                Button{model.flushListening();shown=WrappedSummary(rows:model.listening.rows)}label:{Label("Ver Wrapped mensual",systemImage:"sparkles")}.buttonStyle(.borderedProminent).tint(model.color)
+            }
+        }
+    }
+}
+private struct HeatmapGrid:View{
+    let weeks:[[WrappedSummary.Day?]]
+    let accent:Color
+    var body:some View{
+        HStack(spacing:4){
+            ForEach(weeks.indices,id:\.self){i in
+                VStack(spacing:4){
+                    ForEach(weeks[i].indices,id:\.self){j in
+                        cell(weeks[i][j])
+                    }
+                }.frame(maxWidth:CGFloat.infinity)
+            }
+        }
+    }
+    @ViewBuilder private func cell(_ day:WrappedSummary.Day?)->some View{
+        if let day{
+            let opacity=day.level==0 ? 0.07:Double(day.level)*0.23
+            let minutes=String(Int(day.seconds/60))
+            RoundedRectangle(cornerRadius:3).fill(accent.opacity(opacity)).frame(height:14)
+                .help(day.id+" · "+minutes+" min")
+                .accessibilityLabel(day.id+", "+minutes+" minutos")
+        }else{Color.clear.frame(height:14).accessibilityHidden(true)}
     }
 }
 @MainActor

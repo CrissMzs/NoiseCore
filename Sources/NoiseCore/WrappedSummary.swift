@@ -1,6 +1,7 @@
 import Foundation
 
-public struct WrappedSummary:Sendable{
+public struct WrappedSummary:Sendable,Identifiable{
+    public var id:String{monthKey}
     public struct Rank:Identifiable,Sendable{
         public var id:String,name:String,artist:String,trackID:String
         public var seconds:Double=0,plays:Int=0,days:Int=0
