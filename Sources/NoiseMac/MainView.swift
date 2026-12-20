@@ -199,6 +199,7 @@ struct MainView: View {
             }.frame(maxWidth: .infinity).padding(45).background(colors.panel, in: RoundedRectangle(cornerRadius: 20))
         } else {
             HomeHero(model: model, player: model.player, colors: colors)
+            FlowLaunchCard(model:model,player:model.player)
             if !model.recents.isEmpty {
                 SectionTitle(title: "Recientes")
                 songCards(Array(model.recents.prefix(12)))

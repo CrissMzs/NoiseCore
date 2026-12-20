@@ -1,0 +1,58 @@
+import SwiftUI
+import NoiseCore
+
+@MainActor
+struct FlowLaunchCard:View{
+    @ObservedObject var model:AppModel
+    @ObservedObject var player:NativePlayer
+    var body:some View{
+        Button{model.startFlow()}label:{
+            HStack(spacing:16){
+                NoiseMark().frame(width:56,height:56).foregroundStyle(model.color)
+                VStack(alignment:.leading,spacing:5){
+                    Text("Nøise Flow").font(.title2.bold())
+                    Text(player.flowMode ? "Tu sesión está activa":"Una sesión basada en tus gustos y afinidad musical").font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer(minLength:4)
+                if model.recommendationWorking{ProgressView().controlSize(.small)}
+                else{Image(systemName:player.flowMode ? "arrow.clockwise":"play.circle.fill").font(.system(size:30)).foregroundStyle(model.color)}
+            }.padding(18).background(LinearGradient(colors:[model.color.opacity(0.20),model.color.opacity(0.05)],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:15))
+        }.buttonStyle(.plain).disabled(model.recommendationWorking)
+    }
+}
+@MainActor
+struct AutoplaySettingsPanel:View{
+    @ObservedObject var model:AppModel
+    var body:some View{
+        VStack(alignment:.leading,spacing:10){
+            Text("Reproducir a continuación").font(.headline)
+            Toggle("Reproducción automática",isOn:Binding(get:{model.autoplayTuning.enabled},set:{value in var t=model.autoplayTuning;t.enabled=value;model.setAutoplayTuning(t)}))
+            tuning("Similitud artística",key:\.artistSimilarity)
+            tuning("Similitud de género",key:\.genreSimilarity)
+            tuning("Continuidad",key:\.continuity)
+            tuning("Variedad",key:\.variety)
+            tuning("Descubrimiento",key:\.discovery)
+            Button("Restablecer ajustes"){var t=AutoplayTuning();t.enabled=model.autoplayTuning.enabled;model.setAutoplayTuning(t)}.buttonStyle(.bordered)
+        }
+    }
+    private func tuning(_ label:String,key:WritableKeyPath<AutoplayTuning,Double>)->some View{
+        TuningSlider(label:label,value:model.autoplayTuning[keyPath:key]){value in
+            var t=model.autoplayTuning;t[keyPath:key]=value;model.setAutoplayTuning(t)
+        }
+    }
+}
+private struct TuningSlider:View{
+    var label:String,value:Double,commit:(Double)->Void
+    @State private var draft:Double?=nil
+    @State private var editing=false
+    var body:some View{
+        HStack{
+            Text(label).frame(width:135,alignment:.leading)
+            Slider(value:Binding(get:{draft ?? value},set:{if editing{draft=$0}else{commit($0)}}),in:0...100,step:1,onEditingChanged:{active in
+                editing=active
+                if !active,let draft{commit(draft);self.draft=nil}
+            })
+            Text("\(Int(draft ?? value)) %").monospacedDigit().foregroundStyle(.secondary).frame(width:48,alignment:.trailing)
+        }.font(.callout)
+    }
+}

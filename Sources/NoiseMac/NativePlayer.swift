@@ -9,6 +9,13 @@ final class NativePlayer: ObservableObject {
     @Published private(set) var track: Track?
     @Published private(set) var queue: [Track] = []
     @Published private(set) var index: Int = 0
+    @Published private(set) var automaticIDs:Set<String>=[]
+    @Published private(set) var flowMode=false
+    private(set) var autoplayAnchorID:String?
+    private(set) var playbackSessionID=UUID()
+    private(set) var blockedAutomaticIDs:Set<String>=[]
+    private var waitingContinuation=false
+    var onNeedRecommendations:(()->Void)?
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var playing = false
@@ -95,7 +102,10 @@ final class NativePlayer: ObservableObject {
         generation = UUID(); clearItem()
         let prefix = saved.trackIDs.prefix(saved.index).compactMap { tracks[$0] }
         let suffix = saved.trackIDs.dropFirst(saved.index + 1).compactMap { tracks[$0] }
+        playbackSessionID=UUID();waitingContinuation=false;blockedAutomaticIDs=[]
         queue = prefix + [song] + suffix; index = prefix.count; track = song; originPlaylist=saved.originPlaylist
+        automaticIDs=(saved.automaticIDs ?? []).intersection(queue.map(\.id));flowMode=saved.flowMode ?? false
+        autoplayAnchorID=saved.autoplayAnchorID ?? song.id
         position = max(0, min(song.duration, saved.position.isFinite ? saved.position : 0))
         duration = song.duration; volume = saved.volume.isFinite ? max(0,min(1,saved.volume)) : 0.9
         shuffle = saved.shuffle; repeatMode = RepeatMode(rawValue: saved.repeatMode) ?? .off
@@ -105,12 +115,16 @@ final class NativePlayer: ObservableObject {
     func saveSnapshot(force: Bool = false) {
         guard track != nil, position.isFinite, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
         lastSnapshot = Date()
-        onSnapshot?(PlaybackSnapshot(trackIDs: queue.map(\.id), index: index, position: position, shuffle: shuffle, repeatMode: repeatMode.rawValue, volume: volume, originPlaylist:originPlaylist))
+        onSnapshot?(PlaybackSnapshot(trackIDs: queue.map(\.id), index: index, position: position, shuffle: shuffle, repeatMode: repeatMode.rawValue, volume: volume, originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode))
     }
-    func start(_ tracks: [Track], at id: String, play: Bool = true, offset: Double = 0, originPlaylist:String?=nil) {
+    func start(_ tracks: [Track], at id: String, play: Bool = true, offset: Double = 0, originPlaylist:String?=nil,flowMode:Bool=false) {
         guard let initial = tracks.firstIndex(where: { $0.id == id }) else { return }
-        queue = tracks; index = initial;self.originPlaylist=originPlaylist
-        load(tracks[initial], offset: offset, play: play)
+        if flowMode{onListenBoundary?(.switchTrack);flight?.cancel();clearItem();shuffle=false;repeatMode = .off}
+        playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false
+        queue=tracks;index=initial;self.originPlaylist=originPlaylist;self.flowMode=flowMode
+        automaticIDs=flowMode ? Set(tracks.map(\.id)):[];autoplayAnchorID=flowMode ? nil:id
+        load(tracks[initial],offset:offset,play:play)
+        onNeedRecommendations?()
     }
     func load(_ song: Track, offset: Double = 0, play: Bool = true, preferPCM:Bool=true,continuation:Bool=false) {
         onListenBoundary?(continuation ? .seek:.switchTrack)
@@ -191,6 +205,7 @@ final class NativePlayer: ObservableObject {
     func pauseForPreview() { if wantsPlay { toggle() } }
     func toggle() {
         guard let track else { return }
+        if waitingContinuation{waitingContinuation=false;if position>=max(0,duration-0.2){load(track);return}}
         if wantsPlay {onListenBoundary?(.pause)}
         if usingPCM,pcm.active {
             wantsPlay.toggle();pcm.setPlaying(wantsPlay);playing=pcm.playing;loading=false
@@ -235,10 +250,31 @@ final class NativePlayer: ObservableObject {
             let candidates = queue.indices.filter { $0 != index }
             if let next = candidates.randomElement() { index = next; load(queue[index]); return }
         }
-        if index + 1 < queue.count { index += 1; load(queue[index]); return }
+        if index + 1 < queue.count {waitingContinuation=false;index += 1;load(queue[index]);return}
         if repeatMode == .all { index = 0; load(queue[0]); return }
         wantsPlay = false; player.pause(); if usingPCM {pcm.stop();usingPCM=false}
-        loading = false; playing = false; publishNowPlaying();saveSnapshot(force:true)
+        loading=false;playing=false;waitingContinuation=true;publishNowPlaying();saveSnapshot(force:true)
+        onNeedRecommendations?()
+    }
+    func appendAutomatic(_ tracks:[Track],session:UUID){
+        guard playbackSessionID==session,repeatMode == .off,!shuffle,track != nil else{return}
+        var seen=Set(queue.map(\.id)).union(blockedAutomaticIDs),counts:[String:Int]=[:],added:[Track]=[]
+        for row in queue.dropFirst(index).filter({automaticIDs.contains($0.id)}){for artist in DiscoveryGraph.creditedArtists(row){counts[artist,default:0]+=1}}
+        for row in tracks{
+            let credits=DiscoveryGraph.creditedArtists(row)
+            guard credits.allSatisfy({counts[$0,default:0]<4}),seen.insert(row.id).inserted else{continue}
+            for artist in credits{counts[artist,default:0]+=1};added.append(row)
+        }
+        guard !added.isEmpty else{return}
+        automaticIDs.formUnion(added.map(\.id));queue.append(contentsOf:added)
+        if waitingContinuation,index+1<queue.count{waitingContinuation=false;index+=1;load(queue[index])}
+        else{updateLookahead(resetCommitted:false);saveSnapshot(force:true)}
+    }
+    func clearAutomaticUpcoming(){
+        let removed=queue.dropFirst(index+1).filter{automaticIDs.contains($0.id)}.map(\.id)
+        guard !removed.isEmpty else{return}
+        let previous=Array(queue.prefix(index+1)),remaining=queue.dropFirst(index+1).filter{!automaticIDs.contains($0.id)}
+        queue=previous+remaining;automaticIDs.subtract(removed);updateLookahead(resetCommitted:true);saveSnapshot(force:true)
     }
     func refreshMix(){updateLookahead(resetCommitted:true)}
     private func pcmPosition(_ value:PCMClockSpan.Position,playing:Bool,loading:Bool) {
@@ -285,13 +321,14 @@ final class NativePlayer: ObservableObject {
     func enqueue(_ song: Track) { if track == nil { start([song], at: song.id) } else { queue.append(song); updateLookahead(resetCommitted:true);saveSnapshot(force: true) } }
     func remove(at offset: Int) {
         guard queue.indices.contains(offset), offset != index else { return }
-        queue.remove(at: offset); if offset < index { index -= 1; if usingPCM,let track{load(track,offset:position,play:wantsPlay,continuation:true); return} };updateLookahead(resetCommitted:true);saveSnapshot(force: true)
+        let removed=queue[offset];if automaticIDs.contains(removed.id){blockedAutomaticIDs.insert(removed.id);automaticIDs.remove(removed.id)}
+        queue.remove(at: offset); if offset < index { index -= 1; if usingPCM,let track{load(track,offset:position,play:wantsPlay,continuation:true); return} };updateLookahead(resetCommitted:true);saveSnapshot(force:true);onNeedRecommendations?()
     }
-    func jump(to offset: Int) { guard queue.indices.contains(offset) else { return }; index = offset; load(queue[index]) }
+    func jump(to offset: Int) { guard queue.indices.contains(offset) else { return };waitingContinuation=false;index=offset;load(queue[index]) }
     func stop() {
         onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
-        track = nil; queue = []; originPlaylist=nil;index = 0; duration = 0; position = 0; loading = false; error = nil
+        track = nil; queue = []; originPlaylist=nil;automaticIDs=[];flowMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
     private func setupRemoteCommands() {

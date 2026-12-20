@@ -1,5 +1,25 @@
 import Foundation
 
+public struct TrackAudioMetadata:Codable,Hashable,Sendable {
+    public var rank:Double?,energy:Double?,bpm:Double?,danceability:Double?,valence:Double?,acousticness:Double?,gain:Double?
+    public var language:String?,label:String?
+    public init(){}
+    public mutating func merge(_ raw:JSONValue){
+        func value(_ keys:[String],min lower:Double,max upper:Double)->Double?{
+            for key in keys{for row in [raw,raw["audioFeatures"],raw["musicMetadata"]]{if let v=row[key].number,v.isFinite,(lower...upper).contains(v){return v}}};return nil
+        }
+        rank=value(["rank","popularity"],min:0.00001,max:1e12) ?? rank
+        energy=value(["energy","intensity"],min:0,max:1) ?? energy
+        bpm=value(["bpm","tempo"],min:40,max:240) ?? bpm
+        danceability=value(["danceability"],min:0,max:1) ?? danceability
+        valence=value(["valence"],min:0,max:1) ?? valence
+        acousticness=value(["acousticness"],min:0,max:1) ?? acousticness
+        gain=value(["gain","loudness"],min:-80,max:20) ?? gain
+        language=[raw["language"],raw["lyricsLanguage"],raw["lyrics_language"],raw["musicMetadata"]["language"],raw["musicMetadata"]["lyrics_language"]].compactMap(\.string).first ?? language
+        label=[raw["recordLabel"],raw["label"],raw["musicMetadata"]["label"]].compactMap(\.string).first ?? label
+    }
+}
+
 public struct Track: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public var title: String
@@ -20,6 +40,7 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
     public var explicit_lyrics: Bool?
     public var visible: Bool?
     public var localPath: String?
+    public var audioMetadata:TrackAudioMetadata?
 
     public init(id: String, title: String, artist: String, album: String? = nil, duration: Double, sources: [String: String] = [:], localPath: String? = nil) {
         self.id = id; self.title = title; self.artist = artist; self.album = album
@@ -39,6 +60,7 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
         genres = remote["genres"].array?.compactMap(\.string) ?? remote["genre"].string.map { [$0] }
         year = Self.integer(remote["year"]); explicit_lyrics = remote["explicit_lyrics"].bool ?? remote["explicit_content_lyrics"].bool
         visible = remote["visible"].bool
+        var meta=TrackAudioMetadata();meta.merge(remote);audioMetadata=meta
     }
     private static func integer(_ value: JSONValue) -> Int? {
         guard let n = value.number, n.isFinite, n >= 0, n < Double(Int32.max) else { return nil }; return Int(n)
@@ -78,6 +100,7 @@ public struct CatalogAccumulator {
             if let m = metadata[track.id]?["metadata"] {
                 if let y = m["year"].number, y.isFinite, y >= 0, y < 10000 { track.year = Int(y) }
                 track.explicit_lyrics = m["explicit_lyrics"].bool ?? m["explicit_content_lyrics"].bool ?? track.explicit_lyrics
+                var meta=track.audioMetadata ?? TrackAudioMetadata();meta.merge(m);track.audioMetadata=meta
             }
             if byID[track.id]?.quality != "128" || track.quality == "128" { byID[track.id] = track }
         }
@@ -221,9 +244,12 @@ public struct PlaybackSnapshot: Codable, Equatable, Sendable {
     public var shuffle: Bool
     public var repeatMode: String
     public var volume: Double
+    public var automaticIDs:Set<String>?
+    public var autoplayAnchorID:String?
+    public var flowMode:Bool?
     public var originPlaylist:String?
-    public init(trackIDs: [String], index: Int, position: Double, shuffle: Bool, repeatMode: String, volume: Double, originPlaylist:String?=nil) {
+    public init(trackIDs: [String], index: Int, position: Double, shuffle: Bool, repeatMode: String, volume: Double, originPlaylist:String?=nil,automaticIDs:Set<String>?=nil,autoplayAnchorID:String?=nil,flowMode:Bool?=nil) {
         self.trackIDs = trackIDs; self.index = index; self.position = position
-        self.shuffle = shuffle; self.repeatMode = repeatMode; self.volume = volume;self.originPlaylist=originPlaylist
+        self.shuffle = shuffle; self.repeatMode = repeatMode; self.volume = volume;self.originPlaylist=originPlaylist;self.automaticIDs=automaticIDs;self.autoplayAnchorID=autoplayAnchorID;self.flowMode=flowMode
     }
 }

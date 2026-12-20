@@ -63,6 +63,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var downloadQueue=DownloadQueue()
     @Published private(set) var downloadProgress:[String:Double]=[:]
     @Published private(set) var offlinePrefs=OfflinePreferences()
+    @Published private(set) var autoplayTuning=AutoplayTuning()
+    @Published private(set) var recommendationWorking=false
+    @Published private(set) var recommendationStatus=""
+    private var recommendationTask:Task<Void,Never>?
+    private var recommendationEpoch=UUID(),discoveryRevision=UUID()
+    private var graphCache:DiscoveryGraph?
+    private var graphCacheOffline:Bool?
     var downloading:Set<String>{Set(downloadQueue.jobs.filter{$0.phase != .failed}.map(\.id))}
     private var downloadWakeTask:Task<Void,Never>?
     @Published private(set) var recentIDs: [String] = []
@@ -136,7 +143,8 @@ final class AppModel: ObservableObject {
             guard let self else{return}
             let deltas=self.listenTracker.boundary(reason);self.recordListening(deltas)
         }
-        player.onStarted = { [weak self] song in self?.recordRecent(song) }
+        player.onStarted = { [weak self] song in self?.recordRecent(song);self?.refillRecommendations() }
+        player.onNeedRecommendations={[weak self] in self?.refillRecommendations()}
         player.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
             try? self.store.write(snapshot, name: "playback")
@@ -253,6 +261,7 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         generation = UUID()
+        cancelRecommendations();graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning()
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
         imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
@@ -283,6 +292,7 @@ final class AppModel: ObservableObject {
                 try store.write(downloadQueue,name:"download-queue")
             }
             lyricPrefs=try store.read(LyricPreferences.self,name:"lyric-preferences") ?? LyricPreferences()
+            autoplayTuning=(try store.read(AutoplayTuning.self,name:"autoplay-tuning") ?? AutoplayTuning()).normalized
             journal = try store.read(LibraryJournal.self, name: "library") ?? LibraryJournal()
             listening=try store.read(ListeningJournal.self,name:"listening") ?? ListeningJournal()
             sessions=try store.read(ListeningSessions.self,name:"sessions") ?? ListeningSessions()
@@ -296,6 +306,7 @@ final class AppModel: ObservableObject {
         } catch { notification = "No se pudo leer la copia local: " + error.localizedDescription }
     }
     private func rebuildIndex() {
+        graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID()
         manifestByID=Dictionary(downloadManifest.map{($0.id,$0)},uniquingKeysWith:{_,new in new})
         byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
         downloadIDs=store.downloadedIDs(tracks+downloadManifest)
@@ -452,7 +463,71 @@ final class AppModel: ObservableObject {
             if playlist(id)?.mix.enabled==true{player.shuffle=false}
             edit(LibraryOperation(.played, target: id))
         }
-        player.start(playable, at: song.id,originPlaylist:origin)
+        cancelRecommendations()
+        let queueRows: [Track]
+        switch route{case .home,.search:queueRows=[song];default:queueRows=playable}
+        player.start(queueRows,at:song.id,originPlaylist:origin)
+    }
+    private func cancelRecommendations(){
+        recommendationEpoch=UUID();recommendationTask?.cancel();recommendationTask=nil;recommendationWorking=false;recommendationStatus=""
+    }
+    func setAutoplayTuning(_ tuning:AutoplayTuning){
+        let next=tuning.normalized
+        guard next != autoplayTuning else{return}
+        do{try store.write(next,name:"autoplay-tuning");autoplayTuning=next}
+        catch{notification="No se pudo guardar la configuración de reproducción automática.";return}
+        if !player.flowMode{cancelRecommendations();player.clearAutomaticUpcoming();refillRecommendations()}
+    }
+    private var discoveryPool:[Track]{
+        tracks.filter{track in
+            (track.isLocal || track.source != nil) && (!offlinePrefs.offlineOnly || track.isLocal || downloadIDs.contains(track.id))
+        }
+    }
+    func startFlow(){
+        cancelRecommendations();computeRecommendations(startFlow:true)
+    }
+    func refillRecommendations(){
+        guard recommendationTask==nil,let _=player.track,!player.shuffle,player.repeatMode == .off,
+              player.flowMode || autoplayTuning.enabled,player.queue.count-player.index-1<=5 else{return}
+        computeRecommendations(startFlow:false)
+    }
+    private func computeRecommendations(startFlow:Bool){
+        guard recommendationTask==nil else{return}
+        let pool=discoveryPool
+        guard !pool.isEmpty else{recommendationStatus="No hay música disponible.";return}
+        flushListening()
+        let request=UUID();recommendationEpoch=request
+        let epoch=generation,revision=discoveryRevision,session=player.playbackSessionID,offline=offlinePrefs.offlineOnly
+        let graph=graphCacheOffline==offline ? graphCache:nil
+        let stats=listening.rows,favorites=library.favorites,recent=recentIDs,lists=playlists,tuning=autoplayTuning
+        let flow=startFlow || player.flowMode,queue=player.queue,current=player.track
+        let upcoming=Array(queue.dropFirst(min(player.index,queue.count))).filter{player.automaticIDs.contains($0.id)}
+        let blocked=startFlow ? Set<String>():Set(queue.map(\.id)).union(player.blockedAutomaticIDs)
+        let seeds=startFlow ? []:Array(queue.prefix(player.index+1).suffix(12))
+        let anchor=player.autoplayAnchorID.flatMap{track($0)} ?? current
+        recommendationWorking=true;recommendationStatus="Preparando canciones…"
+        let work=Task.detached(priority:.utility){()->(DiscoveryGraph,[Track]) in
+            let graph=graph ?? DiscoveryGraph(catalog:pool)
+            guard !Task.isCancelled else{return (graph,[])}
+            if flow{
+                return (graph,graph.flow(stats:stats,favorites:favorites,recent:recent,playlists:lists,seeds:seeds,blocked:blocked,queue:startFlow ? []:upcoming,limit:20))
+            }
+            guard let anchor else{return (graph,[])}
+            return (graph,graph.autoplay(anchor:anchor,stats:stats,favorites:favorites,recent:recent,playlists:lists,seeds:seeds,blocked:blocked,queue:upcoming,tuning:tuning,limit:16))
+        }
+        recommendationTask=Task{[weak self] in
+            guard let self else{work.cancel();return}
+            defer{if recommendationEpoch==request{recommendationTask=nil;recommendationWorking=false}}
+            let (built,rows)=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
+            guard generation==epoch,recommendationEpoch==request,!Task.isCancelled,player.playbackSessionID==session else{return}
+            if discoveryRevision==revision{graphCache=built;graphCacheOffline=offline}
+            let valid=rows.compactMap{track($0.id)}.filter{!offlinePrefs.offlineOnly || $0.isLocal || downloadIDs.contains($0.id)}
+            guard !valid.isEmpty else{recommendationStatus="No hay más canciones compatibles.";return}
+            recommendationStatus=""
+            if startFlow{
+                player.start(valid,at:valid[0].id,flowMode:true)
+            }else{player.appendAutomatic(valid,session:session)}
+        }
     }
     private func mixPlan(id:String,rows:[Track],index:Int,next:Int)->MixPlan? {
         guard let p=playlist(id),p.mix.enabled,rows.indices.contains(index),rows.indices.contains(next),p.trackIDs.contains(rows[index].id),p.trackIDs.contains(rows[next].id),index != next else{return nil}
@@ -496,12 +571,14 @@ final class AppModel: ObservableObject {
         catch{notification="No se pudo guardar la cola de descargas.";return false}
     }
     func setOfflinePreferences(_ preferences:OfflinePreferences){
+        let changedOffline=offlinePrefs.offlineOnly != preferences.offlineOnly
         do{try store.write(preferences,name:"offline-preferences");offlinePrefs=preferences}
         catch{notification="No se pudieron guardar los ajustes.";return}
         if preferences.offlineOnly{
             var updated=downloadQueue;updated.restored()
             if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
         }
+        if changedOffline{cancelRecommendations();player.clearAutomaticUpcoming();refillRecommendations()}
         pumpDownloads()
     }
     func enqueueDownloads(_ tracks:[Track]){

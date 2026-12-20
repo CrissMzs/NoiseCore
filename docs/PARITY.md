@@ -21,7 +21,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Portada animada | Parcial | Proveedor de la PWA, validación y descarga fMP4 video-only, AVPlayerLooper, ajustes y caché acotada. Falta QA del proveedor, transición durante Mix Mode y otras vistas (Car Mode). |
 | Nøise Moments / Connections / Universe | Pendiente | Port completo de visualizaciones y gestos. |
 | ADN | Parcial | Pesos, decaimiento, normalización y afinidad desde estadísticas existentes para Blend. Captura nativa por escucha efectiva y sincronización del diario; falta administración y QA. |
-| Flow, DJ, autoplay | Pendiente | Migrar algoritmos y reglas de PWA; no se muestran simulaciones. |
+| Flow, DJ, autoplay | Parcial | Flow y autoplay conectados en 0.12; DJ, Data y contraste de resultados con la PWA pendientes. |
 | Wrapped / Sessions / Capsule | Parcial | Estadísticas R2 y sesiones locales desde las 20:00, panel de actividad; faltan historias, mapas de calor y Capsule. |
 | Amigos y chat | Parcial | Directorio y código, añadir/eliminar, mensajes, historial y reconexión por inbox privado; aún sin QA con dos cuentas. |
 | Blend | Parcial | Consentimiento bilateral en RPC existente, IDs candidatos, playlist privada sin duplicados; falta probar con dos cuentas y portar animación completa. |

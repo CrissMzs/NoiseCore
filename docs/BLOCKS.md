@@ -12,7 +12,7 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | 07 · Letras y portada animada, player completo | app.js, player-sheet.js, player-132.css | 0.8 player panorámico y LRC; 0.10 portadas animadas y caché; 0.11 letras por palabra, roles, Kanji y descarga; compartir, timeline, ondas y QA pendientes |
 | 08 · Amigos, perfiles, chat y Blend | social.js, social-chat.js, noise-blend.js | Parcial 0.3–0.4 |
 | 09 · Estadísticas, ADN, Wrapped, Sessions, Capsule | music-discovery.js, monthly-wrapped.js, listening-sessions.js | 0.7: captura, diario CAS, panel de actividad y Sessions locales; Wrapped/Capsule/admin pendientes |
-| 10 · Flow, DJ, reproducir a continuación, Data | music-discovery.js, dj-session.js, app.js | Pendiente |
+| 10 · Flow, DJ, reproducir a continuación, Data | music-discovery.js, dj-session.js, app.js | 0.12 Flow y reproducción automática conectados; DJ, Data y comparación pendientes |
 | 11 · Connections, Universe, Moments, Car Mode | app.js, visualizadores, player-132.css | Pendiente |
 | 12 · Share, Party, control remoto, compartir canciones | app.js, servicios Realtime y Worker | Pendiente |
 | 13 · Tienda, importación autorizada, cola y moderación | app.js, Worker | Pendiente |
@@ -29,4 +29,6 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.7.0: estadísticas, captura de ADN, CAS por dispositivo y Sessions locales.
 - 0.8.0: distribución de macOS solicitada; botón exclusivo tras Siguiente, pantalla inmersiva y separación de letras/cola.
 - 0.9.0: descarga local por calidad, cola reanudable, prioridad offline y gestión de colecciones.
-- 0.10.0: port de portadas animadas de la PWA con decodificador nativo y caché aislada del audio.\n- 0.11.0: letras por palabra y roles, descarga local y ajustes de proveedor; 0.10.0 verificó 37 tests.\n
+- 0.10.0: port de portadas animadas de la PWA con decodificador nativo y caché aislada del audio.
+- 0.11.0: letras por palabra y roles, descarga local y ajustes de proveedor; 0.10.0 verificó 37 tests.
+- 0.12.0: grafo musical, Flow y reproducción a continuación; admisión por afinidad, raíz estable, límite de artistas y ADN subordinado.

@@ -1,4 +1,4 @@
-# NøiseCore · 0.11.0
+# NøiseCore · 0.12.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,11 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.12.0
+
+- Flow y recomendaciones incrementales, reglas de afinidad y raíz fija para reproducción automática. Límite de cuatro canciones por artista en cola automática.
+- Los sliders de similitud y la cola automática se conservan localmente. DJ, Data y comparación exacta pendientes.
 
 ## Novedades 0.11.0
 - Letras por palabra con marcas reales de Lyricsfile, Karalyr y LRC enriquecido; roles de voz y coros en su intervalo original.

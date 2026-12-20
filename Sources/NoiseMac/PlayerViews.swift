@@ -244,7 +244,12 @@ struct QueueView: View {
     @ObservedObject var player: NativePlayer
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            SectionTitle(title: "Cola de reproducción")
+            SectionTitle(title:player.flowMode ? "Nøise Flow":"Cola de reproducción")
+            if player.track != nil{
+                DisclosureGroup("Configurar reproducción automática"){AutoplaySettingsPanel(model:model).padding(.vertical,10)}
+                if model.recommendationWorking{ProgressView("Preparando canciones…").controlSize(.small)}
+                else if !model.recommendationStatus.isEmpty{Text(model.recommendationStatus).font(.caption).foregroundStyle(.secondary)}
+            }
             if player.queue.isEmpty { EmptyMessage(icon: "list.bullet", title: "Tu cola está vacía", detail: "Añade canciones para reproducirlas a continuación.") }
             else {
                 ForEach(Array(player.queue.enumerated()), id: \.offset) { index, song in
@@ -257,7 +262,9 @@ struct QueueView: View {
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
                         if index == player.index { Text("Actual").font(.caption).foregroundStyle(model.color) }
-                        else { IconButton(symbol: "xmark", label: "Quitar de la cola") { player.remove(at: index) } }
+                        else {
+                            if player.automaticIDs.contains(song.id){Image(systemName:"sparkles").font(.caption).foregroundStyle(model.color).help("Reproducir a continuación")}
+                            IconButton(symbol: "xmark", label: "Quitar de la cola") { player.remove(at: index) } }
                     }.padding(8).background(index == player.index ? model.color.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
                 }
             }
