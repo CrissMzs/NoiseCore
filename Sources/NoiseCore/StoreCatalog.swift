@@ -3,9 +3,10 @@ public enum StoreKind:String,CaseIterable,Identifiable,Sendable{case track,album
     public var id:String{rawValue}
     public var label:String{switch self{case .track:return "Canciones";case .album:return "Álbumes";case .artist:return "Artistas";case .playlist:return "Playlists"}}
 }
-public struct StoreItem:Identifiable,Sendable,Equatable{
+public struct StoreItem:Identifiable,Sendable,Hashable{
     public let id:String,kind:StoreKind,title:String,artist:String,album:String,albumID:String?
     public let duration:Double,cover:URL?,preview:URL?,explicit:Bool
+    public let trackCount:Int?
     public var remoteID:String{String(id.dropFirst())}
     public init?(_ raw:JSONValue,kind:StoreKind,context:StoreItem?=nil){
         func identifier(_ value:JSONValue)->String?{
@@ -14,15 +15,16 @@ public struct StoreItem:Identifiable,Sendable,Equatable{
             guard raw.range(of:"^[0-9]{1,20}$",options:.regularExpression) != nil else{return nil};return "d"+raw
         }
         guard let id=identifier(raw["id"]),let title=(raw["title"].string ?? raw["name"].string),!title.isEmpty else{return nil}
-        self.id=id;self.kind=kind;self.title=String(title.prefix(250))
-        artist=String((raw["artist"]["name"].string ?? raw["creator"]["name"].string ?? context?.artist ?? "").prefix(200))
+        self.id=id;self.kind=kind;self.title=String(title.trimmingCharacters(in:.whitespacesAndNewlines).prefix(250))
+        artist=String((raw["artist"]["name"].string ?? raw["user"]["name"].string ?? raw["creator"]["name"].string ?? context?.artist ?? "").prefix(200))
         album=String((raw["album"]["title"].string ?? (context?.kind == .album ? context?.title:nil) ?? "").prefix(250))
         albumID=identifier(raw["album"]["id"]) ?? (context?.kind == .album ? context?.id:nil)
         duration=MixPlan.clamp(raw["duration"].number ?? 0,0,86400)
-        let candidates=[raw["album"]["cover_big"],raw["album"]["cover_medium"],raw["cover_big"],raw["cover_medium"],raw["picture_big"],raw["picture_medium"]]
+        let candidates=[raw["album"]["cover_big"],raw["album"]["cover_medium"],raw["album"]["cover"],raw["cover_big"],raw["cover_medium"],raw["cover"],raw["picture_big"],raw["picture_medium"],raw["picture"]]
         cover=candidates.compactMap(\.string).compactMap(Self.publicMedia).first ?? context?.cover
         preview=kind == .track ? raw["preview"].string.flatMap(Self.publicMedia):nil
         explicit=raw["explicit_lyrics"].bool ?? false
+        trackCount=raw["nb_tracks"].number.flatMap{$0.isFinite && (0...1_000_000).contains($0) ? Int($0):nil}
     }
     public static func publicMedia(_ raw:String)->URL?{
         guard let c=URLComponents(string:raw),c.scheme?.lowercased()=="https",c.user==nil,c.password==nil,c.port==nil,

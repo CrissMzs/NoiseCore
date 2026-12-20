@@ -39,6 +39,28 @@ final class CloudContractTests: XCTestCase {
         return .object(["access_token": .string("header."+data+".signature"), "refresh_token": .string("test-refresh"),
                         "expires_at": .number(Date().timeIntervalSince1970+3600), "user": .object(["id": .string(uid), "email": .string("test@example.invalid")])])
     }
+    func testDeezerGlobalUsesExistingMetadataProxy()async throws{
+        let uid=uid,auth=try authFixture(),vault=TestVault()
+        FixtureProtocol.handler={req in
+            switch req.url?.path{
+            case "/auth/v1/token":return (200,auth)
+            case "/me":return (200,.object(["id":.string(uid)]))
+            case "/deezer-catalog":
+                let query=URLComponents(url:try XCTUnwrap(req.url),resolvingAgainstBaseURL:false)?.queryItems
+                XCTAssertEqual(query?.first(where:{$0.name=="path"})?.value,"search")
+                XCTAssertEqual(query?.first(where:{$0.name=="q"})?.value,"test ñ")
+                XCTAssertNotNil(req.value(forHTTPHeaderField:"Authorization"))
+                return (200,.object(["data":.array([])]))
+            default:throw NoiseError.invalidResponse
+            }
+        }
+        defer{FixtureProtocol.handler=nil}
+        let cloud=try CloudClient(config:deployment,vault:vault,network:session())
+        _=try await cloud.signIn(email:"test@example.invalid",password:"fake")
+        let value=try await cloud.deezerCatalog(path:"search",query:"test ñ")
+        XCTAssertEqual(value["data"].array,[])
+        do{_=try await cloud.deezerCatalog(path:"https://example.com",query:"test");XCTFail("Ruta no autorizada")}catch{}
+    }
     func testShareExistingAuthenticatedRPC()async throws{
         let uid=uid,auth=try authFixture(),vault=TestVault()
         FixtureProtocol.handler={req in

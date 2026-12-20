@@ -60,6 +60,7 @@ struct SearchResultsPage:View{
     @ObservedObject var model:AppModel
     let filter:String
     @Binding var limit:Int
+    var onGlobal:()->Void = {}
     private func show(_ name:String)->Bool{filter=="Todo" || filter==name}
     var body:some View{
         let tracks=filter=="Playlists" ? []:model.rankedSearch(model.search)
@@ -69,6 +70,14 @@ struct SearchResultsPage:View{
         let playlists=show("Playlists") ? rankedPlaylists():[]
         let featured=model.featuredSearch(model.search,filter:filter)
         let counts=[show("Canciones") ? tracks.count:0,albums.count,artists.count,genres.count,playlists.count]
+        if GlobalCatalogResult.prompt(term:model.search,localCount:tracks.count+genres.count+playlists.count+(featured == nil ? 0:1),enabled:model.globalCatalogScope != nil,online:model.online,account:model.account != nil,loading:model.busy,direct:false){
+            VStack(spacing:9){
+                Image(systemName:"magnifyingglass").font(.title).foregroundStyle(model.color)
+                Text("Búsqueda global").font(.headline)
+                Text("No encontramos coincidencias en tu biblioteca. ¿Quieres buscar en el catálogo de la Tienda?").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("Ok",action:onGlobal).buttonStyle(.borderedProminent)
+            }.frame(maxWidth:.infinity).padding(20)
+        }else{
         if let featured{SearchFeaturedCollection(model:model,group:featured)}
         if show("Canciones"),!tracks.isEmpty || filter=="Canciones"{
             SectionTitle(title:"Canciones")
@@ -101,6 +110,7 @@ struct SearchResultsPage:View{
         if filter=="Todo",featured==nil,counts.allSatisfy({$0==0}){EmptyMessage(icon:"magnifyingglass",title:"Sin resultados",detail:model.offlinePrefs.offlineOnly ? "Busca entre tus descargas.":"Prueba con otro nombre.")}
         if SearchWindow.more(limit,counts:counts){
             Button(filter=="Canciones" ? "Mostrar más · \(tracks.count) resultados":"Mostrar más"){limit=SearchWindow.next(limit)}.buttonStyle(.bordered)
+        }
         }
     }
     private func empty(_ icon:String,_ title:String)->some View{

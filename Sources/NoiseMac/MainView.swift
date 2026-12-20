@@ -12,6 +12,16 @@ struct MainView: View {
     @State private var showDelete = false
     @State private var searchFilter = "Todo"
     @State private var searchLimit=SearchWindow.initial
+    @StateObject private var globalSearch=GlobalCatalogController()
+    @State private var directScope:String?
+    @State private var requestedGlobal:GlobalQuery?
+    private var globalDirect:Bool{model.globalCatalogScope != nil && model.globalCatalogScope==directScope}
+    private var globalQuery:GlobalQuery?{
+        let term=model.search.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard let scope=model.globalCatalogScope,!term.isEmpty else{return nil}
+        let key=GlobalQuery(scope:scope,term:term)
+        return globalDirect || requestedGlobal==key ? key:nil
+    }
     @FocusState private var searchFocused: Bool
     private var colors: NoiseColors { NoiseColors(model: model, scheme: scheme) }
 
@@ -77,6 +87,8 @@ struct MainView: View {
             Button("Aceptar", role: .cancel) { model.notification = nil }
         } message: { Text(model.notification ?? "") }
         .onChange(of: model.route) { _, value in if value == .search { searchFocused = true } }
+        .onChange(of:model.globalCatalogIdentity){_,value in if directScope != value{directScope=nil};requestedGlobal=nil;globalSearch.clear()}
+        .onChange(of:model.globalCatalogScope){_,value in if value==nil{globalSearch.clear()}}
     }
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -88,10 +100,18 @@ struct MainView: View {
             }.padding(.horizontal, 8).padding(.top, 13).padding(.bottom, 10)
             HStack(spacing:7){
                 Image(systemName:"magnifyingglass").foregroundStyle(colors.muted)
-                TextField("Buscar música",text:$model.search).textFieldStyle(.plain).focused($searchFocused)
-                    .onChange(of:model.search){_,value in searchLimit=SearchWindow.initial;if model.route != .search,!value.isEmpty{model.navigate(.search,topLevel:true)};if !value.isEmpty{model.rememberSearch(value,debounced:true)}}
+                TextField(globalDirect ? "Buscar en Deezer":"Buscar música",text:$model.search).textFieldStyle(.plain).focused($searchFocused)
+                    .onChange(of:model.search){_,value in if value.count>150{model.search=String(value.prefix(150));return};searchLimit=SearchWindow.initial;requestedGlobal=nil;if model.route != .search,!value.isEmpty{model.navigate(.search,topLevel:true)};if !value.isEmpty{model.rememberSearch(value,debounced:true)}}
                     .onSubmit{model.rememberSearch(model.search);model.navigate(.search,topLevel:true)}
                 if !model.search.isEmpty{Button{model.rememberSearch(model.search);model.search=""}label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).foregroundStyle(colors.muted)}
+                if model.globalCatalogScope != nil{
+                    Button{
+                        directScope=globalDirect ? nil:model.globalCatalogScope
+                        requestedGlobal=nil;searchFilter="Todo";globalSearch.clear()
+                        model.navigate(.search,topLevel:true)
+                    }label:{Image(systemName:"globe").foregroundStyle(globalDirect ? colors.accent:colors.muted)}
+                        .buttonStyle(.plain).help(globalDirect ? "Volver a buscar en biblioteca":"Búsqueda global directa en Deezer")
+                }
             }.padding(10).background(colors.soft,in:RoundedRectangle(cornerRadius:9))
             .onTapGesture{searchFocused=true;model.navigate(.search,topLevel:true)}
             smallLabel("EXPLORAR").padding(.top,8)
@@ -209,6 +229,7 @@ struct MainView: View {
         case .connections: EmptyView()
         case .dj: DJView(model:model,player:model.player)
         case .store: StoreView(model:model,preview:model.preview)
+        case .storeCollection(let item):StoreView(model:model,preview:model.preview,initialSelection:item).id(item.kind.rawValue+item.id)
         case .approvals: ApprovalView(model:model)
         case .users: ManagedUsersView(model:model)
         case .person(let uid): PublicProfileView(model:model,owner:uid).id(uid)
@@ -327,7 +348,14 @@ struct MainView: View {
                     .buttonStyle(.plain).foregroundStyle(searchFilter == filter ? colors.accent : colors.muted)
             }
         }
-        SearchResultsPage(model:model,filter:searchFilter,limit:$searchLimit)
+        if let key=globalQuery{
+            GlobalSearchResults(model:model,state:globalSearch,preview:model.preview,query:key,filter:searchFilter,direct:globalDirect,close:{requestedGlobal=nil})
+        }else{
+            SearchResultsPage(model:model,filter:searchFilter,limit:$searchLimit,onGlobal:{
+                guard let scope=model.globalCatalogScope else{return}
+                searchFilter="Todo";searchLimit=SearchWindow.initial;requestedGlobal=GlobalQuery(scope:scope,term:model.search.trimmingCharacters(in:.whitespacesAndNewlines));model.rememberSearch(model.search);searchFocused=false
+            })
+        }
         }
     }
     private var libraryPage: some View {

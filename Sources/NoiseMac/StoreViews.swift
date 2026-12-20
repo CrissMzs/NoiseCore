@@ -5,6 +5,7 @@ import NoiseCore
 struct StoreView:View{
     @ObservedObject var model:AppModel
     @ObservedObject var preview:NativePreview
+    var initialSelection:StoreItem?=nil
     @State private var query=""
     @State private var kind:StoreKind = .track
     @State private var items:[StoreItem]=[]
@@ -26,7 +27,9 @@ struct StoreView:View{
             }else{
                 if let selected{
                     HStack{
-                        IconButton(symbol:"chevron.left",label:"Volver a resultados"){self.selected=nil;search()}
+                        IconButton(symbol:"chevron.left",label:"Volver a resultados"){
+                            if selected==initialSelection{model.back()}else{self.selected=initialSelection;search()}
+                        }
                         StoreArt(url:selected.cover,size:76)
                         VStack(alignment:.leading){Text(selected.title).font(.title2.bold());Text(selected.artist).foregroundStyle(.secondary)}
                     }
@@ -39,14 +42,14 @@ struct StoreView:View{
                 ForEach(items){item in row(item)}
                 if hasNext{Button("Cargar más"){search(more:true)}.buttonStyle(.bordered).disabled(loading)}
             }
-        }.onDisappear{task?.cancel()}
+        }.task(id:initialSelection){if let initialSelection{selected=initialSelection;search()}}.onDisappear{task?.cancel()}
     }
     private func row(_ item:StoreItem)->some View{
         let local=matches[item.id]
         return HStack(spacing:10){
             Button{
                 if item.kind == .track{if let local{model.play(local,in:[local])}else{model.startPreview(item)}}
-                else{selected=item;search()}
+                else if initialSelection != nil{model.navigate(.storeCollection(item))}else{selected=item;search()}
             }label:{
                 ZStack{StoreArt(url:item.cover,size:49)
                     if item.kind == .track && preview.item?.id==item.id{Circle().stroke(.white.opacity(0.25),lineWidth:2);Circle().trim(from:0,to:preview.progress).stroke(.white,style:StrokeStyle(lineWidth:2,lineCap:.round)).rotationEffect(.degrees(-90));Image(systemName:"pause.fill").foregroundStyle(.white)}
@@ -61,7 +64,7 @@ struct StoreView:View{
             }else if item.kind == .track, item.preview != nil{
                 IconButton(symbol:preview.item?.id==item.id ? "stop.circle":"play.circle",label:"Preview"){model.startPreview(item)}
             }else if item.kind != .track{
-                IconButton(symbol:"chevron.right",label:"Abrir"){selected=item;search()}
+                IconButton(symbol:"chevron.right",label:"Abrir"){if initialSelection != nil{model.navigate(.storeCollection(item))}else{selected=item;search()}}
             }
         }.padding(6)
     }

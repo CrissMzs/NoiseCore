@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 import NoiseCore
 
 enum Route: Hashable {
+    case storeCollection(StoreItem)
     case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
     var title: String {
         switch self {
@@ -29,6 +30,7 @@ enum Route: Hashable {
         case .genre:return "Género"
         case .dj:return "Nøise DJ"
         case .store:return "Tienda"
+        case .storeCollection(let item):return item.title
         case .approvals:return "Solicitudes"
         case .person:return "Perfil"
         case .personPlaylist:return "Playlist compartida"
@@ -734,10 +736,15 @@ final class AppModel: ObservableObject {
         do{try store.write(value,name:"store-enabled");storeEnabled=value;if !value{preview.stop(resume:false)}}
         catch{notification="No se pudo guardar el ajuste de tienda."}
     }
+    var globalCatalogIdentity:String?{
+        guard let account,let config,storeEnabled else{return nil}
+        return config.supabaseUrl+"|"+config.workerUrl+"|"+account.id
+    }
+    var globalCatalogScope:String?{online && !offlinePrefs.offlineOnly ? globalCatalogIdentity:nil}
     func storeSearch(kind:StoreKind,query:String,index:Int=0)async throws->StorePageResult{
         guard let client,account != nil,storeEnabled,!offlinePrefs.offlineOnly else{throw NoiseError.noSession}
         let epoch=generation
-        let value=try await client.deezerCatalog(path:"search/"+kind.rawValue,query:query,index:index)
+        let value=try await client.deezerCatalog(path:kind == .track ? "search":"search/"+kind.rawValue,query:query,index:index)
         guard generation==epoch,storeEnabled,!Task.isCancelled else{throw NoiseError.changedAccount}
         return try StorePageResult(raw:value,kind:kind)
     }

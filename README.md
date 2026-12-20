@@ -1,4 +1,4 @@
-# NøiseCore · 0.32.1
+# NøiseCore · 0.33.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.33.0
+
+- Búsqueda global Deezer integrada: activación directa o pregunta cuando no hay coincidencias locales, espera de 550 ms, dos consultas simultáneas, hasta 20 filas por tipo, cancelación por consulta/cuenta y resultados parciales. Navegación de artistas, álbumes y playlists; canciones existentes reproducibles y previews públicas separadas. Spotify y flujos de importación siguen pendientes.
 
 ## Novedades 0.32.1
 
