@@ -22,7 +22,12 @@ public struct DiscoveryGraph:Sendable{
     }
     struct Album:Sendable{var styles:[String:Double]=[:]}
     struct Style:Sendable{var score:Double,raw:Double,best:Double,confidence:Double}
-    struct Audio:Sendable{var score:Double?,strong:Int,year:Double?}
+    struct Audio:Sendable{
+        var score:Double?
+        var strong:Int
+        var year:Double?
+        init(score:Double?,strong:Int,year:Double?){self.score=score;self.strong=strong;self.year=year}
+    }
     struct Candidate:Sendable{var p:Profile,score:Double,musical:Double,affinity:Double,quality:Double}
     public struct Connection:Identifiable,Sendable{
         public var id:String,label:String,track:Track,shared:Int,affinity:Double,genres:[String]
