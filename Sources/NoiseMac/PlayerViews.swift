@@ -180,11 +180,7 @@ struct FullPlayer: View {
                         LyricsPanel(model:model,player:player,colors:colors)
                             .frame(maxWidth:.infinity,maxHeight:.infinity)
                             .padding(.horizontal,16)
-                            .mask{VStack(spacing:0){
-                                LinearGradient(colors:[.clear,.black],startPoint:.top,endPoint:.bottom).frame(height:38)
-                                Rectangle().fill(.black)
-                                LinearGradient(colors:[.black,.clear],startPoint:.top,endPoint:.bottom).frame(height:38)
-                            }}
+
                     }
                     Spacer(minLength:0)
                 }.padding(.horizontal,showLyrics ? 30:12).padding(.bottom,19).frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -218,28 +214,28 @@ struct LyricsPanel: View {
     @ObservedObject var model: AppModel
     @ObservedObject var player: NativePlayer
     var colors: NoiseColors
-    var body: some View {
-        if model.lyricsLoading { ProgressView("Buscando letra…").frame(maxWidth: .infinity, maxHeight: .infinity) }
-        else if let doc = model.lyrics {
-            if doc.instrumental { EmptyMessage(icon: "music.note", title: "Instrumental", detail: "") }
-            else if !doc.lines.isEmpty {
-                let active = doc.activeIndex(at: player.position)
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 18) {
-                            ForEach(doc.lines) { line in
-                                Button { player.seek(line.time) } label: {
-                                    Text(line.text.isEmpty ? "♪" : line.text).font(.system(size: 24, weight: .bold))
-                                        .foregroundStyle(line.id == active ? colors.text : colors.muted.opacity(0.75))
-                                        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                                }.buttonStyle(.plain).id(line.id)
-                            }
-                        }.padding(.vertical, 55).padding(.horizontal, 5)
-                    }.onChange(of: active) { _, new in if let new { withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(new, anchor: .center) } } }
-                    .onAppear { if let active { proxy.scrollTo(active, anchor: .center) } }
+    @State private var confirmDownload=false
+    var body:some View{
+        VStack(alignment:.leading,spacing:8){
+            if let doc=model.lyrics{
+                HStack{
+                    if let source=doc.source{Text(source.label).font(.caption2).foregroundStyle(colors.muted)}
+                    Spacer()
+                    IconButton(symbol:model.lyricsDownloaded ? "checkmark.circle.fill":"arrow.down.circle",label:model.lyricsDownloaded ? "Eliminar letra descargada":"Descargar letra",color:model.lyricsDownloaded ? colors.accent:colors.muted){
+                        confirmDownload=true
+                    }.disabled(!model.lyricsDownloaded && !doc.hasText)
                 }
-            } else { ScrollView { Text(doc.plain).font(.title3).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) } }
-        } else { EmptyMessage(icon: "quote.bubble", title: "Sin letra disponible", detail: "Las letras encontradas se guardan en este dispositivo.") }
+                if doc.instrumental{EmptyMessage(icon:"music.note",title:"Instrumental",detail:"")}
+                else if !doc.lines.isEmpty{SyncedLyricsView(model:model,player:player,colors:colors)}
+                else{ScrollView{Text(doc.plain).font(.title3).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)}}
+            }else if model.lyricsLoading{
+                ProgressView("Buscando letra…").frame(maxWidth:.infinity,maxHeight:.infinity)
+            }else{EmptyMessage(icon:"quote.bubble",title:"Sin letra disponible",detail:"")}
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            .confirmationDialog(model.lyricsDownloaded ? "¿Eliminar letra descargada?":"¿Descargar letra?",isPresented:$confirmDownload,titleVisibility:.visible){
+                Button(model.lyricsDownloaded ? "Eliminar":"Descargar",role:model.lyricsDownloaded ? .destructive:nil){model.toggleDownloadedLyrics()}
+                Button("Cancelar",role:.cancel){}
+            }message:{Text(model.lyricsDownloaded ? "Se eliminará la copia guardada en este dispositivo.":"Podrás consultar esta letra sin conexión.")}
     }
 }
 @MainActor

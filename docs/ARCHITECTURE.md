@@ -126,3 +126,13 @@ El índice local tiene máximo 64 MiB/160 entradas, revalidación diaria y
 fallback estático; se mantiene la calidad si solo se ofrece una versión inferior.
 No se inicia ninguna reproducción de audio extra, y ninguna portada abre el
 player expandido.
+
+
+## Letras 0.11
+Los tiempos de las palabras se leen de Lyricsfile 1.0/1.1 (subconjunto YAML
+seguro), Karalyr estructurado o LRC enriquecido; no se fabrican duraciones.
+Se valida título/créditos/álbum y tolerancia temporal de la PWA. Los coros
+y voces paralelas conservan sus intervalos y el lado original. Los proveedores
+opcionales no bloquean el resultado estándar. Una descarga explícita se
+guarda por cuenta y canción, aparte de la caché de sesión. No hay escrituras
+de letras en R2.

@@ -229,13 +229,25 @@ public actor CloudClient {
         }
         throw NoiseError.conflict
     }
-    public func lyrics(_ track: Track) async throws -> LyricsDocument? {
-        let args = [URLQueryItem(name: "title", value: track.title), URLQueryItem(name: "artist", value: track.artist),
-                    URLQueryItem(name: "album", value: track.album ?? ""), URLQueryItem(name: "duration", value: String(max(1, min(7200, track.duration))))]
-        let result = try await authorized(path: "/lyrics", worker: true, query: args)
-        if let best = LyricsDocument.bestMatch(result.array ?? [], track: track) { return best }
-        let search = try await authorized(path: "/lyrics", worker: true, query: args + [URLQueryItem(name: "search", value: "1")])
-        return LyricsDocument.bestMatch(search.array ?? [], track: track)
+    public func lyrics(_ track:Track,preferences:LyricPreferences=LyricPreferences())async throws->LyricsDocument?{
+        var best:LyricsDocument?,seen=Set<String>()
+        let names=([track.artist]+(track.artists ?? [])).filter{!$0.isEmpty && seen.insert($0.folded).inserted}
+        for search in [false,true]{
+            for name in names.prefix(search ? 2:3){
+                try Task.checkCancellation()
+                var args=[URLQueryItem(name:"title",value:track.title),.init(name:"artist",value:name),.init(name:"album",value:track.album ?? ""),.init(name:"duration",value:String(max(1,min(7200,track.duration))))]
+                if search{args.append(.init(name:"search",value:"1"))}
+                let result:JSONValue
+                do{result=try await authorized(path:"/lyrics",worker:true,query:args)}
+                catch{if let best{return best};throw error}
+                if let doc=LyricsDocument.bestMatch(result.array ?? [result],track:track,preferences:preferences){
+                    if doc.rank(preferences:preferences)>(best?.rank(preferences:preferences) ?? 0){best=doc}
+                    if doc.instrumental || (!doc.lines.isEmpty && (!preferences.preferKanji || doc.japaneseScore==2)){return best}
+                    if !doc.lines.isEmpty{break}
+                }
+            }
+        }
+        return best
     }
 }
 
