@@ -183,6 +183,14 @@ public actor CloudClient {
         let packet=try await authorized(path:"/functions/v1/noise-ai",worker:false,method:"POST",body:.object(["action":.string("generate"),"kind":.string("dj_intent_v6"),"provider":.string(provider.rawValue),"credential":.string(credential),"context":.string(context)]))
         return try DJIntent(strict:packet)
     }
+    public func noiseShare(_ request:ShareRequest,previous:ShareSnapshot?,expectedUID:String)async throws->ShareSnapshot{
+        guard session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        let epoch=generation
+        let data=try await authorized(path:"/rest/v1/rpc/noise_share_v3",worker:false,method:"POST",body:request.body(roster:previous?.roster ?? ""))
+        try Task.checkCancellation()
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        return try ShareSnapshot(data,previous:previous)
+    }
     public func deviceControl(action:String,device:String,args:[String:JSONValue]=[:],expectedUID:String)async throws->DeviceSnapshot{
         guard session?.user.id==expectedUID,UUID(uuidString:device) != nil,["snapshot","claim","publish","heartbeat","takeover","command","ack","release"].contains(action),args.keys.allSatisfy({["p_label","p_state","p_command","p_ack"].contains($0)})else{throw NoiseError.invalidResponse}
         var body=args;body["p_action"] = .string(action);body["p_device"] = .string(device)
@@ -491,11 +499,17 @@ public extension CloudClient {
     /// Private per-user Realtime inbox already used by the web client. The
     /// caller owns retry/backoff and can cancel immediately on navigation.
     func listenInbox(_ receive:@escaping @Sendable(InboxEvent) async -> Void) async throws {
+        try await listenSocialChannel(share:false,receive)
+    }
+    func listenShareSignals(_ receive:@escaping @Sendable(InboxEvent) async -> Void) async throws{
+        try await listenSocialChannel(share:true,receive)
+    }
+    private func listenSocialChannel(share:Bool,_ receive:@escaping @Sendable(InboxEvent)async->Void)async throws{
         guard let uid=session?.user.id else{throw NoiseError.noSession}
         let epoch=generation
         let access=try await token()
         guard epoch==generation else{throw NoiseError.changedAccount}
-        let topic="realtime:noise-k-v1:"+uid
+        let topic=share ? "realtime:noise-social-v1":"realtime:noise-k-v1:"+uid
         let config=URLSessionConfiguration.ephemeral
         config.timeoutIntervalForResource=3600
         let connection=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
@@ -505,7 +519,7 @@ public extension CloudClient {
         socket.resume()
         defer { socket.cancel(with:.goingAway,reason:nil);connection.invalidateAndCancel() }
         try await withTaskCancellationHandler {
-            try await socket.send(.string(PhoenixInbox.join(topic:topic,token:access)))
+            try await socket.send(.string(PhoenixInbox.join(topic:topic,token:access,changes:share ? PhoenixInbox.shareChanges(uid:uid):[])))
             try await withThrowingTaskGroup(of:Void.self) { group in
                 group.addTask {
                     while !Task.isCancelled {
@@ -521,7 +535,9 @@ public extension CloudClient {
                             await watch.setJoined();await receive(.connected)
                         } else if event=="phx_error" || event=="phx_close" {
                             throw NoiseError.unauthorized
-                        } else if event=="broadcast",await watch.joined {
+                        } else if event=="postgres_changes",share,await watch.joined,let table=PhoenixInbox.shareSignal(value,uid:uid){
+                            await receive(.signal(table,.null))
+                        } else if event=="broadcast",!share,await watch.joined {
                             let name=value["payload"]["event"].string ?? ""
                             let body=value["payload"]["payload"]
                             if name=="chat" { await receive(.message(body)) }

@@ -168,6 +168,7 @@ struct TrackRow: View {
             IconButton(symbol: model.isLiked(song) ? "heart.fill" : "heart", label: "Favorito", color: model.isLiked(song) ? model.color : .secondary) { model.toggleFavorite(song) }
             if !song.isLocal,model.account != nil{DownloadStatusButton(model:model,track:song)}
             Menu {
+                if model.share.party != nil,!song.isLocal{Button("Proponer en Nøise Party"){model.share.propose(song)}}
                 Button("Reproducir a continuación") { player.addNext(song) }
                 Button("Añadir a la cola") { player.enqueue(song) }
                 Button("Ver álbum") { model.navigate(.album(song.albumKey)) }

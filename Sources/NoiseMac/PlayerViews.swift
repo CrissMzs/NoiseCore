@@ -70,7 +70,7 @@ struct DesktopPlayerBar: View {
                         Button{model.navigate(.album(song.albumKey))}label:{
                             Text(song.title).font(.system(size:12,weight:.semibold)).lineLimit(1)
                         }.buttonStyle(.plain).help("Ver álbum")
-                        Text(model.remoteDeviceLabel.map{"Escuchando en "+$0} ?? (song.artistLabel+" · "+song.albumLabel)).font(.system(size:10)).foregroundStyle(colors.muted).lineLimit(1)
+                        Text(model.remoteDeviceLabel.map{"Escuchando en "+$0} ?? (model.share.guest && model.share.mode == .single ? "Nøise Share · Escucha en el anfitrión":song.artistLabel+" · "+song.albumLabel)).font(.system(size:10)).foregroundStyle(colors.muted).lineLimit(1)
                     }else{
                         Text("Nøise").font(.system(size:13,weight:.semibold))
                         Text("Elige una canción").font(.caption2).foregroundStyle(colors.muted).lineLimit(1)
@@ -109,6 +109,7 @@ struct DesktopPlayerBar: View {
                     }
                 IconButton(symbol:"globe.americas",label:"Nøise Connections",color:colors.muted){model.navigate(.connections)}
                     .disabled(player.track==nil)
+                if model.account != nil{ShareControlButton(model:model,share:model.share,color:colors.muted)}
                 IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted){model.navigate(.queue)}
                 IconButton(symbol:"person.crop.circle",label:model.account==nil ? "Iniciar sesión":"Perfil y ajustes",color:colors.accent,size:22){model.settings=true}
             }.fixedSize()
@@ -144,13 +145,15 @@ struct FullPlayer: View {
                             let c=Calendar.current.dateComponents([.hour,.minute],from:context.date)
                             Text(String(format:"%02d:%02d",c.hour ?? 0,c.minute ?? 0)).font(.title2.monospacedDigit().bold())
                         }
-                    }else{NoiseMark().frame(width:25,height:24).foregroundStyle(.white.opacity(0.75))}
+                    }else if model.share.active{Text(model.share.party == nil ? "Nøise Share":"Nøise Party").font(.headline)}else{NoiseMark().frame(width:25,height:24).foregroundStyle(.white.opacity(0.75))}
                     Spacer()
+                    if model.account != nil{ShareControlButton(model:model,share:model.share,color:.white)}
                     IconButton(symbol:"car",label:carMode ? "Salir de modo carro":"Modo carro",color:carMode ? colors.accent:.white,size:19){carMode.toggle();if carMode{showLyrics=true}}
                     IconButton(symbol:"quote.bubble",label:showLyrics ? "Ocultar letras":"Mostrar letras",color:showLyrics ? colors.accent:.white.opacity(0.65),size:19){
                         withAnimation(.easeInOut(duration:0.20)){showLyrics.toggle()}
                     }
                 }.padding(.horizontal,15)
+                if model.share.party != nil,!carMode{PartyRibbon(model:model,share:model.share)}
                 HStack(alignment:.center,spacing:showLyrics ? 34:0){
                     Spacer(minLength:0)
                     VStack(alignment:.leading,spacing:12){

@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
@@ -198,6 +199,14 @@ final class AppModel: ObservableObject {
         }
     }
     let player = NativePlayer()
+    let share=ShareCoordinator()
+    private var shareChanges:AnyCancellable?
+    var shareAvailable:Bool{account != nil && !offlinePrefs.offlineOnly && deviceSnapshot != nil && remoteDeviceLabel==nil}
+    func wakeDeviceSnapshot(){deviceLastRead = .distantPast}
+    func enterSharedPlayback(){
+        preview.stop(resume:false);cancelStage();cancelRecommendations();cancelDJWork()
+        if dj.active{dj.active=false;persistDJ()};player.leaveSpecialModesForShare()
+    }
     @Published private(set) var catalog: [Track] = []
     @Published private(set) var local: [Track] = []
     @Published private(set) var journal = LibraryJournal()
@@ -383,7 +392,13 @@ final class AppModel: ObservableObject {
         player.onStarted = { [weak self] song in self?.recordRecent(song);self?.refillRecommendations();self?.prepareNextAudio() }
         player.onNeedRecommendations={[weak self] in self?.refillRecommendations()}
         player.onPlaybackIntent={[weak self] in self?.preview.stop(resume:false)}
-        player.remoteGate={[weak self] type,track,position in self?.gateDevice(type,track:track,position:position) ?? false}
+        share.bind(self)
+        shareChanges=share.objectWillChange.sink{[weak self] _ in self?.objectWillChange.send()}
+        player.onShareStart={[weak self] song,position in self?.share.playerAskedToStart(song,position:position)}
+        player.remoteGate={[weak self] type,track,position in
+            guard let self else{return false}
+            return self.gateDevice(type,track:track,position:position) || self.share.gate(type,track:track,position:position)
+        }
         player.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
             try? self.store.write(snapshot, name: "playback")
@@ -491,7 +506,7 @@ final class AppModel: ObservableObject {
     func signOut() async {
         guard let client else { return }
         do {
-            try await client.signOut()
+            share.rememberAbandon();try await client.signOut()
             resetWork()
             account = nil; catalog = []; recentIDs = []; journal = LibraryJournal(); downloadIDs = []
             store = OfflineStore(root: root.appendingPathComponent("guest"))
@@ -500,6 +515,7 @@ final class AppModel: ObservableObject {
         } catch { notification = error.localizedDescription }
     }
     private func resetWork() {
+        share.stop(markHost:true)
         generation = UUID()
         selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[];searchIndex=MusicSearchIndex([]);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
         homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
@@ -518,7 +534,7 @@ final class AppModel: ObservableObject {
         local = []; folderName = ""
         catalog = []; journal = LibraryJournal(); recentIDs = []; downloadIDs = []
         store = OfflineStore.scoped(root: root, deployment: config, userID: member.id)
-        loadDisk(); syncStatus = "Biblioteca local";pumpDownloads();startDeviceLoop()
+        loadDisk(); syncStatus = "Biblioteca local";pumpDownloads();startDeviceLoop();share.start()
     }
     private func loadDisk() {
         artistPhotos=ArtistPhotoService(store:store)
@@ -734,8 +750,8 @@ final class AppModel: ObservableObject {
         return try StorePageResult(raw:value,kind:kind,context:item)
     }
     func startPreview(_ item:StoreItem){
-        guard storeEnabled,account != nil,!offlinePrefs.offlineOnly,remoteDeviceLabel==nil,item.preview != nil else{notification="Preview no disponible.";return}
-        preview.start(item,main:player,canResume:{[weak self] in self?.account != nil && self?.remoteDeviceLabel==nil && self?.offlinePrefs.offlineOnly==false})
+        guard storeEnabled,account != nil,!offlinePrefs.offlineOnly,remoteDeviceLabel==nil,!share.active,item.preview != nil else{notification="Preview no disponible.";return}
+        preview.start(item,main:player,canResume:{[weak self] in self?.account != nil && self?.remoteDeviceLabel==nil && self?.offlinePrefs.offlineOnly==false && self?.share.active==false})
     }
     private func gateDevice(_ action:String,track:Track?,position:Double)->Bool{
         guard !offlinePrefs.offlineOnly,let snap=deviceSnapshot,snap.active(),snap.session?.device != deviceID else{
@@ -772,7 +788,7 @@ final class AppModel: ObservableObject {
     private func updateDeviceDisplay(now:Date=Date()){
         if let snapshot=deviceSnapshot,let state=snapshot.session,snapshot.active(now:now),state.device != deviceID{
             if remoteDeviceLabel==nil{
-                preview.stop(resume:false);cancelRecommendations();cancelDJWork()
+                share.deviceTakenOver();preview.stop(resume:false);cancelRecommendations();cancelDJWork()
                 if dj.active{dj.active=false;persistDJ()}
             }
             if remoteDeviceLabel != state.label{remoteDeviceLabel=state.label}
@@ -856,6 +872,7 @@ final class AppModel: ObservableObject {
     }
     func currentMoment(now:Date=Date())->MomentSelection{MomentSelection(catalog:discoveryPool,daily:listening.rows,hourly:moments.rows,now:now)}
     func startMoment(){
+        guard !share.active else{notification="Termina Nøise Share para iniciar Moments.";return}
         guard remoteDeviceLabel==nil else{notification="Transfiere la reproducción a este Mac primero.";return}
         flushListening()
         let selection=currentMoment()
@@ -961,12 +978,13 @@ final class AppModel: ObservableObject {
         return tree
     }
     func startFlow(){
+        guard !share.active else{notification="Termina Nøise Share para iniciar Flow.";return}
         guard remoteDeviceLabel==nil else{notification="Transfiere la reproducción a este Mac para iniciar Flow.";return}
         cancelDJWork();if dj.active{dj.active=false;persistDJ()}
         cancelRecommendations();computeRecommendations(startFlow:true)
     }
     func refillRecommendations(){
-        if remoteDeviceLabel != nil{return}
+        if remoteDeviceLabel != nil || share.guest{return}
         if player.djMode{refillDJ();return}
         guard recommendationTask==nil,let _=player.track,!player.shuffle,player.repeatMode == .off,
               player.flowMode || autoplayTuning.enabled,player.queue.count-player.index-1<=5 else{return}
@@ -1083,6 +1101,7 @@ final class AppModel: ObservableObject {
     }
     func submitDJ(_ value:String,continuation:Bool=false,storedIntent:DJIntent?=nil){
         let prompt=String(value.trimmingCharacters(in:.whitespacesAndNewlines).prefix(1000))
+        guard !share.active else{notification="Termina Nøise Share para iniciar DJ.";return}
         guard !prompt.isEmpty,djTask==nil,remoteDeviceLabel==nil else{return}
         flushListening()
         let request=UUID();djEpoch=request
@@ -1243,7 +1262,7 @@ final class AppModel: ObservableObject {
             var updated=downloadQueue;updated.restored()
             if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
         }
-        if changedOffline{if preferences.offlineOnly{stopDeviceLoop();preview.stop(resume:false)}else{startDeviceLoop()};momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
+        if changedOffline{if preferences.offlineOnly{share.stop(markHost:true);stopDeviceLoop();preview.stop(resume:false)}else{startDeviceLoop();share.start()};momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
         pumpDownloads()
     }
     var automaticWanted:[Track]{automaticDownloads.wanted(catalog:catalog,favorites:Set(library.favorites))}

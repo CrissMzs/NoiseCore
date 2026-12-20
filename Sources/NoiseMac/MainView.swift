@@ -22,6 +22,7 @@ struct MainView: View {
                 Rectangle().fill(colors.line).frame(width: 1)
                 VStack(spacing: 0) {
                     DesktopPlayerBar(model:model,player:model.player,colors:colors)
+                    if model.share.party != nil{PartyRibbon(model:model,share:model.share)}
                     Rectangle().fill(colors.line).frame(height:1)
                     if case .chat(let peer, let name) = model.route {
                         ChatPageView(model: model, peer: peer, name: name).id(peer)

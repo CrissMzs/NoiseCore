@@ -20,6 +20,54 @@ final class NativePlayer: ObservableObject {
     var onNeedRecommendations:(()->Void)?
     var onPlaybackIntent:(()->Void)?
     var remoteGate:((String,Track?,Double)->Bool)?
+    private(set) var shareSession=false,shareBarrier=false,shareGuest=false
+    private var partyNext:String?
+    var onShareStart:((Track,Double)->Void)?
+    var shareEntry:String?{track == nil ? nil:listenEntry.uuidString.lowercased()}
+    var shareHasAudio:Bool{flight != nil || (usingPCM && pcm.active) || player.currentItem != nil}
+    func sharePrepared(trackID:String,position target:Double)->Bool{
+        guard track?.id==trackID,!remoteDisplay,!loading,!seeking,flight==nil,error==nil,abs(position-target)<1.5 else{return false}
+        if usingPCM{return pcm.isPrepared}
+        guard let item=player.currentItem,item.status == .readyToPlay else{return false}
+        if currentLocal || item.isPlaybackLikelyToKeepUp{return true}
+        let buffered=item.loadedTimeRanges.map{$0.timeRangeValue}.filter{$0.start.seconds<=position+0.1 && CMTimeRangeGetEnd($0).seconds>=position}.map{CMTimeRangeGetEnd($0).seconds-position}.max() ?? 0
+        return buffered>=min(2,max(0.15,duration-position))
+    }
+    func configureShare(active:Bool,both:Bool,guest:Bool){
+        let changed=shareSession != active || shareBarrier != both
+        shareSession=active;shareBarrier=both;shareGuest=guest
+        if !active{partyNext=nil}
+        if changed{updateLookahead(resetCommitted:true)}
+    }
+    func leaveSpecialModesForShare(){
+        let special=flowMode || djMode || momentsMode
+        flowMode=false;djMode=false;momentsMode=false
+        if special{clearAutomaticUpcoming()}
+    }
+    func prepareShare(_ song:Track,offset:Double,guest:Bool,newEntry:Bool){
+        if guest && (newEntry || track?.id != song.id || remoteDisplay){
+            start([song],at:song.id,play:false,offset:offset);return
+        }
+        if track?.id != song.id{
+            selectShareHost(song,offset:offset,play:false);return
+        }
+        if wantsLocalPlayback{pauseCommand()}
+        if shareHasAudio,abs(position-offset)<0.25{return}
+        if shareHasAudio,flight==nil,!remoteDisplay,player.currentItem != nil{seek(offset)}
+        else{leaveRemoteDisplay();load(song,offset:offset,play:false,continuation:true)}
+    }
+    func selectShareHost(_ song:Track,offset:Double=0,play:Bool){
+        if let at=queue.firstIndex(where:{$0.id==song.id}){index=at;load(song,offset:offset,play:play)}
+        else if track != nil{
+            let at=min(index+1,queue.count);queue.insert(song,at:at);index=at;load(song,offset:offset,play:play)
+        }else{start([song],at:song.id,play:play,offset:offset)}
+    }
+    func insertPartyWinner(_ song:Track){
+        guard !shareGuest,queue.indices.contains(index)else{return}
+        if let next=queue.indices.first(where:{$0>index && queue[$0].id==song.id}){queue.remove(at:next)}
+        queue.insert(song,at:min(index+1,queue.count));partyNext=song.id;automaticIDs.remove(song.id);blockedAutomaticIDs.remove(song.id)
+        updateLookahead(resetCommitted:true);saveSnapshot(force:true)
+    }
     @Published private(set) var remoteDisplay=false
     var wantsLocalPlayback:Bool{wantsPlay && !remoteDisplay}
     var deviceTransport:DeviceTransport{
@@ -165,7 +213,9 @@ final class NativePlayer: ObservableObject {
         let epoch = UUID(); generation = epoch
         clearItem()
         track = song; position = max(0, offset); duration = song.duration
-        wantsPlay = play; loading = true; error = nil; started = false
+        let heldForShare=shareBarrier && play && !continuation
+        wantsPlay = play && !heldForShare; loading = true; error = nil; started = false
+        if heldForShare{onShareStart?(song,position)}
         saveSnapshot(force: true)
         flight = Task { [weak self] in
             guard let self, let resolve = self.resolve else { return }
@@ -215,8 +265,10 @@ final class NativePlayer: ObservableObject {
                     }
                 }
                 if offset > 0 {
+                    seeking=true
                     await player.seek(to: CMTime(seconds: offset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
                     guard generation == epoch else { return }
+                    seeking=false
                 }
                 if wantsPlay { player.play() } else { loading = false }
                 publishNowPlaying()
@@ -280,6 +332,13 @@ final class NativePlayer: ObservableObject {
     private func advance(automatic: Bool) {
         guard !queue.isEmpty else { return }
         if automatic{onListenBoundary?(.ended)}
+        if shareGuest{
+            wantsPlay=false;player.pause();if usingPCM{pcm.stop();usingPCM=false}
+            loading=false;playing=false;publishNowPlaying();return
+        }
+        if let forced=partyNext,index+1<queue.count,queue[index+1].id==forced{
+            partyNext=nil;waitingContinuation=false;index+=1;load(queue[index]);return
+        }
         if repeatMode == .one, automatic {load(queue[index]);return}
         if shuffle, queue.count > 1 {
             let candidates = queue.indices.filter { $0 != index }
@@ -314,7 +373,7 @@ final class NativePlayer: ObservableObject {
     /// Do not restart or seek an active song when a speculative transfer finishes.
     func refreshPreparedAudio(){updateLookahead(resetCommitted:false)}
     var speculativeNext:Track?{
-        guard wantsLocalPlayback,playing,!loading,!shuffle,repeatMode != .one,queue.indices.contains(index) else{return nil}
+        guard !shareBarrier,wantsLocalPlayback,playing,!loading,!shuffle,repeatMode != .one,queue.indices.contains(index) else{return nil}
         // A remote item must have a substantial buffer before competing for bandwidth.
         if !usingPCM{
             guard let item=player.currentItem,item.isPlaybackLikelyToKeepUp else{return nil}
@@ -336,6 +395,7 @@ final class NativePlayer: ObservableObject {
         if changed {
             if audibleSegment != nil {onListenBoundary?(.switchTrack);listenEntry=UUID()}
             audibleSegment=value.segment;index=value.index;track=queue[index];started=false
+            if track?.id==partyNext{partyNext=nil}
         }
         self.position=value.seconds;self.duration=value.duration;self.playing=playing;self.loading=loading && wantsPlay
         if playing,!started,let track{started=true;onStarted?(track)}
@@ -349,6 +409,7 @@ final class NativePlayer: ObservableObject {
             load(track,offset:position,play:wantsPlay,continuation:true);return
         }
         guard !pcm.hasCommittedNext else{return}
+        if shareBarrier{pcm.setNext(url:nil,index:nil,plan:nil);return}
         // Avoid choosing an arbitrary shuffle successor ahead of its actual
         // automatic advance; deterministic sequential and repeat modes only.
         let next:Int?
@@ -360,7 +421,7 @@ final class NativePlayer: ObservableObject {
         guard let next else{pcm.setNext(url:nil,index:nil,plan:nil);return}
         let p=audioPreferences.normalized
         var plan:MixPlan?
-        if next != index,let originPlaylist {plan=mixPlanProvider?(originPlaylist,queue,index,next)}
+        if !shareSession,next != index,let originPlaylist {plan=mixPlanProvider?(originPlaylist,queue,index,next)}
         if plan==nil,p.crossfade>0,next != index {
             var m=MixPlan();m.duration=p.crossfade;plan=m
         }
@@ -368,12 +429,13 @@ final class NativePlayer: ObservableObject {
         pcm.setNext(url:localURL?(queue[next]),index:next,plan:plan)
     }
     func addNext(_ song: Track) {
+        if shareGuest,remoteGate?("enqueue",song,0)==true{return}
         if track == nil { start([song], at: song.id); return }
         queue.insert(song, at: min(index + 1, queue.count)); updateLookahead(resetCommitted:true);saveSnapshot(force: true)
     }
     func enqueue(_ song: Track) { if remoteGate?("enqueue",song,0)==true{return};if track == nil { start([song], at: song.id) } else { queue.append(song); updateLookahead(resetCommitted:true);saveSnapshot(force: true) } }
     func remove(at offset: Int) {
-        guard queue.indices.contains(offset), offset != index else { return }
+        guard !shareGuest,queue.indices.contains(offset), offset != index else { return }
         let removed=queue[offset];if automaticIDs.contains(removed.id){blockedAutomaticIDs.insert(removed.id);automaticIDs.remove(removed.id)}
         queue.remove(at: offset); if offset < index { index -= 1; if usingPCM,let track{load(track,offset:position,play:wantsPlay,continuation:true); return} };updateLookahead(resetCommitted:true);saveSnapshot(force:true);onNeedRecommendations?()
     }
@@ -381,7 +443,7 @@ final class NativePlayer: ObservableObject {
     func stop() {
         onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
-        remoteDisplay=false;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
+        remoteDisplay=false;partyNext=nil;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
     private func setupRemoteCommands() {

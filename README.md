@@ -1,4 +1,4 @@
-# NøiseCore · 0.31.1
+# NøiseCore · 0.32.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.32.0
+
+- Nøise Share y Party nativos: invitaciones, modo anfitrión o ambos, barrera de preparación y comienzo por generación/reloj del servidor, comandos remotos, señal Realtime privada e integración con el transporte. Propuestas, un voto por usuario y ganador siguiente mediante el RPC existente. La prueba de sincronía con dos cuentas y audio físico sigue pendiente.
 
 ## Novedades 0.31.1
 

@@ -39,6 +39,28 @@ final class CloudContractTests: XCTestCase {
         return .object(["access_token": .string("header."+data+".signature"), "refresh_token": .string("test-refresh"),
                         "expires_at": .number(Date().timeIntervalSince1970+3600), "user": .object(["id": .string(uid), "email": .string("test@example.invalid")])])
     }
+    func testShareExistingAuthenticatedRPC()async throws{
+        let uid=uid,auth=try authFixture(),vault=TestVault()
+        FixtureProtocol.handler={req in
+            switch req.url?.path{
+            case "/auth/v1/token":return (200,auth)
+            case "/me":return (200,.object(["id":.string(uid)]))
+            case "/rest/v1/rpc/noise_share_v3":
+                XCTAssertEqual(req.httpMethod,"POST")
+                XCTAssertEqual(req.value(forHTTPHeaderField:"apikey"),"sb_publishable_fake")
+                XCTAssertNotNil(req.value(forHTTPHeaderField:"Authorization"))
+                return (200,.object(["room":.null,"server_ms":.number(10),"roster":.string("v"),"invites":.array([])]))
+            default:throw NoiseError.invalidResponse
+            }
+        }
+        defer{FixtureProtocol.handler=nil}
+        let cloud=try CloudClient(config:deployment,vault:vault,network:session())
+        _=try await cloud.signIn(email:"test@example.invalid",password:"fake")
+        let result=try await cloud.noiseShare(.init(.snapshot),previous:nil,expectedUID:uid)
+        XCTAssertNil(result.room);XCTAssertEqual(result.roster,"v")
+        do{_=try await cloud.noiseShare(.init(.snapshot),previous:nil,expectedUID:UUID().uuidString);XCTFail("Debe rechazar otra cuenta")}
+        catch{if case NoiseError.changedAccount=error{}else{XCTFail("Error inesperado: \(error)")}}
+    }
     func testLoginRequiresMembershipAndOnlyThenPersists() async throws {
         let vault = TestVault(), auth = try authFixture(), uid = uid
         let cloud = try CloudClient(config: deployment, vault: vault, network: session())

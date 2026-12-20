@@ -13,7 +13,7 @@ struct NoiseMacApp: App {
                 .preferredColorScheme(model.theme == .light ? .light : model.theme == .system ? nil : .dark)
                 .tint(model.color)
                 .task { await model.startup() }
-                .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in model.flushListening()}
+                .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in model.share.rememberAbandon();model.flushListening()}
         }
         .defaultSize(width: 1180, height: 780)
         .commands {

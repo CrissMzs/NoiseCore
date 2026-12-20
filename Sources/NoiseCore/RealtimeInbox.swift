@@ -18,12 +18,21 @@ enum PhoenixInbox {
         let value=JSONValue.object(["topic":.string(topic),"event":.string(event),"payload":payload,"ref":.string(ref),"join_ref":joinRef.map(JSONValue.string) ?? .null])
         return String(decoding:try JSONEncoder().encode(value),as:UTF8.self)
     }
-    static func join(topic:String,token:String) throws -> String {
+    static func join(topic:String,token:String,changes:[JSONValue]=[]) throws -> String {
         try frame(topic:topic,event:"phx_join",payload:.object([
             "config":.object(["private":.bool(true),"broadcast":.object(["ack":.bool(false),"self":.bool(false)]),
-                               "presence":.object(["enabled":.bool(false)]),"postgres_changes":.array([])]),
+                               "presence":.object(["enabled":.bool(false)]),"postgres_changes":.array(changes)]),
             "access_token":.string(token)
         ]),ref:"1",joinRef:"1")
+    }
+    static func shareChanges(uid:String)->[JSONValue]{
+        ["noise_share_signals","noise_device_signals"].map{table in .object(["event":.string("*"),"schema":.string("public"),"table":.string(table),"filter":.string("user_id=eq."+uid)])}
+    }
+    static func shareSignal(_ raw:JSONValue,uid:String)->String?{
+        let d=raw["payload"]["data"]
+        guard let table=d["table"].string,["noise_share_signals","noise_device_signals"].contains(table),
+              d["schema"].string=="public",let type=d["type"].string,["INSERT","UPDATE"].contains(type),d["record"]["user_id"].string==uid else{return nil}
+        return table
     }
     static func parse(_ message:URLSessionWebSocketTask.Message) throws -> JSONValue {
         let data:Data

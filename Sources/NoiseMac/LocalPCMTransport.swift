@@ -45,6 +45,7 @@ final class LocalPCMTransport {
     private var eqState=EqualizerState()
     private var level:Float=0.9
     var active:Bool{source != nil || engine != nil}
+    var isPrepared:Bool{ready && active && !failed}
     var playing:Bool{wantsPlay && ready && node?.isPlaying==true}
     var hasCommittedNext:Bool {
         guard let source,let audibleSegment else{return false}
