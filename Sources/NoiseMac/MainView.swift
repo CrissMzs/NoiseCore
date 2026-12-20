@@ -145,10 +145,12 @@ struct MainView: View {
         case .album(let key):
             let rows = model.album(key)
             detailHeader(rows.first?.albumLabel ?? "Álbum", subtitle: rows.first?.albumArtist ?? rows.first?.artistLabel ?? "", rows: rows,animated:true)
+            if !rows.isEmpty{NoiseDataPanel(model:model,subject:.init(kind:.album,id:key,tracks:rows))}
             TrackList(model: model, tracks: rows, numbered: true)
         case .artist(let key):
             let rows = model.artist(key)
             detailHeader(rows.first?.artistLabel ?? "Artista", subtitle: "\(rows.count) canciones", rows: rows)
+            if !rows.isEmpty{NoiseDataPanel(model:model,subject:.init(kind:.artist,id:key,tracks:rows))}
             let albums = albumGroups(rows)
             if !albums.isEmpty { SectionTitle(title: "Álbumes"); albumCards(albums) }
             SectionTitle(title: "Canciones"); TrackList(model: model, tracks: rows)

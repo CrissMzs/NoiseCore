@@ -616,6 +616,37 @@ final class AppModel: ObservableObject {
         do{try store.write(value,name:"dj-preferences");djPreferences=value;refreshDJCredential()}
         catch{notification="No se pudieron guardar los ajustes de IA."}
     }
+    func cachedNoiseData(_ subject:NoiseDataSubject)->NoiseDataResult?{try? store.read(NoiseDataResult.self,name:subject.key)}
+    func requestNoiseData(_ subject:NoiseDataSubject,question:String?=nil,previous:NoiseDataResult?=nil,onText:@escaping @Sendable(String)async->Void)async throws->NoiseDataResult{
+        guard let client,let sealed=try djVault(djPreferences.provider)?.read(),!offlinePrefs.offlineOnly else{throw NoiseError.invalidConfiguration("Conecta una API key en Ajustes > Servicios y activa internet.")}
+        let provider=djPreferences.provider,epoch=generation,currentStore=store
+        let context:String,kind:String
+        if let question,let previous{
+            context=try subject.followup(description:previous.text,question:question);kind="song_followup"
+        }else{context=subject.context;kind=subject.kind.relay}
+        for attempt in 1...3{
+            do{
+                let raw=try await client.generateNoiseData(provider:provider,credential:sealed,kind:kind,context:context,onText:onText)
+                guard generation==epoch,provider==djPreferences.provider,!Task.isCancelled,!offlinePrefs.offlineOnly else{throw NoiseError.changedAccount}
+                if question != nil{
+                    guard raw.count<=500,raw.split(whereSeparator:{$0.isWhitespace}).count<=55 else{throw NoiseError.invalidResponse}
+                    return NoiseDataResult(text:raw,questions:[],provider:provider)
+                }
+                let result=try NoiseDataResult(text:raw,kind:subject.kind,provider:provider)
+                try currentStore.write(result,name:subject.key)
+                return result
+            }catch{
+                if Task.isCancelled{throw CancellationError()}
+                guard generation==epoch,provider==djPreferences.provider,!offlinePrefs.offlineOnly else{throw NoiseError.changedAccount}
+                if attempt==3{throw error}
+                if let e=error as? NoiseError{
+                    guard case .remote(let code)=e,code>=500 else{throw error}
+                }
+                try await Task.sleep(for:.seconds(attempt==1 ? 3:7))
+            }
+        }
+        throw NoiseError.invalidResponse
+    }
     func sealDJKey(_ key:String)async throws{
         guard let client,let vault=djVault(djPreferences.provider),!offlinePrefs.offlineOnly else{throw NoiseError.noSession}
         let epoch=generation,provider=djPreferences.provider

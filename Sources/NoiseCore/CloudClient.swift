@@ -143,6 +143,36 @@ public actor CloudClient {
         guard let credential=value["credential"].string,!credential.isEmpty,credential.count<=32000 else{throw NoiseError.invalidResponse}
         return credential
     }
+    public func generateNoiseData(provider:DJProvider,credential:String,kind:String,context:String,onText:@Sendable(String)async->Void)async throws->String{
+        guard ["song_v2","artist","album","song_followup"].contains(kind),context.utf8.count<=16384,!credential.isEmpty else{throw NoiseError.invalidResponse}
+        let epoch=generation
+        let body:JSONValue = .object(["action":.string("generate"),"kind":.string(kind),"context":.string(context),"provider":.string(provider.rawValue),"credential":.string(credential)])
+        func request(_ jwt:String)throws->URLRequest{
+            var r=URLRequest(url:try config.url("/functions/v1/noise-ai",worker:false));r.httpMethod="POST";r.timeoutInterval=65
+            r.setValue("application/json",forHTTPHeaderField:"Content-Type");r.setValue("text/event-stream",forHTTPHeaderField:"Accept")
+            r.setValue(config.supabaseKey,forHTTPHeaderField:"apikey");r.setValue("Bearer "+jwt,forHTTPHeaderField:"Authorization")
+            r.httpBody=try JSONEncoder().encode(body);return r
+        }
+        let jwt=try await token()
+        var (bytes,response)=try await network.bytes(for:request(jwt))
+        if (response as? HTTPURLResponse)?.statusCode==401{
+            let renewed=try await token(rejected:jwt)
+            guard generation==epoch else{throw NoiseError.changedAccount}
+            (bytes,response)=try await network.bytes(for:request(renewed))
+        }
+        guard let http=response as? HTTPURLResponse else{throw NoiseError.invalidResponse}
+        guard (200..<300).contains(http.statusCode)else{throw NoiseError.remote(http.statusCode)}
+        var stream=NoiseDataStream(),last=Date.distantPast
+        for try await line in bytes.lines{
+            try Task.checkCancellation()
+            guard generation==epoch else{throw NoiseError.changedAccount}
+            try stream.ingest(line)
+            if Date().timeIntervalSince(last)>0.06{
+                last=Date();await onText(stream.text)
+            }
+        }
+        let text=try stream.result();await onText(text);return text
+    }
     public func djIntent(provider:DJProvider,credential:String,prompt:String,previous:DJIntent?,previousPrompt:String)async throws->DJIntent{
         let latest=String(prompt.prefix(1000))
         var context=latest

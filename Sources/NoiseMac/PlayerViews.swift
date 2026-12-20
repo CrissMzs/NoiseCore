@@ -187,9 +187,13 @@ struct FullPlayer: View {
                         if let error=player.error{Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)}
                     }.padding(player.momentsMode ? 14:0).background{if player.momentsMode{RoundedRectangle(cornerRadius:22).fill(.ultraThinMaterial)}}.frame(width:panelWidth)
                     if showLyrics{
-                        LyricsPanel(model:model,player:player,colors:colors)
-                            .frame(maxWidth:.infinity,maxHeight:.infinity)
-                            .padding(.horizontal,16)
+                        VStack(spacing:8){
+                            LyricsPanel(model:model,player:player,colors:colors)
+                                .frame(maxWidth:.infinity,maxHeight:.infinity)
+                            if !carMode,let track=player.track,!track.isLocal{
+                                NoiseDataPanel(model:model,subject:.init(kind:.song,id:track.id,tracks:[track]),compact:true)
+                            }
+                        }.frame(maxWidth:.infinity,maxHeight:.infinity).padding(.horizontal,16)
 
                     }
                     Spacer(minLength:0)
