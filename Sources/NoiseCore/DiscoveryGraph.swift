@@ -458,7 +458,13 @@ public struct DiscoveryGraph:Sendable{
         func rank(_ p:Profile)->Double{
             (radioStyle(root,p)?.score ?? 0.55)*2+(p.main==key ? 0.65:0)+model.dna.explain(p.track).total*0.18+popularity(p)
         }
-        let primary=own.filter(compatible).map{($0,rank($0))}.sorted{a,b in a.1==b.1 ? a.0.id<b.0.id:a.1>b.1}.map{$0.0.track}
+        var rankedOwn:[(profile:Profile,score:Double)]=[]
+        for p in own where compatible(p){rankedOwn.append((p,rank(p)))}
+        rankedOwn.sort{a,b in
+            if a.score != b.score{return a.score>b.score}
+            return a.profile.id<b.profile.id
+        }
+        let primary:[Track]=rankedOwn.map{$0.profile.track}
         let blocked=Set(rows.values.filter{$0.names.contains(key) || !compatible($0)}.map(\.id))
         let ranked=autoplay(anchor:root.track,stats:stats,favorites:favorites,recent:[],playlists:[],blocked:blocked,limit:cap,random:random)
         let genericRap=rootScene=="hip-hop" && radioProfile(root).0.allSatisfy{$0=="hip hop"}
@@ -472,9 +478,11 @@ public struct DiscoveryGraph:Sendable{
                 (radioProfile(p).0.contains{$0 != "hip hop"} && (style?.score ?? 0)>=0.85)
             if strong{return true};broadCount+=1;return broadCount<=16
         }
-        var a=Array(primary.prefix(Int(ceil(Double(cap)*0.7)))),b=Array(secondary.prefix(max(0,cap-a.count)))
+        var a:[Track]=Array(primary.prefix(Int(ceil(Double(cap)*0.7))))
+        var b:[Track]=Array(secondary.prefix(max(0,cap-a.count)))
         var used=Set((a+b).map(\.id))
-        for track in primary+secondary where used.count<cap && used.insert(track.id).inserted{
+        let all:[Track]=primary+secondary
+        for track in all where used.count<cap && used.insert(track.id).inserted{
             if Self.creditedArtists(track).contains(key){a.append(track)}else{b.append(track)}
         }
         var result:[Track]=[]
