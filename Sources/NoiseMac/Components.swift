@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AppKit
 import NoiseCore
 
@@ -33,6 +34,30 @@ struct NoiseMark: View {
         }.accessibilityHidden(true)
     }
 }
+/// The PWA's active-song mark animates only for the current playing track.
+@MainActor
+struct PlayingNoiseMark: View {
+    let playing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        if playing && !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1.0/24.0)) { context in
+                GeometryReader { g in
+                    let time=context.date.timeIntervalSinceReferenceDate
+                    HStack(spacing:g.size.width*0.052) {
+                        ForEach(0..<5,id:\.self) { i in
+                            let envelope=[0.55,0.78,1.0,0.78,0.55][i]
+                            let wave=0.48+0.46*(0.5+0.5*sin(time*7.0+Double(i)*1.7))
+                            Capsule().frame(width:g.size.width*0.085,height:g.size.height*CGFloat(envelope*wave))
+                        }
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                }
+            }
+        } else {
+            NoiseMark()
+        }
+    }
+}
 @MainActor
 struct ArtistPortrait:View{
     @ObservedObject var model:AppModel
@@ -64,25 +89,31 @@ struct SongArt: View {
     var radius: CGFloat = 10
     var personalCover:String?=nil
     @State private var image: NSImage?
-    private var taskKey:String{
+    @State private var loadedKey: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var artworkKey:String{
         let account=model.account?.id ?? "local"
         let trackID=track?.id ?? ""
         let key=track?.coverKey ?? ""
         let cover=personalCover ?? ""
-        let offline=personalCover == nil ? "" : String(model.offlinePrefs.offlineOnly)
-        return [account,trackID,key,cover,offline].joined(separator:"|")
+        return [account,trackID,key,cover].joined(separator:"|")
     }
+    private var taskKey:String{artworkKey+"|"+String(model.offlinePrefs.offlineOnly)}
     private func loadImage()async{
-        image=nil
-        if let personalCover,let art=await model.personalArtwork(personalCover){
-            if !Task.isCancelled{image=art};return
+        let key=artworkKey
+        if loadedKey != key { image=nil;loadedKey=nil }
+        var result:NSImage?
+        if let personalCover{result=await model.personalArtwork(personalCover)}
+        if result == nil,let track{result=await model.artwork(track)}
+        guard !Task.isCancelled,artworkKey==key else{return}
+        if let result{
+            withAnimation(reduceMotion ? nil:.easeOut(duration:0.20)){image=result;loadedKey=key}
         }
-        if let track{let result=await model.artwork(track);if !Task.isCancelled{image=result}}
     }
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: radius).fill(LinearGradient(colors: [model.color.opacity(0.38), model.color.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            if let image { GeometryReader { g in Image(nsImage: image).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped() } }
+            if loadedKey == artworkKey, let image { GeometryReader { g in Image(nsImage: image).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped() }.transition(.opacity) }
             else { NoiseMark().padding(15).foregroundStyle(model.color.opacity(0.62)) }
         }
         .clipShape(RoundedRectangle(cornerRadius: radius))
@@ -128,12 +159,14 @@ func durationLabel(_ time: Double) -> String {
 @MainActor
 struct TrackRow: View {
     @ObservedObject var model: AppModel
-    @ObservedObject var player: NativePlayer
+    let player: NativePlayer
     var song: Track
     var context: [Track]
     var showNumber: Bool = false
     var removableFrom: String? = nil
     @State private var hover = false
+    @State private var playbackState=0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         HStack(spacing: 11) {
             Button {
@@ -143,9 +176,9 @@ struct TrackRow: View {
                     if showNumber { Text(song.trackNumber.map { String($0) } ?? "—").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 23) }
                     ZStack {
                         SongArt(model: model, track: song, radius: 8).frame(width: 45, height: 45)
-                        if player.track?.id == song.id {
+                        if playbackState != 0 {
                             RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.38))
-                            NoiseMark().padding(9).foregroundStyle(.white)
+                            PlayingNoiseMark(playing:playbackState == 2).padding(9).foregroundStyle(.white)
                         } else if hover { Image(systemName: "play.fill").foregroundStyle(.white).shadow(radius: 4) }
                     }.frame(width: 45, height: 45)
                     VStack(alignment: .leading, spacing: 4) {
@@ -186,8 +219,13 @@ struct TrackRow: View {
             } label: { Image(systemName: "ellipsis").frame(width: 22, height: 32) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Opciones")
         }.padding(.horizontal, 8).padding(.vertical, 6)
-            .background(hover || player.track?.id == song.id ? model.color.opacity(0.085) : .clear, in: RoundedRectangle(cornerRadius: 9))
-            .onHover { hover = $0 }
+            .background(hover || playbackState != 0 ? model.color.opacity(0.085) : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .onHover { value in withAnimation(reduceMotion ? nil:.easeOut(duration:0.12)){hover=value} }
+            .onReceive(player.$track.combineLatest(player.$playing)
+                .map { state in state.0?.id == song.id ? (state.1 ? 2:1):0 }
+                .removeDuplicates()) { state in
+                    if playbackState != state {playbackState=state}
+                }
     }
 }
 @MainActor

@@ -1,4 +1,4 @@
-# NøiseCore · 0.35.0
+# NøiseCore · 0.36.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,13 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.36.0
+
+- Almacenamiento sin cuenta: se recuerda la carpeta elegida, metadatos y portadas extraídas en caché; se recuperan las canciones cuyos archivos siguen disponibles y se restaura la cola sin tener que elegir la carpeta de nuevo. Desvincular elimina el índice local sin borrar los audios.
+- El modo sin conexión explícito evita iniciar sincronizaciones de catálogo, biblioteca y estadísticas, cancela las que están en curso y retoma la sincronización al desactivarlo. Las portadas locales y descargadas se consultan primero.
+- Indicador Nøise animado de la canción activa, estático cuando se pausa o se solicita reducir movimiento. Las filas solo reciben cambios de identidad/estado, no las actualizaciones del reloj; transiciones de selección y portada con respeto a accesibilidad. Las portadas animadas llenan la máscara y no muestran vídeo de otro álbum.
+- QA de interfaz, audio y almacenamiento en hardware real pendiente.
 
 ## Novedades 0.35.0
 

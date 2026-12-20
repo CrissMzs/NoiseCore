@@ -13,27 +13,28 @@ struct MotionCover:View{
     var visible=true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var url:URL?
+    @State private var mediaIdentity:String?
     private var allowed:Bool{visible && !reduceMotion && model.animatedArtworkEnabled && track?.isLocal==false}
-    private var identity:String{
-        "\(model.account?.id ?? "guest")|\(track?.albumKey ?? "")|\(allowed)|\(model.offlinePrefs.offlineOnly)"
-    }
+    private var albumIdentity:String{"\(model.account?.id ?? "guest")|\(track?.albumKey ?? "")"}
+    private var identity:String{"\(albumIdentity)|\(allowed)|\(model.offlinePrefs.offlineOnly)"}
     var body:some View{
         ZStack{
             SongArt(model:model,track:track,radius:radius)
-            if allowed,let url{
+            if allowed,mediaIdentity==albumIdentity,let url{
                 NativeMotionVideo(url:url).allowsHitTesting(false).accessibilityHidden(true)
                     .transition(.opacity)
             }
         }.clipShape(RoundedRectangle(cornerRadius:radius))
             .aspectRatio(1,contentMode:.fit)
             .task(id:identity){
-                url=nil
-                guard allowed,let track else{return}
+                let key=albumIdentity
+                if mediaIdentity != key {url=nil;mediaIdentity=nil}
+                guard allowed,let track else{url=nil;return}
                 if let cached=await model.cachedMotionCover(track),!Task.isCancelled{
-                    withAnimation(.easeInOut(duration:0.25)){url=cached}
+                    withAnimation(.easeInOut(duration:0.25)){url=cached;mediaIdentity=key}
                 }
                 if let fresh=await model.refreshMotionCover(track),!Task.isCancelled,fresh != url{
-                    withAnimation(.easeInOut(duration:0.30)){url=fresh}
+                    withAnimation(.easeInOut(duration:0.30)){url=fresh;mediaIdentity=key}
                 }
             }
     }
@@ -53,10 +54,10 @@ private final class MotionVideoView:NSView{
     private var media:URL?
     override init(frame:NSRect){
         super.init(frame:frame)
-        wantsLayer=true;layer=videoLayer;videoLayer.videoGravity = .resizeAspect
+        wantsLayer=true;layer=videoLayer;videoLayer.videoGravity = .resizeAspectFill
         videoLayer.backgroundColor=NSColor.clear.cgColor
     }
-    required init?(coder:NSCoder){super.init(coder:coder);wantsLayer=true;layer=videoLayer;videoLayer.videoGravity = .resizeAspect}
+    required init?(coder:NSCoder){super.init(coder:coder);wantsLayer=true;layer=videoLayer;videoLayer.videoGravity = .resizeAspectFill}
     func setMedia(_ url:URL){
         guard media != url else{return}
         stop();media=url

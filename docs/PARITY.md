@@ -5,7 +5,7 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 
 | Área | Estado | Observaciones |
 |---|---|---|
-| Shell de escritorio y logo | Implementado | SwiftUI, navegación lateral y controles arriba; diseño Nøise. Comparación visual en Mac pendiente. |
+| Shell de escritorio y logo | Implementado | SwiftUI, navegación lateral y controles arriba; diseño Nøise. 0.36 indicador de canción activa y animaciones acotadas de portada/selección. Comparación visual en Mac pendiente. |
 | Cuenta | Implementado | Email + contraseña, /me, Keychain, renovación, credenciales importables. |
 | Catálogo R2 | Implementado | Paginación 100, metadatos y género, deduplicación, caché. |
 | Bibliotecas | Implementado parcial | Favoritos, playlist crear/editar/borrar/añadir/quitar/privacidad, orden de uso y fijación (hasta cuatro). |
@@ -15,8 +15,8 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Reproductor básico | Implementado | AVPlayer, URL firmada, archivo local primero, controles macOS, seek, cola persistente. Expansión exclusiva por botón a la derecha de Siguiente. |
 | Audio preciso | Parcial | AVAudioEngine, reloj común PCM, crossfade/gapless y EQ para archivos locales y descargados. 0.32.1 normalización RMS adaptativa local/PCM con los parámetros de la PWA, sin alterar el reloj de mezcla. Falta procesamiento de streaming, Nøise K y QA de audio físico. |
 | Mix Mode | Parcial | Modelo de marcas y curvas, editor nativo, persistencia por pareja, formas de onda y previsualización PCM local; transporte PCM conectado a la cola local; falta precarga remota y QA 1:1. |
-| Descargas | Parcial | Archivo completo, manifiesto, cola persistente, pausa, reintentos, calidad, descarga manual de colección y modo offline. 0.28: auto-descarga por favoritas, álbum, artista y catálogo, cola gradual y reglas locales. Falta reanudación por rangos, almacenamiento global y QA. |
-| Local sin cuenta | Implementado | Selección de carpeta, extracción de metadatos y portada. |
+| Descargas | Parcial | Archivo completo, manifiesto, cola persistente, pausa, reintentos, calidad, descarga manual de colección y modo offline. 0.28: auto-descarga por favoritas, álbum, artista y catálogo, cola gradual y reglas locales. 0.36: sincronizaciones suspendidas en offline explícito y reanudadas al salir. Falta reanudación por rangos, almacenamiento global y QA. |
+| Local sin cuenta | Implementado | Selección de carpeta, extracción de metadatos y portada; 0.36 índice persistente, recuperación de archivos disponibles y cola, caché local de arte, desvinculación. QA de permisos/volúmenes externos pendiente. |
 | Letras | Parcial | LRC, caché local, búsqueda Worker, scroll por tiempo, vista panorámica y popover independiente. Palabra por palabra, Kanji, roles y descarga local. Falta compartir, timeline con letras, ondas y QA. |
 | Portada animada | Parcial | Proveedor de la PWA, validación y descarga fMP4 video-only, AVPlayerLooper, ajustes y caché acotada. Falta QA del proveedor, transición durante Mix Mode y otras vistas (Car Mode). |
 | Nøise Moments / Connections / Universe | Parcial | 0.13 mapa Connections/Universe conectado al catálogo; 0.16 Moments conectado y modo carro inicial; 0.21 retratos compartidos /artist-photo y revisión en perfil cada día; galería, índice, animaciones y gestos completos pendientes. |

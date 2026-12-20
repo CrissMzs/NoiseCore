@@ -5,6 +5,7 @@ import NoiseCore
 struct MainView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var playlistName = ""
     @State private var editingPlaylist: String?
     @State private var playlistEditor = false
@@ -58,7 +59,7 @@ struct MainView: View {
             }
         }
         .overlay(alignment:.topTrailing){PreviewToast(preview:model.preview).padding(.top,88).padding(.trailing,18)}
-        .animation(.easeInOut(duration:0.20),value:model.expandedPlayer)
+        .animation(reduceMotion ? nil:.easeInOut(duration:0.20),value:model.expandedPlayer)
         .foregroundStyle(colors.text)
         .background(colors.background)
         .sheet(isPresented: $model.settings) { SettingsView(model: model) }
@@ -142,7 +143,7 @@ struct MainView: View {
                 Circle().fill(model.online ? Color.green : colors.muted).frame(width: 7, height: 7)
                 Text(model.syncStatus).font(.system(size: 11)).lineLimit(1).foregroundStyle(colors.muted)
                 Spacer(minLength: 0)
-                IconButton(symbol: "arrow.clockwise", label: "Sincronizar") { model.refresh() }.disabled(model.account == nil || model.busy)
+                IconButton(symbol: "arrow.clockwise", label: "Sincronizar") { model.refresh() }.disabled(model.account == nil || model.busy || model.offlinePrefs.offlineOnly)
             }.padding(.horizontal, 9)
         }.padding(.horizontal, 14).padding(.bottom, 10).frame(width: 218).background(colors.panel)
     }
@@ -159,6 +160,7 @@ struct MainView: View {
                 .foregroundStyle(model.route == route ? colors.accent : colors.muted)
                 .background(model.route == route ? colors.selected : .clear, in: RoundedRectangle(cornerRadius: 10))
         }.buttonStyle(.plain)
+            .animation(reduceMotion ? nil:.easeOut(duration:0.16),value:model.route == route)
     }
     @ViewBuilder private var page: some View {
         switch model.route {

@@ -22,7 +22,7 @@ enum LocalMusic {
         }
         return files
     }
-    static func scan(_ directory: URL) async -> [Track] {
+    static func scan(_ directory: URL,store: OfflineStore) async -> [Track] {
         let files = files(in: directory)
         var tracks: [Track] = []
         for url in files {
@@ -41,7 +41,8 @@ enum LocalMusic {
             var track = Track(id: "local-" + OfflineStore.digest(url.path), title: title, artist: artist, album: album, duration: duration, localPath: url.path)
             if let image = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierArtwork).first,
                let bytes = try? await image.load(.dataValue), bytes.count <= 4 * 1024 * 1024, NSImage(data: bytes) != nil {
-                track.cover = "data:image/*;base64," + bytes.base64EncodedString()
+                let key="local-cover:"+OfflineStore.digest(bytes.base64EncodedString())
+                if (try? store.cacheArtwork(bytes,key:key)) != nil{track.coverKey=key}
             }
             tracks.append(track)
         }
