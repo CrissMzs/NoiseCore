@@ -39,6 +39,32 @@ final class CloudContractTests: XCTestCase {
         return .object(["access_token": .string("header."+data+".signature"), "refresh_token": .string("test-refresh"),
                         "expires_at": .number(Date().timeIntervalSince1970+3600), "user": .object(["id": .string(uid), "email": .string("test@example.invalid")])])
     }
+    func testProfileUploadsValidatedAvatarBeforeEditAndRotatesCode()async throws{
+        let uid=uid,auth=try authFixture(),vault=TestVault(),bytes=Data([0xff,0xd8,0xff,0xd9])
+        let reference=PersonalCover.reference(bytes),inline=try XCTUnwrap(PersonalCover.inline(bytes)),code="SNRF0123456789ABCDEF"
+        var uploaded=false
+        FixtureProtocol.handler={req in
+            switch req.url?.path{
+            case "/auth/v1/token":return (200,auth)
+            case "/me":return (200,.object(["id":.string(uid)]))
+            case "/personal-cover":
+                XCTAssertEqual(req.httpMethod,"PUT");uploaded=true
+                return (200,.object(["ref":.string(reference)]))
+            case "/rest/v1/rpc/noise_social_edit_profile":
+                XCTAssertTrue(uploaded)
+                return (200,.object(["profile":.object(["user_id":.string(uid),"display_name":.string("Nuevo"),"avatar":.string(reference)]),"code":.string(code),"people":.array([])]))
+            case "/rest/v1/rpc/noise_social_my_code":return (200,.string(code))
+            default:throw NoiseError.invalidResponse
+            }
+        }
+        defer{FixtureProtocol.handler=nil}
+        let client=try CloudClient(config:deployment,vault:vault,network:session())
+        _=try await client.signIn(email:"test@example.invalid",password:"fake")
+        let edit=try FriendProfileEdit(name:"Nuevo",avatar:inline)
+        let result=try await client.editSocialProfile(edit,expectedUID:uid)
+        XCTAssertEqual(result.profile.avatar,reference);XCTAssertEqual(result.profile.name,"Nuevo")
+        let rotated=try await client.rotateFriendCode(expectedUID:uid);XCTAssertEqual(rotated,code)
+    }
     func testDeezerGlobalUsesExistingMetadataProxy()async throws{
         let uid=uid,auth=try authFixture(),vault=TestVault()
         FixtureProtocol.handler={req in

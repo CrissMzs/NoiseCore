@@ -4,98 +4,74 @@ import NoiseCore
 
 @MainActor
 struct Avatar: View {
-    var person: SocialPerson
-    var size: CGFloat = 43
-    var body: some View {
-        ZStack {
-            Circle().fill(.secondary.opacity(0.12))
-            if let avatar = person.avatar, avatar.hasPrefix("data:image/jpeg;base64,"),
-               let data = Data(base64Encoded: String(avatar.dropFirst("data:image/jpeg;base64,".count))),
-               let image = NSImage(data:data) {
-                Image(nsImage:image).resizable().scaledToFill().frame(width:size,height:size).clipShape(Circle())
-            } else {
-                Image(systemName:"person.fill").font(.system(size:size*0.42)).foregroundStyle(.secondary)
-            }
-        }.frame(width:size,height:size)
+    let model:AppModel
+    var person:SocialPerson
+    var size:CGFloat=43
+    var body:some View{
+        ShareAvatar(model:model,name:person.name,reference:person.avatar,size:size)
     }
 }
 @MainActor
-struct FriendsPage: View {
-    @ObservedObject var model: AppModel
-    @State private var directory: SocialDirectory?
-    @State private var code = ""
-    @State private var loading = false
-    @State private var error: String?
-    @State private var selected: SocialPerson?
-    @State private var confirmRemove = false
-    var body: some View {
-        VStack(alignment:.leading,spacing:20) {
-            HStack {
+struct FriendsPage:View{
+    @ObservedObject var model:AppModel
+    @State private var code=""
+    @State private var selected:SocialPerson?
+    @State private var confirmRemove=false
+    @State private var confirmRotate=false
+    @State private var editing=false
+    @State private var error:String?
+    var body:some View{
+        VStack(alignment:.leading,spacing:20){
+            HStack{
                 Text("Amigos").font(.system(size:31,weight:.bold))
                 Spacer()
-                if loading { ProgressView().controlSize(.small) }
-                IconButton(symbol:"arrow.clockwise",label:"Actualizar") { Task { await refresh() } }.disabled(loading)
+                if model.socialBusy{ProgressView().controlSize(.small)}
+                IconButton(symbol:"arrow.clockwise",label:"Actualizar"){Task{await model.refreshSocialDirectory(force:true)}}.disabled(model.socialBusy || model.offlinePrefs.offlineOnly)
             }
-            if let directory {
-                HStack(alignment:.center,spacing:14) {
-                    Avatar(person:directory.profile,size:58)
-                    VStack(alignment:.leading,spacing:5) {
-                        Text(directory.profile.name).font(.title2.bold())
+            if let directory=model.socialDirectory{
+                HStack(alignment:.center,spacing:14){
+                    Button{model.navigate(.person(directory.profile.id))}label:{Avatar(model:model,person:directory.profile,size:58)}.buttonStyle(.plain)
+                    VStack(alignment:.leading,spacing:5){
+                        Button{model.navigate(.person(directory.profile.id))}label:{Text(directory.profile.name).font(.title2.bold())}.buttonStyle(.plain)
                         Text(directory.code).font(.system(.callout,design:.monospaced)).textSelection(.enabled).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(directory.code,forType:.string) } label: { Label("Copiar código",systemImage:"doc.on.doc") }.disabled(directory.code.isEmpty)
+                    Button{NSPasteboard.general.clearContents();NSPasteboard.general.setString(directory.code,forType:.string)}label:{Label("Copiar código",systemImage:"doc.on.doc")}.disabled(directory.code.isEmpty)
+                    Menu{
+                        Button("Editar perfil"){editing=true}
+                        Button("Generar nuevo código",role:.destructive){confirmRotate=true}
+                    }label:{Image(systemName:"ellipsis.circle").font(.title2)}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .disabled(model.offlinePrefs.offlineOnly || model.socialBusy)
                 }.padding(18).background(model.color.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
-                HStack {
+                HStack{
                     TextField("Código de amigo",text:$code).textFieldStyle(.roundedBorder)
-                    Button("Añadir amigo") { Task { await add() } }.buttonStyle(.borderedProminent).disabled(loading || code.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    Button("Añadir amigo"){Task{do{try await model.addSocialFriend(code);code="";error=nil}catch{self.error=error.localizedDescription}}}.buttonStyle(.borderedProminent)
+                        .disabled(model.socialBusy || model.offlinePrefs.offlineOnly || FriendCode.normalize(code)==nil)
                 }
                 SectionTitle(title:"Tus amigos")
-                if directory.friends.isEmpty { EmptyMessage(icon:"person.2",title:"Aún no tienes amigos",detail:"Usa su código de Nøise para añadirlos.") }
-                ForEach(directory.friends) { friend in
-                    HStack(spacing:12) {
-                        Button{model.navigate(.person(friend.id))}label:{Avatar(person:friend)}.buttonStyle(.plain)
+                if directory.friends.isEmpty{EmptyMessage(icon:"person.2",title:"Aún no tienes amigos",detail:"Usa su código de Nøise para añadirlos.")}
+                ForEach(directory.friends){friend in
+                    HStack(spacing:12){
+                        Button{model.navigate(.person(friend.id))}label:{Avatar(model:model,person:friend)}.buttonStyle(.plain)
                         Button{model.navigate(.person(friend.id))}label:{Text(friend.name).font(.headline).lineLimit(1)}.buttonStyle(.plain)
                         Spacer()
-                        IconButton(symbol:"bubble.left.and.bubble.right",label:"Conversar",color:model.color) { model.navigate(.chat(friend.id,friend.name)) }
-                        Menu {
-                            Button("Quitar amistad",role:.destructive) { selected=friend; confirmRemove=true }
-                        } label: { Image(systemName:"ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        IconButton(symbol:"bubble.left.and.bubble.right",label:"Conversar",color:model.color){model.navigate(.chat(friend.id,friend.name))}
+                        Menu{Button("Quitar amistad",role:.destructive){selected=friend;confirmRemove=true}}label:{Image(systemName:"ellipsis")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .disabled(model.socialBusy || model.offlinePrefs.offlineOnly)
                     }.padding(10).background(.secondary.opacity(0.05),in:RoundedRectangle(cornerRadius:12))
                 }
-            } else if !loading { EmptyMessage(icon:"person.2",title:"Nøise Social",detail:"No se pudo cargar el directorio de amistades.") }
-            if let error { Text(error).font(.callout).foregroundStyle(.red) }
-        }.task(id:model.account?.id) { await refresh() }
-        .confirmationDialog("Quitar amistad",isPresented:$confirmRemove,titleVisibility:.visible) {
-            Button("Eliminar amistad",role:.destructive) { if let friend=selected { Task { await remove(friend) } } }
-        } message: { Text("La conversación dejará de estar disponible mientras no sean amigos.") }
-    }
-    private func refresh() async {
-        guard !loading, let client=model.socialClient,let uid=model.account?.id else { return }
-        loading=true;defer{loading=false}
-        do {
-            if directory?.profile.id != uid {
-                directory=(try? model.store.read(SocialDirectory.self,name:"friends")).flatMap { $0.profile.id==uid ? $0 : nil }
+            }else if !model.socialBusy{EmptyMessage(icon:"person.2",title:"Nøise Social",detail:"No se pudo cargar el directorio de amistades.")}
+            if let error=error ?? model.socialError{Text(error).font(.callout).foregroundStyle(.red)}
+        }.task(id:model.account?.id){await model.refreshSocialDirectory()}
+        .sheet(isPresented:$editing){if let person=model.socialDirectory?.profile{SocialProfileEditor(model:model,person:person)}}
+        .confirmationDialog("Quitar amistad",isPresented:$confirmRemove,titleVisibility:.visible){
+            Button("Eliminar amistad",role:.destructive){
+                if let friend=selected{Task{do{try await model.removeSocialFriend(friend.id);error=nil}catch{self.error=error.localizedDescription}}}
             }
-            let value=try await client.socialDirectory()
-            guard model.account?.id == uid,!Task.isCancelled else{return};directory=value;try? model.store.write(value,name:"friends");error=nil
-        } catch { if !Task.isCancelled { self.error=error.localizedDescription } }
-    }
-    private func add() async {
-        guard !loading,let client=model.socialClient,let uid=model.account?.id else{return}
-        loading=true;defer{loading=false}
-        do {
-            let value=try await client.addFriend(code:code)
-            guard model.account?.id==uid else{return};directory=value;try? model.store.write(value,name:"friends");code="";error=nil
-        } catch {self.error=error.localizedDescription}
-    }
-    private func remove(_ friend:SocialPerson) async {
-        guard !loading,let client=model.socialClient,let uid=model.account?.id else{return}
-        loading=true;defer{loading=false}
-        do {
-            let value=try await client.removeFriend(peer:friend.id)
-            guard model.account?.id==uid else{return};directory=value;try? model.store.write(value,name:"friends");error=nil
-        } catch {self.error=error.localizedDescription}
+        }message:{Text("Se eliminará la amistad para ambos usuarios.")}
+        .confirmationDialog("¿Generar un código de amigo nuevo?",isPresented:$confirmRotate,titleVisibility:.visible){
+            Button("Generar código",role:.destructive){Task{do{try await model.rotateSocialCode();error=nil}catch{self.error=error.localizedDescription}}}
+        }message:{Text("El código anterior dejará de funcionar.")}
     }
 }
 

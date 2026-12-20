@@ -13,7 +13,7 @@ final class ShareCoordinator:ObservableObject{
     @Published private(set) var error:String?
     @Published private(set) var waitingCommand=false
     @Published private(set) var requiresSync=false
-    @Published private(set) var people:[SocialPerson]=[]
+    var people:[SocialPerson]{model?.socialDirectory?.friends ?? []}
     private weak var model:AppModel?
     private var epoch=UUID(),uid:String?
     private var loop:Task<Void,Never>?,realtime:Task<Void,Never>?,flight:Task<Void,Never>?
@@ -31,8 +31,7 @@ final class ShareCoordinator:ObservableObject{
     private var notified=Set<String>(),partyApplied=Set<String>(),partyDurationSent:String?,partyCloseSent:String?
     private var partyCloseRetryAt=0.0,partyVotePending:String?
     private var abandon:ShareAbandon?,abandonRunning=false
-    private var directoryRunning=false
-    var room:ShareRoom?{snapshot?.room}
+        var room:ShareRoom?{snapshot?.room}
     var host:Bool{room?.host != nil && room?.host==uid}
     var guest:Bool{room != nil && !host}
     var party:ShareParty?{room?.party}
@@ -51,7 +50,7 @@ final class ShareCoordinator:ObservableObject{
         guard loop==nil,let model,let uid=model.account?.id,!model.offlinePrefs.offlineOnly else{return}
         self.uid=uid;let epoch=self.epoch
         abandon=(try? model.store.read(ShareAbandon.self,name:"share-abandon")).flatMap{$0.uid==uid ? $0:nil}
-        pollAt=0;people=(try? model.store.read(SocialDirectory.self,name:"friends"))?.friends ?? []
+        pollAt=0
         loop=Task{[weak self] in
             while !Task.isCancelled{
                 guard let self,self.epoch==epoch,self.model?.account?.id==uid else{return}
@@ -77,24 +76,16 @@ final class ShareCoordinator:ObservableObject{
     private func receivedSignal(_ event:InboxEvent,epoch:UUID){
         guard self.epoch==epoch else{return}
         switch event{
-        case .connected:signal();model?.wakeDeviceSnapshot()
-        case .signal(let table,_):
+        case .connected:signal();model?.wakeDeviceSnapshot();model?.scheduleSocialRefresh()
+        case .signal(let table,let payload):
             if table=="noise_share_signals"{signal()}
             else if table=="noise_device_signals"{model?.wakeDeviceSnapshot()}
+            else if table=="directory-changed"{model?.scheduleSocialRefresh(payload.string)}
         default:break
         }
     }
     func signal(){pollAt=min(pollAt,now)}
-    func reloadPeople()async{
-        guard !directoryRunning,let model,let client=model.socialClient,let uid=model.account?.id else{return}
-        directoryRunning=true;let epoch=self.epoch
-        defer{if self.epoch==epoch{directoryRunning=false}}
-        do{
-            let result=try await client.socialDirectory()
-            guard self.epoch==epoch,model.account?.id==uid,!Task.isCancelled else{return}
-            people=result.friends;try? model.store.write(result,name:"friends")
-        }catch{if self.epoch==epoch{self.error=error.localizedDescription}}
-    }
+    func reloadPeople()async{await model?.refreshSocialDirectory(force:true)}
     func rememberAbandon(){
         guard host,let room,let uid,let model else{return}
         let marker=ShareAbandon(room:room.id,uid:uid)
@@ -109,10 +100,10 @@ final class ShareCoordinator:ObservableObject{
         if let player=model?.player{
             local{if pause{player.pauseCommand()};if guest{player.leaveRemoteDisplay()};player.configureShare(active:false,both:false,guest:false)}
         }
-        snapshot=nil;uid=nil;busy=false;error=nil;waitingCommand=false;requiresSync=false;people=[];preferred = .both
+        snapshot=nil;uid=nil;busy=false;error=nil;waitingCommand=false;requiresSync=false;preferred = .both
         polling=false;pollAt=0;retryAt=0;lastPublished=nil;publishBusy=false;forceSeek=false
         clearBarrier();appliedEntry=nil;pendingPrepare=nil;prepareRunning=false;remoteCommandID=nil;commandDeadline=0;executed=[];commandRunning=false
-        notified=[];partyApplied=[];partyDurationSent=nil;partyCloseSent=nil;partyCloseRetryAt=0;partyVotePending=nil;abandon=nil;abandonRunning=false;directoryRunning=false;guestUnlocked=false
+        notified=[];partyApplied=[];partyDurationSent=nil;partyCloseSent=nil;partyCloseRetryAt=0;partyVotePending=nil;abandon=nil;abandonRunning=false;guestUnlocked=false
     }
     func deviceTakenOver(){stop();start()}
     private func local<T>(_ action:()->T)->T{internalDepth+=1;defer{internalDepth-=1};return action()}

@@ -462,21 +462,46 @@ public actor CloudClient {
 public extension CloudClient {
     func socialDirectory() async throws -> SocialDirectory {
         guard let uid = session?.user.id else { throw NoiseError.noSession }
+        let epoch=generation
         let data = try await authorized(path: "/rest/v1/rpc/noise_social_directory", worker: false, method: "POST", body: .object([:]))
+        guard generation==epoch,session?.user.id==uid else{throw NoiseError.changedAccount}
         return try SocialDirectory(data, uid: uid)
     }
     func addFriend(code: String) async throws -> SocialDirectory {
         guard let uid = session?.user.id else { throw NoiseError.noSession }
-        let clean = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, clean.utf8.count <= 64 else { throw NoiseError.invalidFile }
+        guard let clean=FriendCode.normalize(code)else{throw NoiseError.invalidFile}
+        let epoch=generation
         let value = try await authorized(path: "/rest/v1/rpc/noise_social_add_friend", worker: false, method: "POST", body: .object(["p_code":.string(clean)]))
+        guard generation==epoch,session?.user.id==uid else{throw NoiseError.changedAccount}
         return try SocialDirectory(value, uid: uid)
     }
     func removeFriend(peer: String) async throws -> SocialDirectory {
         guard let uid = session?.user.id else { throw NoiseError.noSession }
         guard UUID(uuidString: peer) != nil, peer != uid else { throw NoiseError.invalidFile }
+        let epoch=generation
         let value = try await authorized(path: "/rest/v1/rpc/noise_social_remove_friend", worker: false, method: "POST", body: .object(["p_user":.string(peer)]))
+        guard generation==epoch,session?.user.id==uid else{throw NoiseError.changedAccount}
         return try SocialDirectory(value, uid: uid)
+    }
+    func editSocialProfile(_ edit:FriendProfileEdit,expectedUID:String)async throws->SocialDirectory{
+        guard session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        let epoch=generation
+        let reference:String?
+        if let value=edit.avatar,let bytes=PersonalCover.bytes(value){reference=try await uploadPersonalCover(bytes,expectedUID:expectedUID)}
+        else{reference=edit.avatar}
+        try Task.checkCancellation()
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        let result=try await authorized(path:"/rest/v1/rpc/noise_social_edit_profile",worker:false,method:"POST",body:edit.body(reference:reference))
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        return try SocialDirectory(result,uid:expectedUID)
+    }
+    func rotateFriendCode(expectedUID:String)async throws->String{
+        guard session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        let epoch=generation
+        let result=try await authorized(path:"/rest/v1/rpc/noise_social_my_code",worker:false,method:"POST",body:.object(["p_rotate":.bool(true)]))
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        guard let code=result.string,let valid=FriendCode.normalize(code)else{throw NoiseError.invalidResponse}
+        return valid
     }
     func chat(peer: String, cursor: String? = nil, expectedUID: String) async throws -> ChatPage {
         guard let uid = session?.user.id, uid==expectedUID else { throw NoiseError.changedAccount }
@@ -519,7 +544,7 @@ public extension CloudClient {
         socket.resume()
         defer { socket.cancel(with:.goingAway,reason:nil);connection.invalidateAndCancel() }
         try await withTaskCancellationHandler {
-            try await socket.send(.string(PhoenixInbox.join(topic:topic,token:access,changes:share ? PhoenixInbox.shareChanges(uid:uid):[])))
+            try await socket.send(.string(PhoenixInbox.join(topic:topic,token:access,changes:share ? PhoenixInbox.shareChanges(uid:uid)+PhoenixInbox.profileChanges:[])))
             try await withThrowingTaskGroup(of:Void.self) { group in
                 group.addTask {
                     while !Task.isCancelled {
@@ -535,8 +560,9 @@ public extension CloudClient {
                             await watch.setJoined();await receive(.connected)
                         } else if event=="phx_error" || event=="phx_close" {
                             throw NoiseError.unauthorized
-                        } else if event=="postgres_changes",share,await watch.joined,let table=PhoenixInbox.shareSignal(value,uid:uid){
-                            await receive(.signal(table,.null))
+                        } else if event=="postgres_changes",share,await watch.joined{
+                            if let table=PhoenixInbox.shareSignal(value,uid:uid){await receive(.signal(table,.null))}
+                            else if let id=PhoenixInbox.profileSignal(value,uid:uid){await receive(.signal("directory-changed",.string(id)))}
                         } else if event=="broadcast",!share,await watch.joined {
                             let name=value["payload"]["event"].string ?? ""
                             let body=value["payload"]["payload"]

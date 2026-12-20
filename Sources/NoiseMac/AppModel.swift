@@ -407,6 +407,80 @@ final class AppModel: ObservableObject {
             self.prepareNextAudio()
         }
     }
+    @Published private(set) var socialDirectory:SocialDirectory?
+    @Published private(set) var socialBusy=false
+    @Published private(set) var socialError:String?
+    private var socialFetched=Date.distantPast,socialPending=false
+    private var socialRefreshTask:Task<Void,Never>?
+    private func acceptSocial(_ directory:SocialDirectory){
+        guard directory.profile.id==account?.id else{return}
+        socialDirectory=directory;socialFetched=Date();socialError=nil
+        try? store.write(directory,name:"friends")
+    }
+    private func socialFinished(_ epoch:UUID){
+        guard generation==epoch else{return}
+        socialBusy=false
+        if socialPending{socialPending=false;scheduleSocialRefresh()}
+    }
+    func scheduleSocialRefresh(_ id:String?=nil){
+        guard let uid=account?.id,!offlinePrefs.offlineOnly else{return}
+        if let id,socialDirectory != nil,id != uid,socialDirectory?.people.contains(where:{$0.id==id}) != true{return}
+        if socialBusy{socialPending=true;return}
+        socialRefreshTask?.cancel();let epoch=generation
+        socialRefreshTask=Task{[weak self] in
+            do{try await Task.sleep(for:.milliseconds(250))}catch{return}
+            guard let self,self.generation==epoch else{return}
+            self.socialRefreshTask=nil;await self.refreshSocialDirectory(force:true)
+        }
+    }
+    func refreshSocialDirectory(force:Bool=false)async{
+        guard account != nil,!offlinePrefs.offlineOnly,let client=socialClient else{return}
+        if socialBusy{if force{socialPending=true};return}
+        guard force || Date().timeIntervalSince(socialFetched)>=5 else{return}
+        let epoch=generation;socialBusy=true
+        defer{socialFinished(epoch)}
+        do{
+            let directory=try await client.socialDirectory()
+            guard generation==epoch,!Task.isCancelled else{return}
+            acceptSocial(directory)
+        }catch{if generation==epoch,!Task.isCancelled{socialError=error.localizedDescription}}
+    }
+    private func mutateSocial(_ work:(CloudClient,String)async throws->SocialDirectory)async throws{
+        guard let uid=account?.id,let client=socialClient,!offlinePrefs.offlineOnly,!socialBusy else{throw NoiseError.unauthorized}
+        let epoch=generation;socialBusy=true
+        defer{socialFinished(epoch)}
+        do{
+            let directory=try await work(client,uid)
+            guard generation==epoch,account?.id==uid else{throw NoiseError.changedAccount}
+            acceptSocial(directory)
+        }catch{
+            if generation==epoch{socialError=error.localizedDescription}
+            throw error
+        }
+    }
+    func addSocialFriend(_ code:String)async throws{
+        guard let code=FriendCode.normalize(code)else{throw NoiseError.invalidFile}
+        try await mutateSocial{client,_ in try await client.addFriend(code:code)}
+    }
+    func removeSocialFriend(_ id:String)async throws{
+        try await mutateSocial{client,_ in try await client.removeFriend(peer:id)}
+    }
+    func rotateSocialCode()async throws{
+        guard var directory=socialDirectory, directory.profile.id==account?.id else{throw NoiseError.noSession}
+        try await mutateSocial{client,uid in
+            directory.code=try await client.rotateFriendCode(expectedUID:uid);return directory
+        }
+    }
+    func saveSocialProfile(name:String,avatar:String?,expectedUID:String)async throws{
+        guard account?.id==expectedUID else{throw NoiseError.changedAccount}
+        let edit=try FriendProfileEdit(name:name,avatar:avatar)
+        let epoch=generation
+        try await mutateSocial{client,uid in try await client.editSocialProfile(edit,expectedUID:uid)}
+        guard generation==epoch,account?.id==expectedUID else{throw NoiseError.changedAccount}
+        if let avatar,let data=PersonalCover.bytes(avatar),socialDirectory?.profile.avatar==PersonalCover.reference(data){
+            _=try? store.cacheArtwork(data,key:"personal:"+PersonalCover.reference(data))
+        }
+    }
     var socialClient: CloudClient? { account == nil ? nil : client }
     var color: Color { (Palette.all.first(where: { $0.id == paletteID }) ?? Palette.all[0]).color }
     var library: LibrarySnapshot { journal.view }
@@ -518,6 +592,7 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         share.stop(markHost:true)
+        socialRefreshTask?.cancel();socialRefreshTask=nil;socialDirectory=nil;socialBusy=false;socialError=nil;socialFetched = .distantPast;socialPending=false
         generation = UUID()
         selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[];searchIndex=MusicSearchIndex([]);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
         homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
@@ -536,13 +611,14 @@ final class AppModel: ObservableObject {
         local = []; folderName = ""
         catalog = []; journal = LibraryJournal(); recentIDs = []; downloadIDs = []
         store = OfflineStore.scoped(root: root, deployment: config, userID: member.id)
-        loadDisk(); syncStatus = "Biblioteca local";pumpDownloads();startDeviceLoop();share.start()
+        loadDisk(); syncStatus = "Biblioteca local";pumpDownloads();startDeviceLoop();share.start();scheduleSocialRefresh()
     }
     private func loadDisk() {
         artistPhotos=ArtistPhotoService(store:store)
         motionCache=MotionArtworkCache(root:store.root)
         do {
             if account != nil {
+                socialDirectory=(try? store.read(SocialDirectory.self,name:"friends")).flatMap{$0.profile.id==account?.id ? $0:nil}
                 catalog = try store.read([Track].self, name: "catalog") ?? []
                 downloadManifest = try store.read([Track].self, name: "download-manifest") ?? []
                 downloadQueue=try store.read(DownloadQueue.self,name:"download-queue") ?? DownloadQueue()
@@ -1269,7 +1345,7 @@ final class AppModel: ObservableObject {
             var updated=downloadQueue;updated.restored()
             if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
         }
-        if changedOffline{if preferences.offlineOnly{share.stop(markHost:true);stopDeviceLoop();preview.stop(resume:false)}else{startDeviceLoop();share.start()};momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
+        if changedOffline{if preferences.offlineOnly{share.stop(markHost:true);stopDeviceLoop();preview.stop(resume:false)}else{startDeviceLoop();share.start();scheduleSocialRefresh()};momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
         pumpDownloads()
     }
     var automaticWanted:[Track]{automaticDownloads.wanted(catalog:catalog,favorites:Set(library.favorites))}

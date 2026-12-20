@@ -24,6 +24,7 @@ struct PublicProfileView:View{
     @State private var summaries:[PublicPlaylistSummary]=[]
     @State private var loading=false
     @State private var error=""
+    @State private var editing=false
     var body:some View{
         VStack(alignment:.leading,spacing:18){
             if model.offlinePrefs.offlineOnly{Text("Conéctate para consultar este contenido.").foregroundStyle(.secondary)}
@@ -48,10 +49,11 @@ struct PublicProfileView:View{
                         TrackList(model:model,tracks:tracks,numbered:true)
                     }else{
                         HStack(spacing:16){
-                            Avatar(person:profile.person,size:85)
-                            VStack(alignment:.leading){Text(profile.person.name).font(.title.bold());Text(profile.person.isFriend ? "Amigo":"Colaborador").foregroundStyle(.secondary)}
+                            Avatar(model:model,person:owner==model.account?.id ? model.socialDirectory?.profile ?? profile.person:profile.person,size:85)
+                            VStack(alignment:.leading){Text(owner==model.account?.id ? model.socialDirectory?.profile.name ?? profile.person.name:profile.person.name).font(.title.bold());Text(owner==model.account?.id ? "Tú":profile.person.isFriend ? "Amigo":"Colaborador").foregroundStyle(.secondary)}
                             Spacer()
-                            if profile.person.isFriend{Button{model.navigate(.chat(owner,profile.person.name))}label:{Label("Mensaje",systemImage:"bubble.left")}}
+                            if owner==model.account?.id,model.socialDirectory != nil{Button("Editar perfil"){editing=true}.disabled(model.offlinePrefs.offlineOnly || model.socialBusy)}
+                            else if profile.person.isFriend{Button{model.navigate(.chat(owner,profile.person.name))}label:{Label("Mensaje",systemImage:"bubble.left")}}
                         }
                         SectionTitle(title:"Playlists públicas")
                         if summaries.isEmpty{Text("No hay playlists públicas.").foregroundStyle(.secondary)}
@@ -62,6 +64,7 @@ struct PublicProfileView:View{
                 if !error.isEmpty{Text(error).font(.callout).foregroundStyle(.secondary)}
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
+        .sheet(isPresented:$editing){if let person=model.socialDirectory?.profile{SocialProfileEditor(model:model,person:person)}}
         .task(id:owner+"|"+(playlistID ?? "")){await fetch();await model.refreshLinked()}
     }
     private func fetch(more:Bool=false)async{

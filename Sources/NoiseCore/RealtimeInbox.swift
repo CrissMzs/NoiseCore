@@ -36,6 +36,24 @@ enum PhoenixInbox {
         guard row["user_id"].string==uid else{return nil}
         return table
     }
+    static var profileChanges:[JSONValue]{
+        ["noise_social_friendships","noise_social_profiles"].map{table in .object(["event":.string("*"),"schema":.string("public"),"table":.string(table)])}
+    }
+    /// Realtime still relies on the database's RLS; accept only identifiers
+    /// and verify that friendship changes include the authenticated user.
+    static func profileSignal(_ raw:JSONValue,uid:String)->String?{
+        let d=raw["payload"]["data"]
+        guard d["schema"].string=="public",let type=d["type"].string,["INSERT","UPDATE","DELETE"].contains(type)else{return nil}
+        let row=type=="DELETE" ? d["old_record"]:d["record"]
+        if d["table"].string=="noise_social_profiles"{
+            guard let id=row["user_id"].string,UUID(uuidString:id) != nil else{return nil}
+            return id
+        }
+        if d["table"].string=="noise_social_friendships",
+           let a=row["user_a"].string,let b=row["user_b"].string,
+           UUID(uuidString:a) != nil,UUID(uuidString:b) != nil,a==uid || b==uid{return uid}
+        return nil
+    }
     static func parse(_ message:URLSessionWebSocketTask.Message) throws -> JSONValue {
         let data:Data
         switch message {
