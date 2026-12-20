@@ -13,7 +13,7 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | 08 · Amigos, perfiles, chat y Blend | social.js, social-chat.js, noise-blend.js | Parcial 0.3–0.4 |
 | 09 · Estadísticas, ADN, Wrapped, Sessions, Capsule | music-discovery.js, monthly-wrapped.js, listening-sessions.js | 0.7: captura, diario CAS, panel de actividad y Sessions locales; Wrapped/Capsule/admin pendientes |
 | 10 · Flow, DJ, reproducir a continuación, Data | music-discovery.js, dj-session.js, app.js | 0.12 Flow y reproducción automática conectados; DJ, Data y comparación pendientes |
-| 11 · Connections, Universe, Moments, Car Mode | app.js, visualizadores, player-132.css | Pendiente |
+| 11 · Connections, Universe, Moments, Car Mode | app.js, visualizadores, player-132.css | 0.13 Connections y Universe conectados con ramas reales; fotos, animaciones, Moments y Car Mode pendientes |
 | 12 · Share, Party, control remoto, compartir canciones | app.js, servicios Realtime y Worker | Pendiente |
 | 13 · Tienda, importación autorizada, cola y moderación | app.js, Worker | Pendiente |
 | 14 · Ajustes, temas, Liquid Glass, idiomas, onboarding | app.js, appearance.css | Parcial |
@@ -32,3 +32,4 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.10.0: port de portadas animadas de la PWA con decodificador nativo y caché aislada del audio.
 - 0.11.0: letras por palabra y roles, descarga local y ajustes de proveedor; 0.10.0 verificó 37 tests.
 - 0.12.0: grafo musical, Flow y reproducción a continuación; admisión por afinidad, raíz estable, límite de artistas y ADN subordinado.
+- 0.13.0: Connections/Universe nativos, anillos y rama round-robin, selección de canciones y navegación sin expansión automática.

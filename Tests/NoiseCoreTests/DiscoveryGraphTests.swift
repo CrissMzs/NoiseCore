@@ -33,6 +33,20 @@ final class DiscoveryGraphTests:XCTestCase{
         let connections=graph.connections(anchor:root)
         XCTAssertEqual(connections.first(where:{$0.id=="d"})?.track.id,"main")
     }
+    func testConnectionTreeUsesUniqueArtistsAndBoundedRings(){
+        let root=song("root","Root","indie rock")
+        let catalog=[root]+(0..<60).map{song("track\($0)","Artist \($0)","indie rock")}
+        let tree=ConnectionTree(graph:DiscoveryGraph(catalog:catalog),root:root,universe:true)
+        XCTAssertEqual(tree.nodes.filter{$0.level==1}.count,7)
+        XCTAssertLessThanOrEqual(tree.nodes.filter{$0.level==2}.count,14)
+        XCTAssertLessThanOrEqual(tree.nodes.filter{$0.level==3}.count,28)
+        XCTAssertEqual(Set(tree.nodes.map(\.id)).count,tree.nodes.count)
+        let parents=Dictionary(uniqueKeysWithValues:tree.nodes.map{($0.id,$0.level)})
+        for node in tree.nodes{
+            XCTAssertNotEqual(node.id,tree.rootID)
+            XCTAssertEqual(node.level==1 ? 0:parents[node.parent],node.level-1)
+        }
+    }
     func testSnapshotCompatibility()throws{
         let data=Data(#"{"trackIDs":["one"],"index":0,"position":0,"shuffle":false,"repeatMode":"off","volume":0.5}"#.utf8)
         XCTAssertNil(try JSONDecoder().decode(PlaybackSnapshot.self,from:data).automaticIDs)

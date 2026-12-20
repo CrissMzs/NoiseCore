@@ -1,4 +1,4 @@
-# NøiseCore · 0.12.0
+# NøiseCore · 0.13.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,11 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.13.0
+
+- Connections/Universe nativos: anillos acotados, ramas sin duplicados, zoom, desplazamiento y candidatos reales por crédito principal. Sin expansión automática del reproductor.
+- Fotos compartidas de artistas, animaciones completas, Moments y Car Mode pendientes; se utiliza portada de la canción como alternativa provisional.
 
 ## Novedades 0.12.0
 

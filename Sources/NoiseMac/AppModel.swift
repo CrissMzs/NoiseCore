@@ -4,7 +4,7 @@ import AVFoundation
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String)
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -20,6 +20,7 @@ enum Route: Hashable {
         case .friends: return "Amigos"
         case .wrapped:return "Estadísticas"
         case .session:return "Nøise Session"
+        case .connections:return "Nøise Connections"
         case .chat: return "Chat"
         }
     }
@@ -482,6 +483,18 @@ final class AppModel: ObservableObject {
         tracks.filter{track in
             (track.isLocal || track.source != nil) && (!offlinePrefs.offlineOnly || track.isLocal || downloadIDs.contains(track.id))
         }
+    }
+    func connectionTree(anchor:Track,universe:Bool)async->ConnectionTree?{
+        let offline=offlinePrefs.offlineOnly,revision=discoveryRevision,epoch=generation,pool=discoveryPool
+        let cached=graphCacheOffline==offline ? graphCache:nil
+        let work=Task.detached(priority:.utility){()->(DiscoveryGraph,ConnectionTree) in
+            let graph=cached ?? DiscoveryGraph(catalog:pool)
+            return (graph,ConnectionTree(graph:graph,root:anchor,universe:universe))
+        }
+        let (graph,tree)=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
+        guard !Task.isCancelled,generation==epoch,discoveryRevision==revision else{return nil}
+        graphCache=graph;graphCacheOffline=offline
+        return tree
     }
     func startFlow(){
         cancelRecommendations();computeRecommendations(startFlow:true)

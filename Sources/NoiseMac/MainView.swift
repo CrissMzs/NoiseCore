@@ -26,6 +26,9 @@ struct MainView: View {
                         ChatPageView(model: model, peer: peer, name: name).id(peer)
                             .padding(.horizontal, 30).padding(.bottom, 14)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if model.route == .connections {
+                        ConnectionsView(model:model,player:model.player)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity)
                     } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) { page }
@@ -172,6 +175,7 @@ struct MainView: View {
             } else { EmptyMessage(icon: "music.note.list", title: "Playlist no disponible", detail: "Es posible que haya sido eliminada en otro dispositivo.") }
         case .queue: QueueView(model: model, player: model.player)
         case .friends: FriendsPage(model: model)
+        case .connections: EmptyView()
         case .wrapped: ListeningStatsView(model:model)
         case .session(let id): ListeningSessionView(model:model,id:id)
         case .chat(let peer, let name): ChatPageView(model: model, peer: peer, name: name).id(peer)

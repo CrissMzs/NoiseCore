@@ -104,6 +104,8 @@ struct DesktopPlayerBar: View {
                     .popover(isPresented:$lyricsPopover,arrowEdge:.bottom){
                         LyricsPanel(model:model,player:player,colors:colors).padding(16).frame(width:350,height:380)
                     }
+                IconButton(symbol:"globe.americas",label:"Nøise Connections",color:colors.muted){model.navigate(.connections)}
+                    .disabled(player.track==nil)
                 IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted){model.navigate(.queue)}
                 IconButton(symbol:"person.crop.circle",label:model.account==nil ? "Iniciar sesión":"Perfil y ajustes",color:colors.accent,size:22){model.settings=true}
             }.fixedSize()
@@ -158,6 +160,7 @@ struct FullPlayer: View {
                             }
                             Spacer(minLength:0)
                             if let song=player.track {
+                                IconButton(symbol:"globe.americas",label:"Nøise Connections",color:.white,size:18){model.closeExpandedPlayer();model.navigate(.connections)}
                                 IconButton(symbol:model.isLiked(song) ? "heart.fill":"heart",label:"Favorita",color:model.isLiked(song) ? colors.accent:.white,size:20){model.toggleFavorite(song)}
                                 Menu{
                                     Button("Ver álbum"){model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}
