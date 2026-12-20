@@ -44,7 +44,7 @@ final class DiscoveryGraphTests:XCTestCase{
         let parents=Dictionary(uniqueKeysWithValues:tree.nodes.map{($0.id,$0.level)})
         for node in tree.nodes{
             XCTAssertNotEqual(node.id,tree.rootID)
-            XCTAssertEqual(node.level==1 ? 0:parents[node.parent],node.level-1)
+            XCTAssertEqual(node.level==1 ? 0:(parents[node.parent] ?? -1),node.level-1)
         }
     }
     func testSnapshotCompatibility()throws{

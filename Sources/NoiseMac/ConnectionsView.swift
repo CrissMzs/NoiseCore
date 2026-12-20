@@ -6,7 +6,8 @@ struct ConnectionsView:View{
     @ObservedObject var model:AppModel
     @ObservedObject var player:NativePlayer
     @State private var tree:ConnectionTree?
-    @State private var universe=false,loading=false
+    @State private var universe=false
+    @State private var loading=false
     @State private var selected:ConnectionTree.Node?
     @State private var zoom:CGFloat=1
     @State private var pan:CGSize = .zero
