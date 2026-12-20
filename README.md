@@ -1,4 +1,4 @@
-# NøiseCore · 0.24.0
+# NøiseCore · 0.25.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.25.0
+
+- Recientes de Inicio por origen real de reproducción: álbum y playlist se muestran como colecciones y abren su vista; canciones iniciadas individualmente siguen siendo canciones. Historial por cuenta, validación de pertenencia, migración de historial antiguo, origen de álbum persistente y orden de playlists al empezar la reproducción, no al navegar.
 
 ## Novedades 0.24.0
 

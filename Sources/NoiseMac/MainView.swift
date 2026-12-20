@@ -219,9 +219,21 @@ struct MainView: View {
             HomeHero(model: model, player: model.player, colors: colors)
             FlowLaunchCard(model:model,player:model.player)
             MomentsLaunchCard(model:model,player:model.player)
-            if !model.recents.isEmpty {
+            if !model.recentCards.isEmpty {
                 SectionTitle(title: "Recientes")
-                songCards(Array(model.recents.prefix(12)))
+                ScrollView(.horizontal,showsIndicators:false){
+                    HStack(alignment:.top,spacing:13){
+                        ForEach(model.recentCards){card in
+                            CoverCard(model:model,song:card.track,title:card.title,subtitle:card.subtitle){
+                                switch card.kind{
+                                case .song:model.play(card.track,in:[card.track])
+                                case .album:model.navigate(.album(String(card.id.dropFirst(6))))
+                                case .playlist:model.navigate(.playlist(String(card.id.dropFirst(9))))
+                                }
+                            }
+                        }
+                    }
+                }
             }
             SectionTitle(title: "Añadido recientemente")
             songCards(Array(model.tracks.prefix(12)))

@@ -223,6 +223,7 @@ final class AppModel: ObservableObject {
     var downloading:Set<String>{Set(downloadQueue.jobs.filter{$0.phase != .failed}.map(\.id))}
     private var downloadWakeTask:Task<Void,Never>?
     @Published private(set) var recentIDs: [String] = []
+    @Published private(set) var homeRecents=HomeRecents()
     @Published private(set) var online = false
     @Published private(set) var busy = false
     @Published private(set) var syncStatus = "Modo local"
@@ -420,6 +421,7 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         generation = UUID()
+        homeRecents=HomeRecents()
         cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
         approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil;linked=[];linkedBusy=false;linkedAt = .distantPast
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false
@@ -468,6 +470,7 @@ final class AppModel: ObservableObject {
             sessions=try store.read(ListeningSessions.self,name:"sessions") ?? ListeningSessions()
             try store.write(listening,name:"listening")
             recentIDs = try store.read([String].self, name: "recents") ?? []
+            homeRecents=(try? store.read(HomeRecents.self,name:"home-recents")) ?? HomeRecents()
             player.audioPreferences=(try store.read(NativeAudioPreferences.self,name:"audio-preferences") ?? NativeAudioPreferences()).normalized
             rebuildIndex()
             if let saved = try store.read(PlaybackSnapshot.self, name: "playback") {
@@ -797,12 +800,13 @@ final class AppModel: ObservableObject {
         if case .playlist(let id) = route, playlist(id)?.trackIDs.contains(song.id) == true {
             origin=id
             if playlist(id)?.mix.enabled==true{player.shuffle=false}
-            edit(LibraryOperation(.played, target: id))
         }
         cancelRecommendations();cancelDJWork();if dj.active{dj.active=false;persistDJ()}
         let queueRows: [Track]
         switch route{case .home,.search:queueRows=[song];default:queueRows=playable}
-        player.start(queueRows,at:song.id,originPlaylist:origin)
+        let albumOrigin:String?
+        if case .album(let key)=route,key==song.albumKey{albumOrigin=key}else{albumOrigin=nil}
+        player.start(queueRows,at:song.id,originPlaylist:origin,originAlbum:albumOrigin)
     }
     private func cancelRecommendations(){
         recommendationEpoch=UUID();recommendationTask?.cancel();recommendationTask=nil;recommendationWorking=false;recommendationStatus=""
@@ -1016,6 +1020,27 @@ final class AppModel: ObservableObject {
     func recordRecent(_ track: Track) {
         var next = recentIDs.filter { $0 != track.id }; next.insert(track.id, at: 0)
         recentIDs = Array(next.prefix(100)); try? store.write(recentIDs, name: "recents")
+        var route:String?
+        if !player.automaticIDs.contains(track.id){
+            if let id=player.originPlaylist,playlist(id)?.trackIDs.contains(track.id)==true{
+                route="playlist:"+id
+                edit(LibraryOperation(.played,target:id))
+            }else if let key=player.originAlbum,key==track.albumKey{route="album:"+key}
+        }
+        if homeRecents.record(RecentEvent(id:track.id,route:route)){try? store.write(homeRecents,name:"home-recents")}
+    }
+    var recentCards:[RecentCard]{
+        func available(_ track:Track)->Bool{!offlinePrefs.offlineOnly || track.isLocal || downloadIDs.contains(track.id)}
+        return homeRecents.cards(legacy:recentIDs,track:{id in self.track(id).flatMap{available($0) ? $0:nil}},collection:{route in
+            if route.hasPrefix("playlist:"),let list=self.playlist(String(route.dropFirst(9))){
+                let rows=self.items(list).filter(available)
+                if let first=rows.first{return RecentCard(id:route,kind:.playlist,title:list.name,subtitle:"Playlist · \(rows.count) canciones",track:first)}
+            }
+            if route.hasPrefix("album:"),let first=self.album(String(route.dropFirst(6))).first(where:available){
+                return RecentCard(id:route,kind:.album,title:first.albumLabel,subtitle:"Álbum · "+(first.albumArtist ?? first.artistLabel),track:first)
+            }
+            return nil
+        })
     }
     func localAudio(_ track:Track)->URL? {
         if let path=track.localPath,FileManager.default.fileExists(atPath:path){return URL(fileURLWithPath:path)}

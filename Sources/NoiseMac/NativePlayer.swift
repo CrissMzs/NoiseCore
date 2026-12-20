@@ -29,7 +29,7 @@ final class NativePlayer: ObservableObject {
         let entering = !remoteDisplay
         if entering{
             onListenBoundary?(.pause);generation=UUID();flight?.cancel();flight=nil;wantsPlay=false;clearItem();remoteDisplay=true
-            flowMode=false;djMode=false;momentsMode=false;automaticIDs=[];originPlaylist=nil
+            flowMode=false;djMode=false;momentsMode=false;automaticIDs=[];originPlaylist=nil;originAlbum=nil
         }
         if entering || track?.id != song?.id{track=song;queue=song.map{[$0]} ?? [];index=0}
         self.position=position;duration=state.duration;playing=state.playing;loading=false;error=nil
@@ -61,6 +61,7 @@ final class NativePlayer: ObservableObject {
         }
     }
     var originPlaylist:String?
+    var originAlbum:String?
     var localURL:((Track)->URL?)?
     var mixPlanProvider:((String,[Track],Int,Int)->MixPlan?)?
     var onAudioPreferencesChanged:((NativeAudioPreferences)->Void)?
@@ -131,7 +132,7 @@ final class NativePlayer: ObservableObject {
         let prefix = saved.trackIDs.prefix(saved.index).compactMap { tracks[$0] }
         let suffix = saved.trackIDs.dropFirst(saved.index + 1).compactMap { tracks[$0] }
         playbackSessionID=UUID();waitingContinuation=false;blockedAutomaticIDs=[]
-        queue = prefix + [song] + suffix; index = prefix.count; track = song; originPlaylist=saved.originPlaylist
+        queue = prefix + [song] + suffix; index = prefix.count; track = song; originPlaylist=saved.originPlaylist;originAlbum=saved.originAlbum
         automaticIDs=(saved.automaticIDs ?? []).intersection(queue.map(\.id));flowMode=saved.flowMode ?? false;djMode=saved.djMode ?? false;momentsMode=saved.momentsMode ?? false
         autoplayAnchorID=saved.autoplayAnchorID ?? song.id
         position = max(0, min(song.duration, saved.position.isFinite ? saved.position : 0))
@@ -143,15 +144,15 @@ final class NativePlayer: ObservableObject {
     func saveSnapshot(force: Bool = false) {
         guard !remoteDisplay,track != nil, position.isFinite, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
         lastSnapshot = Date()
-        onSnapshot?(PlaybackSnapshot(trackIDs: queue.map(\.id), index: index, position: position, shuffle: shuffle, repeatMode: repeatMode.rawValue, volume: volume, originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode,momentsMode:momentsMode))
+        onSnapshot?(PlaybackSnapshot(trackIDs: queue.map(\.id), index: index, position: position, shuffle: shuffle, repeatMode: repeatMode.rawValue, volume: volume, originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode,momentsMode:momentsMode,originAlbum:originAlbum))
     }
-    func start(_ tracks: [Track], at id: String, play: Bool = true, offset: Double = 0, originPlaylist:String?=nil,flowMode:Bool=false,djMode:Bool=false,momentsMode:Bool=false) {
+    func start(_ tracks: [Track], at id: String, play: Bool = true, offset: Double = 0, originPlaylist:String?=nil,flowMode:Bool=false,djMode:Bool=false,momentsMode:Bool=false,originAlbum:String?=nil) {
         guard let initial = tracks.firstIndex(where: { $0.id == id }) else { return }
         if remoteGate?("select",tracks[initial],0)==true{return}
         leaveRemoteDisplay()
         if flowMode || djMode{onListenBoundary?(.switchTrack);flight?.cancel();clearItem();shuffle=false;repeatMode = .off}
         playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false
-        queue=tracks;index=initial;self.originPlaylist=originPlaylist;self.flowMode=flowMode;self.djMode=djMode;self.momentsMode=momentsMode
+        queue=tracks;index=initial;self.originPlaylist=originPlaylist;self.originAlbum=originAlbum;self.flowMode=flowMode;self.djMode=djMode;self.momentsMode=momentsMode
         automaticIDs=(flowMode || djMode) ? Set(tracks.map(\.id)):[];autoplayAnchorID=(flowMode || djMode) ? nil:id
         load(tracks[initial],offset:offset,play:play)
         onNeedRecommendations?()
@@ -380,7 +381,7 @@ final class NativePlayer: ObservableObject {
     func stop() {
         onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
-        remoteDisplay=false;track = nil; queue = []; originPlaylist=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
+        remoteDisplay=false;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
     private func setupRemoteCommands() {
