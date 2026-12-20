@@ -67,3 +67,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.31.1: ventana incremental de 40 por sección, fichas de resultados y estados vacíos.
 
 - 0.32.0: Share y Party nativos, RPC y señales existentes, barrera de sincronización, anfitrión/invitado, votaciones y cinta de propuestas; prueba de integración real pendiente.
+
+- 0.32.1: normalización PCM adaptativa y persistencia compatible, refuerzo de Share/Party.

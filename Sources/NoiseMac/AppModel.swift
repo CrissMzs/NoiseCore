@@ -396,7 +396,7 @@ final class AppModel: ObservableObject {
         shareChanges=share.objectWillChange.sink{[weak self] _ in self?.objectWillChange.send()}
         player.onShareStart={[weak self] song,position in self?.share.playerAskedToStart(song,position:position)}
         player.remoteGate={[weak self] type,track,position in
-            guard let self else{return false}
+            guard let self,!self.share.applyingLocalTransport else{return false}
             return self.gateDevice(type,track:track,position:position) || self.share.gate(type,track:track,position:position)
         }
         player.onSnapshot = { [weak self] snapshot in

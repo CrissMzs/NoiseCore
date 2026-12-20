@@ -14,6 +14,7 @@ struct AudioSettingsPanel:View {
                 Spacer()
                 if player.track != nil {Text(player.usingPCM ? "PCM nativo":"Streaming nativo").font(.caption).foregroundStyle(.secondary)}
             }
+            Toggle("Normalización",isOn:Binding(get:{prefs.normalization},set:{v in edit{$0.normalization=v}}))
             Toggle("Reproducción sin pausas",isOn:Binding(get:{prefs.gapless},set:{v in edit{$0.gapless=v}}))
             HStack{
                 Text("Crossfade")
@@ -55,7 +56,7 @@ struct AudioSettingsPanel:View {
                 if band.type == .peaking {slider("Q",unit:"",value:band.q,range:0.1...10,step:0.1){v in edit{$0.equalizer.bands[bandIndex].q=v}}}
                 slider("Volumen maestro",unit:"dB",value:prefs.equalizer.master,range:-12...6,step:0.1){v in edit{$0.equalizer.master=v}}
             }
-            Text("El ecualizador nativo está conectado al transporte PCM para archivos locales. La normalización adaptativa y Nøise K se migrarán en sus sub-bloques.").font(.caption).foregroundStyle(.secondary)
+            Text("El ecualizador y la normalización adaptativa están conectados a PCM para archivos locales y descargados. El procesamiento de streaming y Nøise K siguen pendientes.").font(.caption).foregroundStyle(.secondary)
         }
     }
     private func edit(_ update:(inout NativeAudioPreferences)->Void){

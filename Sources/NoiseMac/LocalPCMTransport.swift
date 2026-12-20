@@ -24,6 +24,13 @@ final class LocalPCMTransport {
     private var engine:AVAudioEngine?
     private var node:AVAudioPlayerNode?
     private var eq:AVAudioUnitEQ?
+    private var normalizerUnit:AVAudioUnitEQ?
+    private var meter:PCMAudioMeter?
+    private var normalizer=AudioNormalizer()
+    private var normalizationEnabled=false
+    private var normalizerSegment:UUID?
+    private var meterClock:Double=0
+    private var lastMeasurement:Double=0
     private var source:Source?
     private var candidate:Candidate?
     private var queue:[PCMClockSpan]=[]
@@ -62,8 +69,13 @@ final class LocalPCMTransport {
         guard generation==epoch else{throw CancellationError()}
         let format=AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:rate,channels:2,interleaved:false)!
         let graph=AVAudioEngine(),p=AVAudioPlayerNode(),filter=AVAudioUnitEQ(numberOfBands:10)
-        graph.attach(p);graph.attach(filter)
-        graph.connect(p,to:filter,format:format);graph.connect(filter,to:graph.mainMixerNode,format:format)
+        let normalizer=AVAudioUnitEQ(numberOfBands:1),meter=PCMAudioMeter()
+        normalizer.bands[0].bypass=true;normalizer.globalGain=0
+        graph.attach(p);graph.attach(normalizer);graph.attach(filter)
+        graph.connect(p,to:normalizer,format:format);graph.connect(normalizer,to:filter,format:format);graph.connect(filter,to:graph.mainMixerNode,format:format)
+        self.meter=meter;normalizerUnit=normalizer
+        meter.setEnabled(normalizationEnabled)
+        p.installTap(onBus:0,bufferSize:2048,format:format){buffer,_ in meter.capture(buffer)}
         graph.mainMixerNode.outputVolume=level
         engine=graph;node=p;eq=filter
         applyEQ(eqState)
@@ -80,6 +92,29 @@ final class LocalPCMTransport {
             }
         }
         pump()
+    }
+    func setNormalization(_ enabled:Bool){
+        guard normalizationEnabled != enabled else{return}
+        normalizationEnabled=enabled;meter?.setEnabled(enabled)
+        normalizer.reset();normalizerSegment=nil;meterClock=0;lastMeasurement=0
+        normalizerUnit?.globalGain=0
+    }
+    private func normalize(segment:UUID,transition:Bool){
+        guard normalizationEnabled,playing,!transition else{
+            _=meter?.read();meterClock=0;return
+        }
+        let now=ProcessInfo.processInfo.systemUptime
+        if normalizerSegment != segment{
+            normalizerSegment=segment;normalizer.resetEnergy();meterClock=now;lastMeasurement=0
+            _=meter?.read();return
+        }
+        let elapsed=meterClock>0 ? min(0.25,max(0,now-meterClock)):0
+        meterClock=now
+        // Match the web timeupdate cadence, with interpolated gain every tick.
+        if now-lastMeasurement>=0.25,let value=meter?.read(){
+            lastMeasurement=now;normalizer.measure(rms:value.rms,peak:value.peak)
+        }
+        normalizer.advance(seconds:elapsed);normalizerUnit?.globalGain=normalizer.decibels
     }
     func setVolume(_ volume:Double){level=Float(MixPlan.clamp(volume,0,1));engine?.mainMixerNode.outputVolume=level}
     func applyEQ(_ state:EqualizerState) {
@@ -103,7 +138,8 @@ final class LocalPCMTransport {
         epoch=UUID();lookaheadEpoch=UUID()
         timer?.invalidate();timer=nil;prepareTask?.cancel();prepareTask=nil;pumpTask?.cancel();pumpTask=nil
         if let routeObserver{NotificationCenter.default.removeObserver(routeObserver)};routeObserver=nil
-        node?.stop();engine?.stop();engine=nil;node=nil;eq=nil
+        node?.stop();engine?.stop();node?.removeTap(onBus:0);engine=nil;node=nil;eq=nil
+        normalizerUnit=nil;meter=nil;normalizer.reset();normalizerSegment=nil;meterClock=0;lastMeasurement=0
         source=nil;candidate=nil;queue=[];scheduled=0;completed=0;rendered=0;audibleSegment=nil
         wantsPlay=false;ready=false;ended=false;finishing=false;failed=false
     }
@@ -150,6 +186,9 @@ final class LocalPCMTransport {
         if let span=queue.first {
             let position=span.position(at:rendered)
             audibleSegment=position.segment
+            let transition:Bool
+            if case .transition=span.mapping{transition=true}else{transition=false}
+            normalize(segment:position.segment,transition:transition)
             onPosition?(position,playing,!ready)
         }else if let source {
             onPosition?(PCMClockSpan.Position(index:source.index,segment:source.segment,seconds:source.position,duration:source.duration),playing,!ready)

@@ -1,4 +1,4 @@
-# NøiseCore · 0.32.0
+# NøiseCore · 0.32.1
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,11 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.32.1
+
+- Normalización adaptativa de audio PCM siguiendo la energía RMS de Nøise, límites de ganancia, protección por pico y suavizado; se conserva la preferencia y los ajustes previos. El reloj y las curvas de mezcla no se modifican. Streaming AVPlayer y medición de audio real pendientes.
+- Refuerzos de Share/Party en transferencia de dispositivo, señales de borrado y fin de votación.
 
 ## Novedades 0.32.0
 

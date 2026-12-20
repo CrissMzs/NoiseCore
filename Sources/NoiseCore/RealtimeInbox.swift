@@ -31,7 +31,9 @@ enum PhoenixInbox {
     static func shareSignal(_ raw:JSONValue,uid:String)->String?{
         let d=raw["payload"]["data"]
         guard let table=d["table"].string,["noise_share_signals","noise_device_signals"].contains(table),
-              d["schema"].string=="public",let type=d["type"].string,["INSERT","UPDATE"].contains(type),d["record"]["user_id"].string==uid else{return nil}
+              d["schema"].string=="public",let type=d["type"].string,["INSERT","UPDATE","DELETE"].contains(type) else{return nil}
+        let row=type=="DELETE" ? d["old_record"]:d["record"]
+        guard row["user_id"].string==uid else{return nil}
         return table
     }
     static func parse(_ message:URLSessionWebSocketTask.Message) throws -> JSONValue {

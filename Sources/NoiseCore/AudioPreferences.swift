@@ -29,8 +29,17 @@ public struct EqualizerState: Codable, Equatable, Sendable {
 public struct NativeAudioPreferences:Codable,Equatable,Sendable {
     public var crossfade:Double=0
     public var gapless=false
+    public var normalization=false
     public var equalizer=EqualizerState()
     public init(){}
+    private enum CodingKeys:String,CodingKey{case crossfade,gapless,normalization,equalizer}
+    public init(from decoder:Decoder)throws{
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        crossfade=try c.decodeIfPresent(Double.self,forKey:.crossfade) ?? 0
+        gapless=try c.decodeIfPresent(Bool.self,forKey:.gapless) ?? false
+        normalization=try c.decodeIfPresent(Bool.self,forKey:.normalization) ?? false
+        equalizer=try c.decodeIfPresent(EqualizerState.self,forKey:.equalizer) ?? EqualizerState()
+    }
     public var normalized:NativeAudioPreferences {
         var p=self;p.crossfade=MixPlan.clamp(crossfade,0,12).rounded();p.equalizer=equalizer.normalized();return p
     }

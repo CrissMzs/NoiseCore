@@ -40,6 +40,7 @@ final class ShareCoordinator:ObservableObject{
     var invited:[ShareInvite]{snapshot?.invites ?? []}
     var members:[ShareMember]{snapshot?.members ?? []}
     var active:Bool{room != nil}
+    var applyingLocalTransport:Bool{internalDepth>0}
     var waiting:Bool{room?.waiting==true || waitingCommand || prepareRunning}
     var canUse:Bool{model?.shareAvailable==true && model?.player.djMode==false}
     var needsPlay:Bool{room?.mode == .both && (requiresSync || guest && !guestUnlocked || room?.phase=="paused")}
@@ -182,6 +183,7 @@ final class ShareCoordinator:ObservableObject{
         if changedRoom,new != nil{model.enterSharedPlayback()}
         local{model.player.configureShare(active:new != nil,both:new?.mode == .both,guest:guest)}
         if party != nil,host,model.player.repeatMode != .off{model.player.repeatMode = .off}
+        if old?.party != nil,new?.party==nil{model.player.clearPartyWinner()}
         if old?.party?.round != new?.party?.round{partyDurationSent=nil;partyCloseSent=nil;partyCloseRetryAt=0;partyVotePending=nil}
         for invite in next.invites where notified.insert(invite.id).inserted{model.notification=invite.name+" te invitó a Nøise Share."}
         notified.formIntersection(next.invites.map(\.id))
@@ -408,7 +410,7 @@ final class ShareCoordinator:ObservableObject{
         while (prepareRunning || room?.mode == .single && p.loading),now<deadline,self.epoch==epoch,room?.id==roomID{
             do{try await Task.sleep(for:.milliseconds(100))}catch{return}
         }
-        guard self.epoch==epoch,room?.id==roomID,!prepareRunning,p.error==nil else{return}
+        guard self.epoch==epoch,room?.id==roomID,!prepareRunning,p.error==nil,room?.mode != .both || !requiresSync else{return}
         if room?.mode == .single{
             guard !p.loading else{return}
             let value=transport();lastPublished=SharePublishedTransport(value,uptime:now)

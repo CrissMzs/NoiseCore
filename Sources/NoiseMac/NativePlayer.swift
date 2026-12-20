@@ -62,6 +62,7 @@ final class NativePlayer: ObservableObject {
             let at=min(index+1,queue.count);queue.insert(song,at:at);index=at;load(song,offset:offset,play:play)
         }else{start([song],at:song.id,play:play,offset:offset)}
     }
+    func clearPartyWinner(){partyNext=nil}
     func insertPartyWinner(_ song:Track){
         guard !shareGuest,queue.indices.contains(index)else{return}
         if let next=queue.indices.first(where:{$0>index && queue[$0].id==song.id}){queue.remove(at:next)}
@@ -80,7 +81,10 @@ final class NativePlayer: ObservableObject {
             flowMode=false;djMode=false;momentsMode=false;automaticIDs=[];originPlaylist=nil;originAlbum=nil
         }
         if entering || track?.id != song?.id{track=song;queue=song.map{[$0]} ?? [];index=0}
-        self.position=position;duration=state.duration;playing=state.playing;loading=false;error=nil
+        if abs(self.position-position)>0.05 || entering{self.position=position}
+        if duration != state.duration{duration=state.duration}
+        if playing != state.playing{playing=state.playing}
+        if loading{loading=false};if error != nil{error=nil}
         publishNowPlaying()
     }
     func leaveRemoteDisplay(){
@@ -104,6 +108,7 @@ final class NativePlayer: ObservableObject {
     @Published var audioPreferences=NativeAudioPreferences(){
         didSet{
             pcm.applyEQ(audioPreferences.equalizer)
+            pcm.setNormalization(audioPreferences.normalization)
             if oldValue.crossfade != audioPreferences.crossfade || oldValue.gapless != audioPreferences.gapless {updateLookahead(resetCommitted:true)}
             if oldValue != audioPreferences{onAudioPreferencesChanged?(audioPreferences.normalized)}
         }
@@ -429,7 +434,7 @@ final class NativePlayer: ObservableObject {
         pcm.setNext(url:localURL?(queue[next]),index:next,plan:plan)
     }
     func addNext(_ song: Track) {
-        if shareGuest,remoteGate?("enqueue",song,0)==true{return}
+        if remoteGate?("enqueue",song,0)==true{return}
         if track == nil { start([song], at: song.id); return }
         queue.insert(song, at: min(index + 1, queue.count)); updateLookahead(resetCommitted:true);saveSnapshot(force: true)
     }
