@@ -64,6 +64,21 @@ struct SongArt: View {
     var radius: CGFloat = 10
     var personalCover:String?=nil
     @State private var image: NSImage?
+    private var taskKey:String{
+        let account=model.account?.id ?? "local"
+        let trackID=track?.id ?? ""
+        let key=track?.coverKey ?? ""
+        let cover=personalCover ?? ""
+        let offline=personalCover == nil ? "" : String(model.offlinePrefs.offlineOnly)
+        return [account,trackID,key,cover,offline].joined(separator:"|")
+    }
+    private func loadImage()async{
+        image=nil
+        if let personalCover,let art=await model.personalArtwork(personalCover){
+            if !Task.isCancelled{image=art};return
+        }
+        if let track{let result=await model.artwork(track);if !Task.isCancelled{image=result}}
+    }
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: radius).fill(LinearGradient(colors: [model.color.opacity(0.38), model.color.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -72,11 +87,7 @@ struct SongArt: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: radius))
         .aspectRatio(1, contentMode: .fit)
-        .task(id: (model.account?.id ?? "local") + (track?.id ?? "") + (track?.coverKey ?? "") + (personalCover ?? "") + (personalCover == nil ? "" : String(model.offlinePrefs.offlineOnly))) {
-            image = nil
-            if let personalCover,let art=await model.personalArtwork(personalCover){if !Task.isCancelled{image=art};return}
-            if let track { let result = await model.artwork(track); if !Task.isCancelled { image = result } }
-        }
+        .task(id:taskKey){await loadImage()}
     }
 }
 @MainActor
