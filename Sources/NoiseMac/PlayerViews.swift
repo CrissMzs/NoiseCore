@@ -112,7 +112,7 @@ struct DesktopPlayerBar: View {
                 if model.account != nil{ShareControlButton(model:model,share:model.share,color:colors.muted)}
                 IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted){model.navigate(.queue)}
                 if let person=model.socialDirectory?.profile{
-                    Button{model.settings=true}label:{Avatar(model:model,person:person,size:24)}.buttonStyle(.plain).help("Perfil y ajustes").padding(.leading,4)
+                    ProfileToolbarButton(model:model,activity:model.friendActivity,share:model.share,person:person)
                 }else{IconButton(symbol:"person.crop.circle",label:model.account==nil ? "Iniciar sesión":"Perfil y ajustes",color:colors.accent,size:22){model.settings=true}}
             }.fixedSize()
         }.padding(.horizontal,12).frame(maxWidth:.infinity).frame(height:76).background(colors.panel)

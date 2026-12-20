@@ -54,6 +54,18 @@ enum PhoenixInbox {
            UUID(uuidString:a) != nil,UUID(uuidString:b) != nil,a==uid || b==uid{return uid}
         return nil
     }
+    static func activityChanges(uid:String)->[JSONValue]{
+        [.object(["event":.string("*"),"schema":.string("public"),"table":.string("noise_social_activity")]),
+         .object(["event":.string("*"),"schema":.string("public"),"table":.string("noise_social_notifications"),"filter":.string("recipient_id=eq."+uid)])]
+    }
+    static func activitySignal(_ raw:JSONValue,uid:String)->(table:String,row:JSONValue)?{
+        let d=raw["payload"]["data"]
+        guard d["schema"].string=="public",let type=d["type"].string,["INSERT","UPDATE"].contains(type),let table=d["table"].string else{return nil}
+        let row=d["record"]
+        if table=="noise_social_activity",let activity=FriendActivity(row),activity.id != uid{return (table,row)}
+        if table=="noise_social_notifications",FriendNotice(row,uid:uid) != nil{return (table,row)}
+        return nil
+    }
     static func parse(_ message:URLSessionWebSocketTask.Message) throws -> JSONValue {
         let data:Data
         switch message {

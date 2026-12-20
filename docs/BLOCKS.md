@@ -73,3 +73,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.33.0: búsqueda global Deezer nativa, prompt y modo directo, 4 categorías, resultados parciales y navegación.
 
 - 0.34.0: foto/nombre de perfil, R2 personal compatible, código de amigo y directorio/invalidación Realtime.
+
+- 0.35.0: actividad social, likes y avisos con caducidad, señales Realtime y compartir opt-in local.

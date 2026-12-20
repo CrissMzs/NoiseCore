@@ -503,6 +503,30 @@ public extension CloudClient {
         guard let code=result.string,let valid=FriendCode.normalize(code)else{throw NoiseError.invalidResponse}
         return valid
     }
+    private func activityRPC(_ name:String,body:JSONValue,expectedUID:String)async throws->JSONValue{
+        guard session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        let epoch=generation
+        let value=try await authorized(path:"/rest/v1/rpc/noise_social_"+name,worker:false,method:"POST",body:body)
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        return value
+    }
+    func friendActivity(expectedUID:String)async throws->FriendActivitySnapshot{
+        let value=try await activityRPC("snapshot",body:.object([:]),expectedUID:expectedUID)
+        return try FriendActivitySnapshot(value,uid:expectedUID)
+    }
+    func publishFriendActivity(_ value:FriendPublication,expectedUID:String)async throws{
+        guard value.valid else{throw NoiseError.invalidFile}
+        _=try await activityRPC("publish",body:value.body,expectedUID:expectedUID)
+    }
+    func likeFriendActivity(_ activity:FriendActivity,expectedUID:String)async throws{
+        guard activity.id != expectedUID,activity.active()else{throw NoiseError.invalidFile}
+        _=try await activityRPC("like",body:.object(["p_recipient":.string(activity.id),"p_listen":.string(activity.listenID)]),expectedUID:expectedUID)
+    }
+    func readFriendNotices(_ ids:[String],expectedUID:String)async throws{
+        let clean=Array(Set(ids)).sorted()
+        guard !clean.isEmpty,clean.count<=100,clean.allSatisfy({UUID(uuidString:$0) != nil})else{throw NoiseError.invalidFile}
+        _=try await activityRPC("read",body:.object(["p_ids":.array(clean.map(JSONValue.string))]),expectedUID:expectedUID)
+    }
     func chat(peer: String, cursor: String? = nil, expectedUID: String) async throws -> ChatPage {
         guard let uid = session?.user.id, uid==expectedUID else { throw NoiseError.changedAccount }
         guard UUID(uuidString: peer) != nil, peer != uid else { throw NoiseError.invalidFile }
@@ -544,7 +568,7 @@ public extension CloudClient {
         socket.resume()
         defer { socket.cancel(with:.goingAway,reason:nil);connection.invalidateAndCancel() }
         try await withTaskCancellationHandler {
-            try await socket.send(.string(PhoenixInbox.join(topic:topic,token:access,changes:share ? PhoenixInbox.shareChanges(uid:uid)+PhoenixInbox.profileChanges:[])))
+            try await socket.send(.string(PhoenixInbox.join(topic:topic,token:access,changes:share ? PhoenixInbox.shareChanges(uid:uid)+PhoenixInbox.profileChanges+PhoenixInbox.activityChanges(uid:uid):[])))
             try await withThrowingTaskGroup(of:Void.self) { group in
                 group.addTask {
                     while !Task.isCancelled {
@@ -563,6 +587,7 @@ public extension CloudClient {
                         } else if event=="postgres_changes",share,await watch.joined{
                             if let table=PhoenixInbox.shareSignal(value,uid:uid){await receive(.signal(table,.null))}
                             else if let id=PhoenixInbox.profileSignal(value,uid:uid){await receive(.signal("directory-changed",.string(id)))}
+                            else if let event=PhoenixInbox.activitySignal(value,uid:uid){await receive(.signal(event.table,event.row))}
                         } else if event=="broadcast",!share,await watch.joined {
                             let name=value["payload"]["event"].string ?? ""
                             let body=value["payload"]["payload"]

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import NoiseCore
 
 enum Route: Hashable {
-    case storeCollection(StoreItem)
+    case storeCollection(StoreItem), notifications
     case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
     var title: String {
         switch self {
@@ -31,6 +31,7 @@ enum Route: Hashable {
         case .dj:return "Nøise DJ"
         case .store:return "Tienda"
         case .storeCollection(let item):return item.title
+        case .notifications:return "Notificaciones"
         case .approvals:return "Solicitudes"
         case .person:return "Perfil"
         case .personPlaylist:return "Playlist compartida"
@@ -202,6 +203,8 @@ final class AppModel: ObservableObject {
     }
     let player = NativePlayer()
     let share=ShareCoordinator()
+    let friendActivity=FriendActivityCoordinator()
+    private var activityChanges:AnyCancellable?
     private var shareChanges:AnyCancellable?
     var shareAvailable:Bool{account != nil && !offlinePrefs.offlineOnly && deviceSnapshot != nil && remoteDeviceLabel==nil}
     func wakeDeviceSnapshot(){deviceLastRead = .distantPast}
@@ -394,7 +397,8 @@ final class AppModel: ObservableObject {
         player.onStarted = { [weak self] song in self?.recordRecent(song);self?.refillRecommendations();self?.prepareNextAudio() }
         player.onNeedRecommendations={[weak self] in self?.refillRecommendations()}
         player.onPlaybackIntent={[weak self] in self?.preview.stop(resume:false)}
-        share.bind(self)
+        share.bind(self);friendActivity.bind(self)
+        activityChanges=friendActivity.objectWillChange.sink{[weak self] _ in self?.objectWillChange.send()}
         shareChanges=share.objectWillChange.sink{[weak self] _ in self?.objectWillChange.send()}
         player.onShareStart={[weak self] song,position in self?.share.playerAskedToStart(song,position:position)}
         player.remoteGate={[weak self] type,track,position in
@@ -591,7 +595,7 @@ final class AppModel: ObservableObject {
         } catch { notification = error.localizedDescription }
     }
     private func resetWork() {
-        share.stop(markHost:true)
+        share.stop(markHost:true);friendActivity.stop()
         socialRefreshTask?.cancel();socialRefreshTask=nil;socialDirectory=nil;socialBusy=false;socialError=nil;socialFetched = .distantPast;socialPending=false
         generation = UUID()
         selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[];searchIndex=MusicSearchIndex([]);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
@@ -611,7 +615,7 @@ final class AppModel: ObservableObject {
         local = []; folderName = ""
         catalog = []; journal = LibraryJournal(); recentIDs = []; downloadIDs = []
         store = OfflineStore.scoped(root: root, deployment: config, userID: member.id)
-        loadDisk(); syncStatus = "Biblioteca local";pumpDownloads();startDeviceLoop();share.start();scheduleSocialRefresh()
+        loadDisk(); syncStatus = "Biblioteca local";pumpDownloads();startDeviceLoop();friendActivity.start();share.start();scheduleSocialRefresh()
     }
     private func loadDisk() {
         artistPhotos=ArtistPhotoService(store:store)
@@ -1345,7 +1349,7 @@ final class AppModel: ObservableObject {
             var updated=downloadQueue;updated.restored()
             if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
         }
-        if changedOffline{if preferences.offlineOnly{share.stop(markHost:true);stopDeviceLoop();preview.stop(resume:false)}else{startDeviceLoop();share.start();scheduleSocialRefresh()};momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
+        if changedOffline{if preferences.offlineOnly{share.stop(markHost:true);friendActivity.stop();stopDeviceLoop();preview.stop(resume:false)}else{startDeviceLoop();friendActivity.start();share.start();scheduleSocialRefresh()};momentsTask?.cancel();momentsTask=nil;cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
         pumpDownloads()
     }
     var automaticWanted:[Track]{automaticDownloads.wanted(catalog:catalog,favorites:Set(library.favorites))}

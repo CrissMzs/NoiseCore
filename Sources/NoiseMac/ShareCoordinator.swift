@@ -68,7 +68,7 @@ final class ShareCoordinator:ObservableObject{
                     }
                 }catch{}
                 guard self.epoch==epoch,!Task.isCancelled else{return}
-                self.signal()
+                self.model?.friendActivity.disconnected();self.signal()
                 do{try await Task.sleep(for:.seconds(backoff))}catch{return};backoff=min(45,backoff*2)
             }
         }
@@ -76,11 +76,12 @@ final class ShareCoordinator:ObservableObject{
     private func receivedSignal(_ event:InboxEvent,epoch:UUID){
         guard self.epoch==epoch else{return}
         switch event{
-        case .connected:signal();model?.wakeDeviceSnapshot();model?.scheduleSocialRefresh()
+        case .connected:signal();model?.wakeDeviceSnapshot();model?.scheduleSocialRefresh();model?.friendActivity.connected()
         case .signal(let table,let payload):
             if table=="noise_share_signals"{signal()}
             else if table=="noise_device_signals"{model?.wakeDeviceSnapshot()}
             else if table=="directory-changed"{model?.scheduleSocialRefresh(payload.string)}
+            else if ["noise_social_activity","noise_social_notifications"].contains(table){model?.friendActivity.signal(table:table,row:payload)}
         default:break
         }
     }
@@ -105,7 +106,7 @@ final class ShareCoordinator:ObservableObject{
         clearBarrier();appliedEntry=nil;pendingPrepare=nil;prepareRunning=false;remoteCommandID=nil;commandDeadline=0;executed=[];commandRunning=false
         notified=[];partyApplied=[];partyDurationSent=nil;partyCloseSent=nil;partyCloseRetryAt=0;partyVotePending=nil;abandon=nil;abandonRunning=false;guestUnlocked=false
     }
-    func deviceTakenOver(){stop();start()}
+    func deviceTakenOver(){model?.friendActivity.disconnected();stop();start()}
     private func local<T>(_ action:()->T)->T{internalDepth+=1;defer{internalDepth-=1};return action()}
     private func shareable(_ track:Track?)->Bool{
         guard let track else{return false}

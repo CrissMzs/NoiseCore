@@ -226,6 +226,7 @@ struct MainView: View {
             } else { EmptyMessage(icon: "music.note.list", title: "Playlist no disponible", detail: "Es posible que haya sido eliminada en otro dispositivo.") }
         case .queue: QueueView(model: model, player: model.player)
         case .friends: FriendsPage(model: model)
+        case .notifications: SocialNotificationPage(model:model,activity:model.friendActivity,share:model.share)
         case .connections: EmptyView()
         case .dj: DJView(model:model,player:model.player)
         case .store: StoreView(model:model,preview:model.preview)
