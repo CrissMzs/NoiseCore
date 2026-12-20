@@ -56,7 +56,7 @@ struct SocialProfileEditor:View{
     }
     private func choose(){
         let panel=NSOpenPanel();panel.allowedContentTypes=[.image];panel.allowsMultipleSelection=false;panel.canChooseDirectories=false;panel.message="Selecciona una imagen de hasta 12 MB."
-        guard panel.runModal()==.OK,let url=panel.url else{return}
+        guard panel.runModal() == .OK,let url=panel.url else{return}
         photoTask?.cancel();revision=UUID();let epoch=revision;preparing=true;status="Preparando imagen…"
         photoTask=Task{
             let work=Task.detached(priority:.userInitiated){try PersonalCover.prepare(url)}
