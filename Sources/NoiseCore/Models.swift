@@ -252,9 +252,10 @@ public struct PlaybackSnapshot: Codable, Equatable, Sendable {
     public var automaticIDs:Set<String>?
     public var autoplayAnchorID:String?
     public var flowMode:Bool?
+    public var djMode:Bool?
     public var originPlaylist:String?
-    public init(trackIDs: [String], index: Int, position: Double, shuffle: Bool, repeatMode: String, volume: Double, originPlaylist:String?=nil,automaticIDs:Set<String>?=nil,autoplayAnchorID:String?=nil,flowMode:Bool?=nil) {
+    public init(trackIDs: [String], index: Int, position: Double, shuffle: Bool, repeatMode: String, volume: Double, originPlaylist:String?=nil,automaticIDs:Set<String>?=nil,autoplayAnchorID:String?=nil,flowMode:Bool?=nil,djMode:Bool?=nil) {
         self.trackIDs = trackIDs; self.index = index; self.position = position
-        self.shuffle = shuffle; self.repeatMode = repeatMode; self.volume = volume;self.originPlaylist=originPlaylist;self.automaticIDs=automaticIDs;self.autoplayAnchorID=autoplayAnchorID;self.flowMode=flowMode
+        self.shuffle = shuffle; self.repeatMode = repeatMode; self.volume = volume;self.originPlaylist=originPlaylist;self.automaticIDs=automaticIDs;self.autoplayAnchorID=autoplayAnchorID;self.flowMode=flowMode;self.djMode=djMode
     }
 }

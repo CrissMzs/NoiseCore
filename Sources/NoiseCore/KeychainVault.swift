@@ -30,3 +30,27 @@ public struct KeychainVault: SessionVault {
     }
 }
 private struct VaultError: LocalizedError { var status: OSStatus; var errorDescription: String? { "No se pudo acceder al llavero de macOS (\(status))." } }
+
+
+/// The authenticated relay returns a sealed credential. Keep even this opaque
+/// value in the macOS keychain, scoped to deployment, member and provider.
+public struct AIServiceVault:Sendable{
+    private let scope:String
+    public init(config:Deployment,member:String,provider:DJProvider){scope=config.supabaseUrl+"|"+config.workerUrl+"|"+member+"|"+provider.rawValue}
+    private var query:[String:Any]{[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.crissmzs.noisecore.ai",kSecAttrAccount as String:scope]}
+    public func read()throws->String?{
+        var q=query;q[kSecReturnData as String]=true;q[kSecMatchLimit as String]=kSecMatchLimitOne
+        var result:CFTypeRef?;let status=SecItemCopyMatching(q as CFDictionary,&result)
+        if status==errSecItemNotFound{return nil}
+        guard status==errSecSuccess,let data=result as? Data,let text=String(data:data,encoding:.utf8)else{throw VaultError(status:status)}
+        return text
+    }
+    public func save(_ text:String)throws{
+        let data=Data(text.utf8),status=SecItemUpdate(query as CFDictionary,[kSecValueData as String:data] as CFDictionary)
+        if status==errSecItemNotFound{
+            var q=query;q[kSecValueData as String]=data
+            let added=SecItemAdd(q as CFDictionary,nil);guard added==errSecSuccess else{throw VaultError(status:added)}
+        }else if status != errSecSuccess{throw VaultError(status:status)}
+    }
+    public func remove()throws{let status=SecItemDelete(query as CFDictionary);guard status==errSecSuccess || status==errSecItemNotFound else{throw VaultError(status:status)}}
+}

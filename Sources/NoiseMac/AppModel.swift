@@ -4,7 +4,7 @@ import AVFoundation
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String)
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -22,6 +22,7 @@ enum Route: Hashable {
         case .session:return "Nøise Session"
         case .connections:return "Nøise Connections"
         case .capsule:return "Nøise Capsule"
+        case .dj:return "Nøise DJ"
         case .chat: return "Chat"
         }
     }
@@ -66,6 +67,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var downloadQueue=DownloadQueue()
     @Published private(set) var downloadProgress:[String:Double]=[:]
     @Published private(set) var offlinePrefs=OfflinePreferences()
+    @Published private(set) var dj=DJSession()
+    @Published private(set) var djPreferences=DJPreferences()
+    @Published private(set) var djWorking=false
+    @Published private(set) var djStatus=""
+    @Published private(set) var djCredentialReady=false
+    private var djTask:Task<Void,Never>?
+    private var djEpoch=UUID()
     @Published private(set) var autoplayTuning=AutoplayTuning()
     @Published private(set) var recommendationWorking=false
     @Published private(set) var recommendationStatus=""
@@ -264,7 +272,7 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         generation = UUID()
-        cancelRecommendations();graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
+        cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
         imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
@@ -295,6 +303,10 @@ final class AppModel: ObservableObject {
                 try store.write(downloadQueue,name:"download-queue")
             }
             lyricPrefs=try store.read(LyricPreferences.self,name:"lyric-preferences") ?? LyricPreferences()
+            djPreferences=try store.read(DJPreferences.self,name:"dj-preferences") ?? DJPreferences()
+            dj=try store.read(DJSession.self,name:"dj-session") ?? DJSession()
+            refreshDJCredential()
+
             autoplayTuning=(try store.read(AutoplayTuning.self,name:"autoplay-tuning") ?? AutoplayTuning()).normalized
             journal = try store.read(LibraryJournal.self, name: "library") ?? LibraryJournal()
             listening=try store.read(ListeningJournal.self,name:"listening") ?? ListeningJournal()
@@ -481,7 +493,7 @@ final class AppModel: ObservableObject {
             if playlist(id)?.mix.enabled==true{player.shuffle=false}
             edit(LibraryOperation(.played, target: id))
         }
-        cancelRecommendations()
+        cancelRecommendations();cancelDJWork();if dj.active{dj.active=false;persistDJ()}
         let queueRows: [Track]
         switch route{case .home,.search:queueRows=[song];default:queueRows=playable}
         player.start(queueRows,at:song.id,originPlaylist:origin)
@@ -494,7 +506,7 @@ final class AppModel: ObservableObject {
         guard next != autoplayTuning else{return}
         do{try store.write(next,name:"autoplay-tuning");autoplayTuning=next}
         catch{notification="No se pudo guardar la configuración de reproducción automática.";return}
-        if !player.flowMode{cancelRecommendations();player.clearAutomaticUpcoming();refillRecommendations()}
+        if !player.flowMode && !player.djMode{cancelRecommendations();player.clearAutomaticUpcoming();refillRecommendations()}
     }
     private var discoveryPool:[Track]{
         tracks.filter{track in
@@ -514,9 +526,11 @@ final class AppModel: ObservableObject {
         return tree
     }
     func startFlow(){
+        cancelDJWork();if dj.active{dj.active=false;persistDJ()}
         cancelRecommendations();computeRecommendations(startFlow:true)
     }
     func refillRecommendations(){
+        if player.djMode{refillDJ();return}
         guard recommendationTask==nil,let _=player.track,!player.shuffle,player.repeatMode == .off,
               player.flowMode || autoplayTuning.enabled,player.queue.count-player.index-1<=5 else{return}
         computeRecommendations(startFlow:false)
@@ -557,6 +571,97 @@ final class AppModel: ObservableObject {
             if startFlow{
                 player.start(valid,at:valid[0].id,flowMode:true)
             }else{player.appendAutomatic(valid,session:session)}
+        }
+    }
+    private func djVault(_ provider:DJProvider)->AIServiceVault?{
+        guard let config,let account else{return nil}
+        return AIServiceVault(config:config,member:account.id,provider:provider)
+    }
+    private func refreshDJCredential(){djCredentialReady=(try? djVault(djPreferences.provider)?.read()) != nil}
+    func setDJPreferences(_ value:DJPreferences){
+        cancelDJWork()
+        do{try store.write(value,name:"dj-preferences");djPreferences=value;refreshDJCredential()}
+        catch{notification="No se pudieron guardar los ajustes de IA."}
+    }
+    func sealDJKey(_ key:String)async throws{
+        guard let client,let vault=djVault(djPreferences.provider),!offlinePrefs.offlineOnly else{throw NoiseError.noSession}
+        let epoch=generation,provider=djPreferences.provider
+        let sealed=try await client.sealAI(provider:provider,key:key)
+        guard generation==epoch,provider==djPreferences.provider else{throw NoiseError.changedAccount}
+        try vault.save(sealed);refreshDJCredential()
+    }
+    func removeDJKey(){
+        cancelDJWork()
+        do{try djVault(djPreferences.provider)?.remove();refreshDJCredential()}
+        catch{notification="No se pudo retirar la credencial de IA."}
+    }
+    private func persistDJ(){do{try store.write(dj,name:"dj-session")}catch{notification="No se pudo guardar la sesión DJ."}}
+    func setDJPerpetual(_ value:Bool){dj.perpetual=value;persistDJ();if value{refillDJ()}}
+    func setDJProactive(_ value:Bool){dj.proactive=value;persistDJ()}
+    private func cancelDJWork(){djEpoch=UUID();djTask?.cancel();djTask=nil;djWorking=false;djStatus=""}
+    func stopDJ(){
+        cancelDJWork();dj.active=false;persistDJ()
+        if player.djMode{player.stop();try? store.removeState(name:"playback")}
+    }
+    func answerDJAsk(_ yes:Bool){
+        guard dj.awaitingAnswer==true,!djWorking else{return}
+        dj.awaitingAnswer=false;persistDJ()
+        if yes{submitDJ("Sorpréndeme")}else{dj.add(.init(prompt:"No",message:"De acuerdo. Tu reproducción continúa sin cambios.",rows:[],local:true));persistDJ()}
+    }
+    func clearDJ(){stopDJ();dj=DJSession();persistDJ()}
+    func refillDJ(){
+        guard player.djMode,dj.active,dj.perpetual,djTask==nil,player.queue.count-player.index-1<=5,let intent=dj.intent else{return}
+        submitDJ(dj.sessionPrompt,continuation:true,storedIntent:intent)
+    }
+    func submitDJ(_ value:String,continuation:Bool=false,storedIntent:DJIntent?=nil){
+        let prompt=String(value.trimmingCharacters(in:.whitespacesAndNewlines).prefix(1000))
+        guard !prompt.isEmpty,djTask==nil else{return}
+        flushListening()
+        let request=UUID();djEpoch=request
+        let epoch=generation,session=player.playbackSessionID,pool=discoveryPool,rows=listening.rows,favorites=library.favorites,recent=recentIDs,lists=playlists,current=player.track
+        let previous=dj.intent,previousPrompt=dj.sessionPrompt,seen=dj.seen.union(continuation ? player.queue.map(\.id):[])
+        let cloud=client,provider=djPreferences.provider
+        let sealed=(!offlinePrefs.offlineOnly && djPreferences.useDJ) ? (try? djVault(provider)?.read()) ?? nil:nil
+        djWorking=true;djStatus="Preparando sesión…"
+        djTask=Task{[weak self] in
+            guard let self else{return}
+            defer{if djEpoch==request{djWorking=false;djTask=nil}}
+            var intent=storedIntent,local=true
+            if intent==nil,let sealed,let cloud{
+                for attempt in 1...3{
+                    do{
+                        intent=try await cloud.djIntent(provider:provider,credential:sealed,prompt:prompt,previous:previous,previousPrompt:previousPrompt)
+                        local=false;break
+                    }catch is CancellationError{return}
+                    catch{
+                        if let e=error as? NoiseError{
+                            if case .remote(let status)=e{
+                                if status==429{break}
+                                if [400,401,403,404].contains(status){djStatus=e.localizedDescription;return}
+                            }
+                            if e == .changedAccount{return}
+                        }
+                        if attempt<3{djStatus="IA · Intento \(attempt+1) de 3";do{try await Task.sleep(for:.seconds(3*attempt))}catch{return}}
+                    }
+                }
+            }
+            guard !Task.isCancelled,djEpoch==request,generation==epoch,player.playbackSessionID==session else{return}
+            let resolved=intent ?? DJIntent.local(prompt,catalog:pool,previous:previous)
+            if resolved.comand=="ask"{
+                dj.awaitingAnswer=true;dj.add(.init(prompt:prompt,message:resolved.response,rows:[],local:local));djStatus="";persistDJ();return
+            }
+            let work=Task.detached(priority:.utility){DJPlanner.batch(catalog:pool,intent:resolved,current:current,stats:rows,favorites:favorites,recent:recent,playlists:lists,seen:seen)}
+            let candidates=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
+            guard !Task.isCancelled,djEpoch==request,generation==epoch,player.playbackSessionID==session else{return}
+            let valid=candidates.compactMap{track($0.id)}.filter{!offlinePrefs.offlineOnly || $0.isLocal || downloadIDs.contains($0.id)}
+            guard !valid.isEmpty else{
+                dj.add(.init(prompt:prompt,message:"No hay más coincidencias disponibles sin repetir canciones.",rows:[],local:local));djStatus="Sin más coincidencias";dj.active=false;persistDJ();return
+            }
+            cancelRecommendations();dj.awaitingAnswer=false;dj.intent=resolved;dj.sessionPrompt=prompt;dj.active=true
+            dj.add(.init(prompt:continuation ? "Modo perpetuo":prompt,message:resolved.response,rows:valid.map(\.id),local:local));persistDJ()
+            djStatus=local ? "Modo offline":"Modo híbrido"
+            if continuation{player.appendAutomatic(valid,session:session)}
+            else{player.start(valid,at:valid[0].id,djMode:true)}
         }
     }
     private func mixPlan(id:String,rows:[Track],index:Int,next:Int)->MixPlan? {
@@ -608,7 +713,7 @@ final class AppModel: ObservableObject {
             var updated=downloadQueue;updated.restored()
             if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
         }
-        if changedOffline{cancelRecommendations();player.clearAutomaticUpcoming();refillRecommendations()}
+        if changedOffline{cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()}
         pumpDownloads()
     }
     func enqueueDownloads(_ tracks:[Track]){

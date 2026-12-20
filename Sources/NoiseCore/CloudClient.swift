@@ -137,6 +137,22 @@ public actor CloudClient {
         guard generation == epoch else { throw NoiseError.changedAccount }
         return result
     }
+    public func sealAI(provider:DJProvider,key:String)async throws->String{
+        guard !key.isEmpty,key.count<=8192 else{throw NoiseError.invalidConfiguration("Clave de IA inválida.")}
+        let value=try await authorized(path:"/functions/v1/noise-ai",worker:false,method:"POST",body:.object(["action":.string("seal"),"provider":.string(provider.rawValue),"key":.string(key)]))
+        guard let credential=value["credential"].string,!credential.isEmpty,credential.count<=32000 else{throw NoiseError.invalidResponse}
+        return credential
+    }
+    public func djIntent(provider:DJProvider,credential:String,prompt:String,previous:DJIntent?,previousPrompt:String)async throws->DJIntent{
+        let latest=String(prompt.prefix(1000))
+        var context=latest
+        if let previous,!previousPrompt.isEmpty{
+            let data:JSONValue = .object(["previous":.object(["prompt":.string(String(previousPrompt.prefix(220))),"Artist":.array(previous.Artist.prefix(3).map{.string(String($0.prefix(60)))}),"Album":.array(previous.Album.prefix(3).map{.string(String($0.prefix(60)))}),"Genre":.array(previous.Genre.prefix(3).map{.string(String($0.prefix(60)))}),"comand":.string(previous.comand),"year":.string(previous.year)]),"latest":.string(latest)])
+            if let bytes=try? JSONEncoder().encode(data),let text=String(data:bytes,encoding:.utf8),text.count<=1000{context=text}
+        }
+        let packet=try await authorized(path:"/functions/v1/noise-ai",worker:false,method:"POST",body:.object(["action":.string("generate"),"kind":.string("dj_intent_v6"),"provider":.string(provider.rawValue),"credential":.string(credential),"context":.string(context)]))
+        return try DJIntent(strict:packet)
+    }
     public func verifyMembership() async throws -> JSONValue {
         let result = try await authorized(path: "/me", worker: true)
         guard result["id"].string == session?.user.id else { throw NoiseError.unauthorized }

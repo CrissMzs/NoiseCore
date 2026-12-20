@@ -93,6 +93,7 @@ struct MainView: View {
             smallLabel("EXPLORAR").padding(.top,8)
             nav(.home, icon: "house", title: "Inicio")
             nav(.library, icon: "square.stack", title: "Biblioteca")
+            nav(.dj,icon:"waveform",title:"Nøise DJ")
             if model.account != nil { nav(.friends, icon: "person.2", title: "Amigos");nav(.wrapped,icon:"chart.bar.xaxis",title:"Estadísticas") }
             smallLabel("BIBLIOTECA").padding(.top, 20)
             nav(.favorites, icon: "heart", title: "Favoritas")
@@ -176,6 +177,7 @@ struct MainView: View {
         case .queue: QueueView(model: model, player: model.player)
         case .friends: FriendsPage(model: model)
         case .connections: EmptyView()
+        case .dj: DJView(model:model,player:model.player)
         case .capsule(let month): CapsuleView(model:model,month:month)
         case .wrapped: ListeningStatsView(model:model)
         case .session(let id): ListeningSessionView(model:model,id:id)

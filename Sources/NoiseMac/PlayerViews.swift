@@ -10,7 +10,7 @@ struct PlayerTransport: View {
     var expandAction:(()->Void)? = nil
     var body: some View {
         HStack(spacing: large ? 12 : 3) {
-            IconButton(symbol: "shuffle", label: "Aleatorio", color: player.shuffle ? accent : .secondary, size: large ? 21 : 15) { player.shuffle.toggle() }
+            if !player.djMode{IconButton(symbol: "shuffle", label: "Aleatorio", color: player.shuffle ? accent : .secondary, size: large ? 21 : 15) { player.shuffle.toggle() }}
             IconButton(symbol: "backward.end.fill", label: "Anterior", color: .primary, size: large ? 24 : 17) { player.previous() }
             Button { player.toggle() } label: {
                 ZStack {
@@ -24,10 +24,10 @@ struct PlayerTransport: View {
                 IconButton(symbol:"arrow.up.left.and.arrow.down.right",label:"Reproductor a pantalla completa",color:.primary,size:16,action:expandAction)
                     .accessibilityIdentifier("noise.expandPlayer")
             }
-            IconButton(symbol: player.repeatMode == .one ? "repeat.1" : "repeat", label: "Repetir: " + player.repeatMode.rawValue, color: player.repeatMode == .off ? .secondary : accent, size: large ? 21 : 15) {
+            if !player.djMode{IconButton(symbol: player.repeatMode == .one ? "repeat.1" : "repeat", label: "Repetir: " + player.repeatMode.rawValue, color: player.repeatMode == .off ? .secondary : accent, size: large ? 21 : 15) {
                 let all = NativePlayer.RepeatMode.allCases
                 if let i = all.firstIndex(of: player.repeatMode) { player.repeatMode = all[(i + 1) % all.count] }
-            }
+            }}
         }.disabled(player.track == nil)
     }
 }

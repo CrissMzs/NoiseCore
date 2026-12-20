@@ -1,4 +1,4 @@
-# NøiseCore · 0.14.0
+# NøiseCore · 0.15.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,11 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.15.0
+
+- Nøise DJ local/híbrido: mismos comandos y contrato de intención JSON del relay autenticado, credenciales selladas en Llavero, historial y modo perpetuo sin repeticiones.
+- La IA se activa explícitamente; sin ella se buscan candidatos locales. Ask no cambia la reproducción. DJ oculta aleatorio y repetición. Afinado avanzado, proactividad, Data y validación en cuenta real pendientes.
 
 ## Novedades 0.14.0
 

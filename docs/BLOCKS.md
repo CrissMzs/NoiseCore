@@ -12,7 +12,7 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | 07 · Letras y portada animada, player completo | app.js, player-sheet.js, player-132.css | 0.8 player panorámico y LRC; 0.10 portadas animadas y caché; 0.11 letras por palabra, roles, Kanji y descarga; compartir, timeline, ondas y QA pendientes |
 | 08 · Amigos, perfiles, chat y Blend | social.js, social-chat.js, noise-blend.js | Parcial 0.3–0.4 |
 | 09 · Estadísticas, ADN, Wrapped, Sessions, Capsule | music-discovery.js, monthly-wrapped.js, listening-sessions.js | 0.7: captura, diario CAS, panel de actividad y Sessions locales; 0.14 Wrapped, Capsule y mapa de actividad; audio de recap y admin pendientes |
-| 10 · Flow, DJ, reproducir a continuación, Data | music-discovery.js, dj-session.js, app.js | 0.12 Flow y reproducción automática conectados; DJ, Data y comparación pendientes |
+| 10 · Flow, DJ, reproducir a continuación, Data | music-discovery.js, dj-session.js, app.js | 0.12 Flow y reproducción automática; 0.15 DJ offline/híbrido y relay; afinado avanzado, proactividad, Data y comparación pendientes |
 | 11 · Connections, Universe, Moments, Car Mode | app.js, visualizadores, player-132.css | 0.13 Connections y Universe conectados con ramas reales; fotos, animaciones, Moments y Car Mode pendientes |
 | 12 · Share, Party, control remoto, compartir canciones | app.js, servicios Realtime y Worker | Pendiente |
 | 13 · Tienda, importación autorizada, cola y moderación | app.js, Worker | Pendiente |
@@ -34,3 +34,4 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.12.0: grafo musical, Flow y reproducción a continuación; admisión por afinidad, raíz estable, límite de artistas y ADN subordinado.
 - 0.13.0: Connections/Universe nativos, anillos y rama round-robin, selección de canciones y navegación sin expansión automática.
 - 0.14.0: resumen mensual, rachas y heatmap en calendario, 12 historias, Capsule temporal con guardado explícito e idempotente.
+- 0.15.0: DJ con comandos, intención estricta, relay, llavero y modo perpetuo; ask sin sustituir música.
