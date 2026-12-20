@@ -17,6 +17,7 @@ struct ListeningStatsView:View {
             Picker("Periodo",selection:$period){ForEach(ListeningSummary.Period.allCases){Text($0.label).tag($0)}}.pickerStyle(.segmented)
             Picker("Estadísticas",selection:$tab){ForEach(["Actividad","Artistas","Canciones","Géneros"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
             if tab=="Actividad"{
+                WrappedEntry(model:model)
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:160))],spacing:10){
                     metric("Tiempo escuchado",value:time(data.seconds),icon:"clock")
                     metric("Reproducciones",value:String(data.plays),icon:"play.fill")

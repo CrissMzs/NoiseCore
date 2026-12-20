@@ -176,6 +176,7 @@ struct MainView: View {
         case .queue: QueueView(model: model, player: model.player)
         case .friends: FriendsPage(model: model)
         case .connections: EmptyView()
+        case .capsule(let month): CapsuleView(model:model,month:month)
         case .wrapped: ListeningStatsView(model:model)
         case .session(let id): ListeningSessionView(model:model,id:id)
         case .chat(let peer, let name): ChatPageView(model: model, peer: peer, name: name).id(peer)

@@ -1,4 +1,4 @@
-# NøiseCore · 0.13.0
+# NøiseCore · 0.14.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,11 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.14.0
+
+- Wrapped mensual con doce historias, rachas, obsesión, géneros, personalidad y mapa de actividad escalado por mes; Capsule temporal que solo crea una playlist al confirmar Guardar.
+- La música de fondo del recap, sus animaciones y la comparación con datos reales de la cuenta quedan pendientes.
 
 ## Novedades 0.13.0
 

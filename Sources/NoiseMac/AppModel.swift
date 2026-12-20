@@ -4,7 +4,7 @@ import AVFoundation
 import NoiseCore
 
 enum Route: Hashable {
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections
+    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String)
     var title: String {
         switch self {
         case .home: return "Inicio"
@@ -21,6 +21,7 @@ enum Route: Hashable {
         case .wrapped:return "Estadísticas"
         case .session:return "Nøise Session"
         case .connections:return "Nøise Connections"
+        case .capsule:return "Nøise Capsule"
         case .chat: return "Chat"
         }
     }
@@ -54,6 +55,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var local: [Track] = []
     @Published private(set) var journal = LibraryJournal()
     @Published private(set) var listening=ListeningJournal()
+    @Published private(set) var capsule:WrappedSummary?
     @Published private(set) var sessions=ListeningSessions()
     @Published private(set) var statsStatus="Local"
     private var listenTracker=ListeningTracker()
@@ -262,7 +264,7 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         generation = UUID()
-        cancelRecommendations();graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning()
+        cancelRecommendations();graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
         imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
@@ -351,6 +353,21 @@ final class AppModel: ObservableObject {
             let d=ListeningDelta(track:song,day:ListeningDay.key(Date()),seconds:0,local:false,plays:0,loopMax:0,decision:.removedLikes,entry:UUID(),at:Date())
             recordListening([d])
         }
+    }
+    func openCapsule(_ summary:WrappedSummary){
+        guard !summary.capsule.isEmpty else{return}
+        capsule=summary;navigate(.capsule(summary.monthKey))
+    }
+    func saveCapsule(_ summary:WrappedSummary){
+        guard capsule?.monthKey==summary.monthKey else{return}
+        let ids=summary.capsule.map(\.id)
+        guard !ids.isEmpty else{return}
+        if let existing=playlists.first(where:{$0.name==summary.capsuleName && $0.trackIDs==ids}){
+            navigate(.playlist(existing.id));return
+        }
+        let id=UUID().uuidString.lowercased()
+        edit(LibraryOperation(.createCapsule,target:id,text:summary.capsuleName,trackIDs:ids))
+        if playlist(id) != nil{navigate(.playlist(id))}
     }
     func createPlaylist(_ name: String) {
         let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
