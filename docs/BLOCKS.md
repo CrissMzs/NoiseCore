@@ -7,7 +7,7 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 | 02 · Biblioteca, playlists, búsquedas, álbum y artista | app.js, library-index.js, playlist-visibility.js | Parcial 0.1–0.2; QA pendiente |
 | 03 · Player, cola, controles del sistema | player.js, playback-source.js, player-sheet.js | 0.8 transporte superior y expansión explícita; QA pendiente |
 | 04 · Mix Mode: modelo, editor, persistencia y audio | playlist-mix.js, mix-editor.js, player.js | 0.5: editor/persistencia/preview; 0.6: transporte PCM local conectado; QA y caso remoto pendientes |
-| 05 · Audio: transporte PCM, reproducción continua, crossfade, EQ, K, normalización | player.js, audio-preferences.js, equalizer.js, audio-processing.js | 0.6: PCM, gapless/crossfade/EQ local portados; K, normalización, remoto y QA pendientes |
+| 05 · Audio: transporte PCM, reproducción continua, crossfade, EQ, K, normalización | player.js, audio-preferences.js, equalizer.js, audio-processing.js | 0.6: PCM, gapless/crossfade/EQ local; 0.20 caché acotada del siguiente audio remoto cuando hay buffer; K, normalización, transición inicial desde streaming y QA pendientes |
 | 06 · Descargas offline y calidad | app.js, playback-source.js, large-audio.js | 0.9: cola durable, reanudación de trabajos, calidad, descargas de colección manuales y modo offline; auto-descargas/rangos y QA pendientes |
 | 07 · Letras y portada animada, player completo | app.js, player-sheet.js, player-132.css | 0.8 player panorámico y LRC; 0.10 portadas animadas y caché; 0.11 letras por palabra, roles, Kanji y descarga; compartir, timeline, ondas y QA pendientes |
 | 08 · Amigos, perfiles, chat y Blend | social.js, social-chat.js, noise-blend.js | Parcial 0.3–0.4 |
@@ -39,3 +39,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.17.0: Nøise Data, relay SSE, cache de descripciones y tres preguntas con respuestas de seguimiento.
 - 0.18.0: control por propietario, lease, transporte/conmutación remotos y transferencia mediante el RPC existente.
 - 0.19.0: catálogo Deezer paginado, coincidencias con biblioteca y preview transitorio separado.
+
+- 0.20.0: cache especulativa por cuenta, prioridad a audio local, preparación PCM sin reiniciar el transporte.

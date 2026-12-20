@@ -36,4 +36,20 @@ final class DownloadQueueTests:XCTestCase {
         let store=OfflineStore(root:root);XCTAssertEqual(store.audio(a),file)
         try store.removeAudio(a);XCTAssertNil(store.audio(a))
     }
+    func testSpeculativeCacheProtectsPlaybackAndPermanentDownloads()throws{
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer{try? FileManager.default.removeItem(at:root)}
+        let permanent=root.appendingPathComponent("audio")
+        let cacheRoot=root.appendingPathComponent("playback-cache")
+        let cache=cacheRoot.appendingPathComponent("audio")
+        for folder in [permanent,cache]{try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)}
+        let active=cache.appendingPathComponent("playing.mp3"),stale=cache.appendingPathComponent("stale.mp3"),download=permanent.appendingPathComponent("saved.mp3")
+        for file in [active,stale,download]{try Data(repeating:1,count:20).write(to:file)}
+        let store=OfflineStore(root:cacheRoot)
+        XCTAssertTrue(try store.trimAudioCache(to:20,protect:[active]))
+        XCTAssertTrue(FileManager.default.fileExists(atPath:active.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath:stale.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath:download.path))
+        XCTAssertFalse(try store.trimAudioCache(to:0,protect:[active]))
+    }
 }

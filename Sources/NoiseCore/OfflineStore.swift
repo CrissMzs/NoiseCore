@@ -68,12 +68,12 @@ public struct OfflineStore: Sendable {
     public func removeAudio(_ track:Track,source:String)throws{
         for file in files(track,source:source) where FileManager.default.fileExists(atPath:file.path){try FileManager.default.removeItem(at:file)}
     }
-    public func download(_ track:Track,url:URL,source:String?=nil,progress:(@Sendable (Double?)->Void)?=nil) async throws -> URL {
+    public func download(_ track:Track,url:URL,source:String?=nil,progress:(@Sendable (Double?)->Void)?=nil,maxBytes:Int64?=nil) async throws -> URL {
         guard let source=source ?? track.source else{throw NoiseError.missingAudio}
         if let cached=audio(track,source:source){return cached}
         let settings=URLSessionConfiguration.ephemeral
         settings.timeoutIntervalForRequest=90;settings.timeoutIntervalForResource=3600
-        let delegate=OfflineTransferDelegate(progress:progress)
+        let delegate=OfflineTransferDelegate(progress:progress,maxBytes:maxBytes)
         let session=URLSession(configuration:settings,delegate:delegate,delegateQueue:nil)
         defer{session.finishTasksAndInvalidate()}
         let (file,response)=try await session.download(from:url)
@@ -84,6 +84,7 @@ public struct OfflineStore: Sendable {
         let mime=h.mimeType?.lowercased() ?? ""
         guard (mime.hasPrefix("audio/") || mime=="application/octet-stream"),
             (try file.resourceValues(forKeys:[.fileSizeKey])).fileSize ?? 0 > 0 else{throw NoiseError.invalidFile}
+        if let maxBytes,Int64((try file.resourceValues(forKeys:[.fileSizeKey])).fileSize ?? 0)>maxBytes{throw NoiseError.invalidFile}
         let ext=URL(fileURLWithPath:source).pathExtension.lowercased()
         let sanitized=Self.extensions.contains(ext) ? ext:"mp3"
         let target=try directory("audio").appendingPathComponent(Self.digest(track.id+"|"+source)).appendingPathExtension(sanitized)
@@ -94,6 +95,23 @@ public struct OfflineStore: Sendable {
         }
         progress?(1)
         return target
+    }
+    /// Only call on the separate, expendable playback cache. Never prune
+    /// the permanent downloads directory. Retain the active PCM files.
+    public func trimAudioCache(to maximum:Int64,protect:Set<URL>)throws->Bool{
+        let folder=root.appendingPathComponent("audio")
+        guard FileManager.default.fileExists(atPath:folder.path) else{return true}
+        let keys:Set<URLResourceKey>=[.fileSizeKey,.isRegularFileKey,.contentModificationDateKey]
+        let entries=try FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:Array(keys),options:[.skipsHiddenFiles]).compactMap{file -> (URL,Int64,Date)? in
+            guard let values=try? file.resourceValues(forKeys:keys),values.isRegularFile==true else{return nil}
+            return (file,Int64(values.fileSize ?? 0),values.contentModificationDate ?? .distantPast)
+        }.sorted{$0.2<$1.2}
+        var total=entries.reduce(Int64(0)){$0+$1.1}
+        let protected=Set(protect.map{$0.standardizedFileURL})
+        for (file,size,_) in entries where total>max(0,maximum) && !protected.contains(file.standardizedFileURL){
+            try FileManager.default.removeItem(at:file);total-=size
+        }
+        return total<=max(0,maximum)
     }
     public func artwork(_ key: String) -> URL? {
         let file = root.appendingPathComponent("artwork").appendingPathComponent(Self.digest(key))
@@ -112,9 +130,11 @@ public struct OfflineStore: Sendable {
 private final class OfflineTransferDelegate:NSObject,URLSessionDownloadDelegate,@unchecked Sendable {
     private let progress:(@Sendable (Double?)->Void)?
     private var lastReport=Date.distantPast
-    init(progress:(@Sendable (Double?)->Void)?){self.progress=progress}
+    private let maxBytes:Int64?
+    init(progress:(@Sendable (Double?)->Void)?,maxBytes:Int64?){self.progress=progress;self.maxBytes=maxBytes}
     func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didFinishDownloadingTo location:URL){}
     func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didWriteData bytesWritten:Int64,totalBytesWritten:Int64,totalBytesExpectedToWrite:Int64){
+        if let maxBytes,totalBytesWritten>maxBytes || totalBytesExpectedToWrite>maxBytes{downloadTask.cancel();return}
         let now=Date();guard now.timeIntervalSince(lastReport)>=0.3 else{return};lastReport=now
         progress?(totalBytesExpectedToWrite>0 ? min(1,Double(totalBytesWritten)/Double(totalBytesExpectedToWrite)):nil)
     }

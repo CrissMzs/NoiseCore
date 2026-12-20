@@ -1,4 +1,4 @@
-# NøiseCore · 0.19.0
+# NøiseCore · 0.20.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.20.0
+
+- Preparación especulativa de la siguiente pista en disco, limitada a 32 MiB por transferencia y 128 MiB de caché por cuenta. Primero las descargas y archivos locales. No bloquea el streaming ni reinicia la pista actual; solo anticipa PCM cuando hay buffer suficiente. La primera transición desde streaming AVPlayer y el audio remoto a baja velocidad aún requieren validación.
 
 ## Novedades 0.19.0
 

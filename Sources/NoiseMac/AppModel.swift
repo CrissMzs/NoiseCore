@@ -145,6 +145,11 @@ final class AppModel: ObservableObject {
     private var lyricsTask: Task<Void, Never>?
     private var folderTask: Task<Void, Never>?
     private var downloadTasks: [String: Task<Void, Never>] = [:]
+    private var stageTask:Task<Void,Never>?
+    private var stageKey:String?
+    private var stageEpoch=UUID()
+    private var stageRetry:[String:Date]=[:]
+    private var stageStore:OfflineStore{OfflineStore(root:store.root.appendingPathComponent("playback-cache"))}
     private var autoSync: Task<Void, Never>?
     private var history: [Route] = []
 
@@ -173,13 +178,14 @@ final class AppModel: ObservableObject {
             guard let self else{return}
             let deltas=self.listenTracker.boundary(reason);self.recordListening(deltas)
         }
-        player.onStarted = { [weak self] song in self?.recordRecent(song);self?.refillRecommendations() }
+        player.onStarted = { [weak self] song in self?.recordRecent(song);self?.refillRecommendations();self?.prepareNextAudio() }
         player.onNeedRecommendations={[weak self] in self?.refillRecommendations()}
         player.onPlaybackIntent={[weak self] in self?.preview.stop(resume:false)}
         player.remoteGate={[weak self] type,track,position in self?.gateDevice(type,track:track,position:position) ?? false}
         player.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
             try? self.store.write(snapshot, name: "playback")
+            self.prepareNextAudio()
         }
     }
     var socialClient: CloudClient? { account == nil ? nil : client }
@@ -293,6 +299,7 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         generation = UUID()
+        cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
@@ -889,7 +896,47 @@ final class AppModel: ObservableObject {
     }
     func localAudio(_ track:Track)->URL? {
         if let path=track.localPath,FileManager.default.fileExists(atPath:path){return URL(fileURLWithPath:path)}
-        return store.audio(track) ?? manifestByID[track.id].flatMap{store.audio($0)}
+        return permanentAudio(track) ?? (!offlinePrefs.offlineOnly ? stagedAudio(track):nil)
+    }
+    private func permanentAudio(_ track:Track)->URL?{
+        store.audio(track) ?? manifestByID[track.id].flatMap{store.audio($0)}
+    }
+    private func stagedAudio(_ track:Track)->URL?{
+        guard let source=offlinePrefs.streamQuality.source(for:track) else{return nil}
+        return stageStore.audio(track,source:source)
+    }
+    private func cancelStage(){
+        stageTask?.cancel();stageKey=nil
+    }
+    private func prepareNextAudio(){
+        guard account != nil,!offlinePrefs.offlineOnly,preview.item==nil,downloadTasks.isEmpty,let client,
+              let track=player.speculativeNext,track.localPath==nil,
+              let source=offlinePrefs.streamQuality.source(for:track),
+              permanentAudio(track)==nil,stagedAudio(track)==nil else{if stageTask != nil{cancelStage()};return}
+        let key=track.id+"|"+source
+        if stageKey==key{return}
+        guard stageTask==nil else{cancelStage();return}
+        if (stageRetry[key] ?? .distantPast)>Date(){return}
+        let cache=stageStore,epoch=generation
+        let protected=Set(player.protectedTracks.compactMap{stagedAudio($0)})
+        stageKey=key;let request=UUID();stageEpoch=request
+        stageRetry=stageRetry.filter{$0.value>Date()}
+        stageTask=Task(priority:.background){[weak self] in
+            defer{if let self,self.generation==epoch,self.stageEpoch==request{self.stageKey=nil;self.stageTask=nil}}
+            do{
+                // Leave space for at most one 32 MiB speculative download.
+                guard try cache.trimAudioCache(to:96*1024*1024,protect:protected) else{return}
+                let signed=try await client.sign(source)
+                try Task.checkCancellation()
+                _=try await cache.download(track,url:signed,source:source,maxBytes:32*1024*1024)
+                try Task.checkCancellation()
+                guard let self,self.generation==epoch,self.stageEpoch==request,self.stageKey==key else{return}
+                self.player.refreshPreparedAudio()
+            }catch{
+                guard let self,self.generation==epoch,!Task.isCancelled else{return}
+                self.stageRetry[key]=Date().addingTimeInterval(90)
+            }
+        }
     }
     private func resolveAudio(_ track: Track) async throws -> URL {
         if let file=localAudio(track){return file}
@@ -916,6 +963,7 @@ final class AppModel: ObservableObject {
     }
     func setOfflinePreferences(_ preferences:OfflinePreferences){
         let changedOffline=offlinePrefs.offlineOnly != preferences.offlineOnly
+        cancelStage()
         do{try store.write(preferences,name:"offline-preferences");offlinePrefs=preferences}
         catch{notification="No se pudieron guardar los ajustes.";return}
         if preferences.offlineOnly{
@@ -926,6 +974,7 @@ final class AppModel: ObservableObject {
         pumpDownloads()
     }
     func enqueueDownloads(_ tracks:[Track]){
+        cancelStage()
         guard account != nil else{return}
         var q=downloadQueue
         guard q.enqueue(tracks,quality:offlinePrefs.downloadQuality,have:downloadIDs)>0 else{return}
@@ -967,6 +1016,7 @@ final class AppModel: ObservableObject {
         guard capacity>0 else{return}
         var q=downloadQueue
         let jobs=q.begin(capacity:capacity,excluding:Set(downloadTasks.keys))
+        if !jobs.isEmpty{cancelStage()}
         if !jobs.isEmpty{
             guard saveQueue(q)else{return}
             for job in jobs{startDownload(job,client:client)}

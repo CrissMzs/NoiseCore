@@ -32,6 +32,8 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 | Ajustes avanzados | Pendiente | Dynamic palette, Liquid Glass, idioma, rendimiento, audio, tutoriales y avisos de versión. |
 | Pruebas de regresión iOS/macOS | Pendiente | iOS será otro target; la PWA no cambia. |
 
+**0.20:** prefetch del próximo audio remoto condicionado al buffer, cache limitada y aislada de descargas. No garantiza transición PCM si la pista saliente está en AVPlayer ni si el archivo entrante no termina de descargarse.
+
 ## Puertas de calidad
 1. Compilar y ejecutar en macOS 14/15+ Apple Silicon; CI macOS debe estar verde.
 2. Validar con una cuenta de prueba real: lectura de catálogo, reproducción,

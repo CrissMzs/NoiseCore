@@ -310,6 +310,24 @@ final class NativePlayer: ObservableObject {
         let previous=Array(queue.prefix(index+1)),remaining=queue.dropFirst(index+1).filter{!automaticIDs.contains($0.id)}
         queue=previous+remaining;automaticIDs.subtract(removed);updateLookahead(resetCommitted:true);saveSnapshot(force:true)
     }
+    /// Do not restart or seek an active song when a speculative transfer finishes.
+    func refreshPreparedAudio(){updateLookahead(resetCommitted:false)}
+    var speculativeNext:Track?{
+        guard wantsLocalPlayback,playing,!loading,!shuffle,repeatMode != .one,queue.indices.contains(index) else{return nil}
+        // A remote item must have a substantial buffer before competing for bandwidth.
+        if !usingPCM{
+            guard let item=player.currentItem,item.isPlaybackLikelyToKeepUp else{return nil}
+            let buffered=item.loadedTimeRanges.map{$0.timeRangeValue}.filter{$0.start.seconds<=position && CMTimeRangeGetEnd($0).seconds>=position}.map{CMTimeRangeGetEnd($0).seconds-position}.max() ?? 0
+            guard buffered >= 30 || (duration>0 && buffered>=max(0,duration-position-0.5)) else{return nil}
+        }
+        if duration>0,duration-position<8{return nil}
+        let next=index+1<queue.count ? index+1 : (repeatMode == .all ? 0 : -1)
+        return queue.indices.contains(next) && next != index ? queue[next]:nil
+    }
+    var protectedTracks:[Track]{
+        guard queue.indices.contains(index) else{return []}
+        return [index-1,index,index+1,repeatMode == .all ? 0:-1].filter{queue.indices.contains($0)}.map{queue[$0]}
+    }
     func refreshMix(){updateLookahead(resetCommitted:true)}
     private func pcmPosition(_ value:PCMClockSpan.Position,playing:Bool,loading:Bool) {
         guard usingPCM,queue.indices.contains(value.index) else{return}
