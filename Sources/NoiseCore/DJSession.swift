@@ -119,6 +119,12 @@ public enum DJPlanner{
             if requested.isEmpty && albums.isEmpty && wanted.isEmpty && intent.year.isEmpty{return nil}
             return 100+min(20,log1p(weighted[track.id] ?? 0))+(fav.contains(track.id) ? 0.8:0)+(track.audioMetadata?.rank ?? 0)*0.00000001
         }
-        return take(available.compactMap{track in score(track).map{(track,$0)}}.sorted{a,b in a.1==b.1 ? a.0.id<b.0.id:a.1>b.1}.map(\.0))
+        var ranked:[(track:Track,score:Double)]=[]
+        for track in available{if let rating=score(track){ranked.append((track,rating))}}
+        ranked.sort{a,b in
+            if a.score==b.score{return a.track.id<b.track.id}
+            return a.score>b.score
+        }
+        return take(ranked.map{ $0.track })
     }
 }
