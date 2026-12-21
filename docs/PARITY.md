@@ -79,3 +79,5 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 - 0.51.0 · Nøise K en Audio y reproductor. Instalación opcional, procesamiento local cancelable hasta seis minutos, archivo por cuenta, mezcla de voz con reloj PCM y respaldo original. Las transiciones de Mix Mode conservan el audio original. Faltan la cola de varias pistas y el intercambio temporal.
 
 - 0.52.0 · Cola local Nøise K de hasta treinta canciones por cuenta. Pausar, reanudar, quitar, reintentar y continuar después de errores o reinicios. Las conversiones interrumpidas se reinician por canción.
+
+- 0.53.0 · Bandeja Realtime por cuenta, chats sin leer, historial local y avisos opcionales para mensajes, likes, descargas, Share y aprobaciones. Se detiene al pasar a sin conexión. Pendiente validar entrega con dos cuentas y permisos de macOS.

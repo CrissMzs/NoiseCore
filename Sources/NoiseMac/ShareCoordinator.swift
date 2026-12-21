@@ -177,7 +177,7 @@ final class ShareCoordinator:ObservableObject{
         if party != nil,host,model.player.repeatMode != .off{model.player.repeatMode = .off}
         if old?.party != nil,new?.party==nil{model.player.clearPartyWinner()}
         if old?.party?.round != new?.party?.round{partyDurationSent=nil;partyCloseSent=nil;partyCloseRetryAt=0;partyVotePending=nil}
-        for invite in next.invites where notified.insert(invite.id).inserted{model.notification=invite.name+" te invitó a Nøise Share."}
+        for invite in next.invites where notified.insert(invite.id).inserted{model.notification=invite.name+" te invitó a Nøise Share.";model.inbox.notify(.system,invite.name+" te invitó a Nøise Share.",id:invite.id)}
         notified.formIntersection(next.invites.map(\.id))
         if let result=new?.commandResult,result==remoteCommandID{
             if new?.commandOK==false{model.notification="El anfitrión no pudo completar el cambio."}

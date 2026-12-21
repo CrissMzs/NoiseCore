@@ -76,6 +76,13 @@ struct SocialNotificationPage:View{
                     }.padding(8).disabled(share.busy || !share.canUse)
                 }
             }
+            if !model.unreadChats.isEmpty {
+                SectionTitle(title:"Mensajes")
+                ForEach(model.unreadChats.keys.sorted(),id:\.self) { peer in
+                    let name=model.unreadChats[peer] ?? "Chat"
+                    Button { model.navigate(.chat(peer,name)) } label: { Label(name,systemImage:"message.fill") }
+                }
+            }
             SectionTitle(title:"Me gusta")
             if activity.visibleNotices.isEmpty{EmptyMessage(icon:"heart",title:"No hay notificaciones",detail:"Aquí aparecerán los likes de tus amigos mientras escuchas música.")}
             ForEach(activity.visibleNotices){notice in
@@ -106,7 +113,7 @@ struct ProfileToolbarButton:View{
     @ObservedObject var share:ShareCoordinator
     let person:SocialPerson
     @State private var open=false
-    private var unread:Int{activity.unread+share.invited.count}
+    private var unread:Int{activity.unread+share.invited.count+model.unreadChats.count}
     var body:some View{
         Button{open.toggle()}label:{
             ZStack(alignment:.topTrailing){

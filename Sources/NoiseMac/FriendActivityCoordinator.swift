@@ -76,7 +76,12 @@ final class FriendActivityCoordinator:ObservableObject{
     func signal(table:String,row:JSONValue){
         guard let uid else{return}
         if table=="noise_social_activity",let value=FriendActivity(row),value.id != uid{merge(value)}
-        else if table=="noise_social_notifications",let value=FriendNotice(row,uid:uid){merge(value)}
+        else if table=="noise_social_notifications",let value=FriendNotice(row,uid:uid){
+            if value.read==nil,!notices.contains(where:{$0.id==value.id}) {
+                model?.inbox.notify(.likes,value.sender+" le dio like a tu canción.",id:value.id)
+            }
+            merge(value)
+        }
     }
     private func merge(_ value:FriendActivity){
         if let newest=latestActivity[value.id],value.updated<newest{return}

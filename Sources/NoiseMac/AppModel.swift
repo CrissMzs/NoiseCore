@@ -175,6 +175,9 @@ final class AppModel: ObservableObject {
             do{
                 let result=try await client.approvalDirectory()
                 guard generation==epoch else{return}
+                if result.admin, let prior=approvals, result.items.count > prior.items.count {
+                    inbox.notify(.approvals,"Hay nuevas canciones pendientes de revisión.")
+                }
                 approvals=result;approvalStatus=result.items.isEmpty ? "No hay canciones pendientes.":""
             }catch{if generation==epoch{approvals=nil;approvalStatus=error.localizedDescription}}
         }
@@ -211,6 +214,8 @@ final class AppModel: ObservableObject {
         }
     }
     let player = NativePlayer()
+    let inbox = MacInbox()
+    @Published var unreadChats:[String:String]=[:]
     let karaoke = KaraokeCoordinator()
     let share=ShareCoordinator()
     let friendActivity=FriendActivityCoordinator()
@@ -668,7 +673,7 @@ final class AppModel: ObservableObject {
         } catch { notification = error.localizedDescription }
     }
     private func resetWork() {
-        share.stop(markHost:true);friendActivity.stop()
+        share.stop(markHost:true);friendActivity.stop();inbox.stop()
         socialRefreshTask?.cancel();socialRefreshTask=nil;socialDirectory=nil;socialBusy=false;socialError=nil;socialFetched = .distantPast;socialPending=false
         generation = UUID()
         selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[];searchIndex=MusicSearchIndex([]);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
@@ -688,9 +693,10 @@ final class AppModel: ObservableObject {
         local = []; folderName = ""
         catalog = []; journal = LibraryJournal(); recentIDs = []; downloadIDs = []
         store = OfflineStore.scoped(root: root, deployment: config, userID: member.id)
-        loadDisk(); syncStatus = isOffline ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !isOffline{startDeviceLoop();friendActivity.start();share.start();scheduleSocialRefresh()}
+        loadDisk(); syncStatus = isOffline ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !isOffline{startDeviceLoop();friendActivity.start();share.start();inbox.start();scheduleSocialRefresh()}
     }
     private func loadDisk() {
+        inbox.configure(self)
         karaoke.configure(root:root,store:store)
         let layout = (try? store.read(HomeLayout.self,name:"home-layout")) ?? HomeLayout()
         homeLayout = HomeLayout(order:layout.order,hidden:layout.hidden)
@@ -1557,10 +1563,10 @@ final class AppModel: ObservableObject {
                 imageJobs.values.forEach{$0.cancel()}
                 online=false;syncStatus=journal.pending.isEmpty ? "Modo sin conexión":"Cambios pendientes · sin conexión"
                 statsStatus="Estadísticas locales"
-                share.stop(markHost:true);friendActivity.stop();stopDeviceLoop();preview.stop(resume:false)
+                share.stop(markHost:true);friendActivity.stop();inbox.stop();stopDeviceLoop();preview.stop(resume:false)
             } else {
                 if account != nil {
-                    startDeviceLoop();friendActivity.start();share.start();scheduleSocialRefresh()
+                    startDeviceLoop();friendActivity.start();share.start();inbox.start();scheduleSocialRefresh()
                     refresh();sync();syncStats()
                 }else{syncStatus="Modo local"}
             }
@@ -1702,6 +1708,7 @@ final class AppModel: ObservableObject {
                 var manifest=downloadManifest;manifest.removeAll{$0.id==id};manifest.append(job.track)
                 try currentStore.write(manifest,name:"download-manifest");downloadManifest=manifest;rebuildIndex()
                 var updated=downloadQueue;updated.cancel(id);_ = saveQueue(updated)
+                if updated.jobs.isEmpty { inbox.notify(.downloads,"Descargas completadas.") }
                 if player.track?.id==id,player.loading{player.preferAvailableFile()}
                 // Cover caching is independent, never holds a queue slot.
                 Task{[weak self] in if let self,self.generation==epoch{_ = await self.artwork(job.track)}}

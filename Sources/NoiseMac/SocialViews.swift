@@ -181,21 +181,6 @@ final class Conversation: ObservableObject {
             }
         }
     }
-    func realtimeLoop() async {
-        var delay=1.5
-        while !Task.isCancelled {
-            do {
-                try await client.listenInbox { [weak self] event in
-                    await self?.event(event)
-                }
-            } catch { }
-            if connected {delay=1.5}
-            connected=false
-            if Task.isCancelled{break}
-            try? await Task.sleep(for:.seconds(delay))
-            delay=min(60,delay*2)
-        }
-    }
     func reconciliationLoop() async {
         while !Task.isCancelled {
             try? await Task.sleep(for:.seconds(connected ? 60 : 12))
@@ -276,14 +261,11 @@ struct ChatPageView: View {
             else{value=Conversation(uid:uid,peer:peer,store:model.store,client:client)}
             value.offline=model.isOffline
             conversation=value
+            model.inbox.show(value)
             if value.offline{value.connected=false;showingBlend=false;return}
             await value.refresh()
             await value.refreshBlend()
-            // The private Realtime inbox wakes the visible conversation; REST
-            // reconciliation catches missed broadcasts and slow connections.
-            async let realtime:Void = value.realtimeLoop()
-            async let reconcile:Void = value.reconciliationLoop()
-            _ = await (realtime,reconcile)
+            await value.reconciliationLoop()
         }
     }
 }
