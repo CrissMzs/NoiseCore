@@ -843,6 +843,20 @@ final class AppModel: ObservableObject {
         guard generation==epoch,!isOffline else { throw NoiseError.changedAccount }
         return result
     }
+    func bucketUsage()async throws->BucketUsage{
+        guard let client,let uid=account?.id,!isOffline else{throw NoiseError.noSession}
+        let epoch=generation
+        let result=try await client.bucketUsage(expectedUID:uid)
+        guard generation==epoch,!isOffline else{throw NoiseError.changedAccount}
+        return result
+    }
+    func databaseUsage()async throws->DatabaseUsage{
+        guard let client,let uid=account?.id,!isOffline else{throw NoiseError.noSession}
+        let epoch=generation
+        let result=try await client.databaseUsage(expectedUID:uid)
+        guard generation==epoch,!isOffline else{throw NoiseError.changedAccount}
+        return result
+    }
     func mutateCatalog(_ song:Track,edit:CatalogMetadataEdit?) async throws {
         guard let client,let uid=account?.id,!isOffline,!catalogMutation,
               loadTask==nil,deltaTask==nil,catalog.contains(where:{$0.id==song.id}) else { throw NoiseError.conflict }

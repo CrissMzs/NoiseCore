@@ -1432,3 +1432,14 @@
 "PLAYLIST" = "PLAYLIST";
 "ÁLBUM" = "ÁLBUM";
 "Reordenar" = "Reordenar";
+
+"Almacenamiento y simulador" = "Almacenamiento y simulador";
+"Simulador" = "Simulador";
+"Agregar GB" = "Agregar GB";
+"Operaciones clase A" = "Operaciones clase A";
+"Operaciones clase B" = "Operaciones clase B";
+"Referencia Standard" = "Referencia Standard";
+"Referencia por proyecto" = "Referencia por proyecto";
+"Almacenamiento Standard previsto" = "Almacenamiento Standard previsto";
+"GB-mes facturables" = "GB-mes facturables";
+"Referencia PWA / referencia 2027" = "Referencia PWA / referencia 2027";

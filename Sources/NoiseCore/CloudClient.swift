@@ -866,3 +866,29 @@ public extension CloudClient {
         try FileManager.default.moveItem(at:tmp,to:target)
     }
 }
+
+public extension CloudClient{
+    func bucketUsage(expectedUID:String)async throws->BucketUsage{
+        let epoch=generation
+        guard session?.user.id==expectedUID,try await catalogPrivileges().owner,generation==epoch else{throw NoiseError.unauthorized}
+        var total=BucketUsage(),cursor:String?=nil,seen=Set<String>()
+        for _ in 0..<10_000{
+            try Task.checkCancellation()
+            guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+            let query=cursor.map{[URLQueryItem(name:"cursor",value:$0)]} ?? []
+            let page=try await authorized(path:"/storage-usage",worker:true,query:query)
+            guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+            cursor=try total.append(page)
+            guard let next=cursor else{return total}
+            guard seen.insert(next).inserted else{throw NoiseError.invalidResponse}
+        }
+        throw NoiseError.invalidResponse
+    }
+    func databaseUsage(expectedUID:String)async throws->DatabaseUsage{
+        let epoch=generation
+        guard session?.user.id==expectedUID,try await catalogPrivileges().owner,generation==epoch else{throw NoiseError.unauthorized}
+        let raw=try await authorized(path:"/rest/v1/rpc/noise_db_usage",worker:false,method:"POST",body:.object([:]))
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        return try DatabaseUsage(raw)
+    }
+}

@@ -10,6 +10,7 @@ struct CatalogManagementView:View {
     @State private var deleting:Track?
     @State private var error=""
     @State private var limit=60
+    @State private var showStorage=false
     private var rows:[Track] {
         let clean=query.folded
         return model.catalog.filter { clean.isEmpty || ($0.title+" "+$0.artistLabel+" "+$0.albumLabel).folded.contains(clean) }
@@ -21,6 +22,7 @@ struct CatalogManagementView:View {
                 EmptyMessage(icon:"wifi.slash",title:"Sin conexión",detail:"Los cambios del catálogo compartido necesitan conexión.")
             } else if let access {
                 if access.owner || access.deleteTracks {
+                    if access.owner{Button{showStorage=true}label:{Label("Almacenamiento y simulador",systemImage:"chart.bar.xaxis")}.buttonStyle(.bordered)}
                     TextField("Buscar canción, artista o álbum",text:$query).textFieldStyle(.roundedBorder)
                         .onChange(of:query){_,_ in limit=60}
                     let found=rows
@@ -50,6 +52,7 @@ struct CatalogManagementView:View {
             if !error.isEmpty { Text(error).foregroundStyle(.secondary).font(.callout);Button("Comprobar acceso"){Task{await loadAccess()}} }
         }.task(id:[model.account?.id ?? "",String(model.isOffline)]) { await loadAccess() }
         .sheet(item:$editing) { song in CatalogMetadataEditor(model:model,song:song) }
+        .sheet(isPresented:$showStorage){CloudStoragePanel(model:model)}
         .alert("Eliminar del catálogo compartido",isPresented:Binding(get:{deleting != nil},set:{if !$0 {deleting=nil}}),presenting:deleting) { song in
             Button("Cancelar",role:.cancel){}
             Button("Eliminar de R2",role:.destructive) {

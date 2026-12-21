@@ -1,4 +1,4 @@
-# NøiseCore · 0.67.0
+# NøiseCore · 0.68.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.68.0
+
+Panel administrativo nativo de métricas R2 y PostgreSQL mediante las APIs existentes, con permisos del propietario, paginación validada, simulador de crecimiento con los parámetros congelados de la PWA y consulta solo por acción explícita para limitar consumo. No cambia producción ni ejecuta operaciones de mantenimiento. Se mantiene el registro de paridad visual y de funciones pendientes.
 
 ## Novedades 0.67.0
 
