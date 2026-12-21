@@ -736,7 +736,7 @@ final class AppModel: ObservableObject {
     private func restorePlayback(_ saved:PlaybackSnapshot) {
         if isOffline || account == nil {
             let ids = Set(byID.values.lazy.filter { $0.isLocal || self.downloadIDs.contains($0.id) }.map(\.id))
-            if let filtered=saved.available(in:ids) { player.restore(filtered,tracks:byID) }
+            if let filtered=saved.resuming(in:ids) { player.restore(filtered,tracks:byID) }
         } else { player.restore(saved,tracks:byID) }
     }
     private func rebuildIndex() {

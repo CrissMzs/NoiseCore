@@ -26,6 +26,7 @@ struct SpotifySettings: View {
                                 model.spotify = nil
                                 model.provider = .automatic
                                 try model.store.removeState(name:"spotify-linked")
+                                try model.store.removeState(name:"spotify-import")
                             } catch { message = error.localizedDescription }
                         }
                     }
@@ -63,9 +64,23 @@ struct SpotifySettings: View {
     }
 }
 
+private struct ImportProgress: Codable {
+    var playlist: String?
+    var name: String
+    var offset: Int
+    var found: [String]
+    var missing: Int
+    var complete: Bool
+    var source: StoreItem? {
+        guard let playlist else { return nil }
+        return StoreItem(spotify:.object(["name":.string(name),"id":.string(playlist)]),kind:.playlist)
+    }
+}
+
 @MainActor
 struct SpotifyImport: View {
     @ObservedObject var model: AppModel
+    @State private var checkpoint: ImportProgress?
     @State private var choices: [StoreItem] = []
     @State private var results: [String] = []
     @State private var title = ""
@@ -75,6 +90,12 @@ struct SpotifyImport: View {
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
+                if let checkpoint, task == nil {
+                    if !checkpoint.complete {
+                        Button("Reanudar · " + String(checkpoint.offset)) { load(library:false,item:checkpoint.source,resume:checkpoint) }
+                    }
+                    Button("Descartar") { discard() }
+                }
                 Menu("Importar de Spotify") {
                     Button("Tus me gusta") { load(library:false) }
                     Button("Mis playlists") { load(library:true) }
@@ -82,14 +103,14 @@ struct SpotifyImport: View {
                         Divider()
                         ForEach(choices) { item in Button(item.title) { load(library:false,item:item) } }
                     }
-                }.fixedSize().disabled(task != nil)
+                }.fixedSize().disabled(task != nil || checkpoint != nil)
                 if task != nil {
                     ProgressView().controlSize(.small)
-                    Button("Cancelar") { task?.cancel();task = nil;message = "" }
+                    Button("Pausar") { task?.cancel();task = nil;message = "" }
                 }
                 if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary) }
             }
-            if !choices.isEmpty && task == nil && results.isEmpty {
+            if !choices.isEmpty && task == nil && checkpoint == nil {
                 Menu("Elegir playlist") { ForEach(choices) { item in Button(item.title) { load(library:false,item:item) } } }.fixedSize()
             }
             if !results.isEmpty {
@@ -97,25 +118,42 @@ struct SpotifyImport: View {
                     TextField("Nombre",text:$title)
                     Toggle("Descargar",isOn:$download)
                     Button("Guardar en biblioteca") {
-                        do { try model.saveImport(title,ids:results,download:download);results = [] }
+                        do { try model.saveImport(title,ids:results,download:download);discard() }
                         catch { message = error.localizedDescription }
                     }.buttonStyle(.borderedProminent).disabled(title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
             }
+        }.onAppear {
+            checkpoint = try? model.store.read(ImportProgress.self,name:"spotify-import")
+            if let saved = checkpoint {
+                title = saved.name
+                if saved.complete { results = saved.found }
+                message = "\(saved.name) · \(saved.found.count) únicas · \(saved.missing) sin coincidencia"
+            }
         }.onDisappear { task?.cancel(); task = nil }
     }
-    private func load(library: Bool, item: StoreItem? = nil) {
+    private func discard() {
+        do {
+            try model.store.removeState(name:"spotify-import")
+            checkpoint = nil
+            results = []
+            message = ""
+        } catch { message = error.localizedDescription }
+    }
+    private func load(library: Bool, item: StoreItem? = nil, resume: ImportProgress? = nil) {
         guard let service = model.spotify else { return }
         results = []
         title = item?.title ?? "Me gusta · Spotify"
         message = "Consultando Spotify…"
+        guard resume?.playlist == nil || item != nil else { message = "Playlist no válida"; return }
         let tracks = model.catalog
         task = Task {
             defer { if !Task.isCancelled { task = nil } }
             do {
                 let index = await Task.detached(priority:.utility) { StoreMatchIndex(catalog:tracks) }.value
-                var offset = 0, found = [String](), lists = [StoreItem](), seen = Set<String>()
-                var missing = 0
+                var offset = resume?.offset ?? 0, found = resume?.found ?? [], lists = [StoreItem]()
+                var seen = Set(found)
+                var missing = resume?.missing ?? 0
                 while true {
                     try Task.checkCancellation()
                     guard !model.isOffline, model.spotify === service else { throw NoiseError.changedAccount }
@@ -128,6 +166,11 @@ struct SpotifyImport: View {
                         if library { if seen.insert(row.id).inserted { lists.append(row) } }
                         else if let track = index.match(row) { if seen.insert(track.id).inserted { found.append(track.id) } }
                         else { missing += 1 }
+                    }
+                    if !library {
+                        let saved = ImportProgress(playlist:item?.remoteID,name:title,offset:offset,found:found,missing:missing,complete:!page.hasNext)
+                        try model.store.write(saved,name:"spotify-import")
+                        checkpoint = saved
                     }
                     message = "\(offset) revisadas"
                     if !page.hasNext { break }

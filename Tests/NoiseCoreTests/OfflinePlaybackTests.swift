@@ -9,6 +9,9 @@ final class OfflinePlaybackTests: XCTestCase {
         XCTAssertEqual(saved.available(in:["b","c"])?.index,1)
         XCTAssertEqual(saved.available(in:["b","c"])?.position,0)
         XCTAssertEqual(saved.available(in:["b"])?.index,0)
+        XCTAssertEqual(saved.resuming(in:["b","c"])?.trackIDs,saved.trackIDs)
+        XCTAssertEqual(saved.resuming(in:["b","c"])?.index,3)
+        XCTAssertEqual(saved.resuming(in:["a"])?.position,19)
         XCTAssertNil(saved.available(in:[]))
     }
     func testLocalLyrics() throws {

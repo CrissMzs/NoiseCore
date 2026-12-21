@@ -35,3 +35,19 @@ public enum LocalLyrics {
         return nil
     }
 }
+
+public extension PlaybackSnapshot {
+    /// Keep remote entries for reconnection. The transport skips them while offline.
+    func resuming(in ids: Set<String>) -> PlaybackSnapshot? {
+        guard trackIDs.indices.contains(index) else { return nil }
+        guard let selected = trackIDs.indices.dropFirst(index).first(where:{ ids.contains(trackIDs[$0]) })
+                ?? trackIDs.indices.prefix(index).last(where:{ ids.contains(trackIDs[$0]) }) else { return nil }
+        var copy = self
+        if selected != index {
+            copy.index = selected
+            copy.position = 0
+            copy.autoplayAnchorID = trackIDs[selected]
+        }
+        return copy
+    }
+}
