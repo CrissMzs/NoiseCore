@@ -57,3 +57,5 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 - 0.41.0 · Reanudación en bloques de 2 MiB con ETag fuerte, control de rango, aislamiento de archivos parciales y alternativa de descarga completa. Pendiente validar respuestas del Worker real.
 
 - 0.42.0 · Detección nativa de red, recuperación de descargas y sincronización al reconectar respetando la preferencia manual. Se vuelve a comprobar el archivo local tras obtener una firma. Pendiente prueba de corte de conexión real.
+
+- 0.43.0 · Wrapped con canción del mes en bucle, reintento, silencio y restauración de sesión. Panel rápido de favoritas y playlists, acceso a portadas y tutorial de fijación. Validación de hardware pendiente.

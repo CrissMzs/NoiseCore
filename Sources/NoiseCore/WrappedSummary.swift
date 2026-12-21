@@ -118,3 +118,18 @@ public struct WrappedSummary:Sendable,Identifiable{
         return stride(from:0,to:cells.count,by:7).map{Array(cells[$0..<($0+7)])}
     }
 }
+
+public extension WrappedSummary {
+    static func recapStart(duration:Double,previous:Double?,random:Double=Double.random(in:0..<1))->Double {
+        guard duration.isFinite,duration>0 else{return 0}
+        let half=duration/2
+        guard half>0 else{return 0}
+        let slots=max(2,ceil(half))
+        let last=previous.flatMap{$0.isFinite && $0>=0 && $0<half ? min(slots-1,floor($0/half*slots)):nil}
+        let count=slots-(last==nil ? 0:1)
+        let value=random.isFinite ? max(0,min(1-Double.ulpOfOne,random)):0
+        var slot=min(count-1,floor(value*count))
+        if let last,slot>=last{slot+=1}
+        return slot/slots*half
+    }
+}

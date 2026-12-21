@@ -1412,6 +1412,10 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    func recapURL(_ track:Track)async throws->URL{
+        guard account != nil,track.visible != false,self.track(track.id) != nil else{throw NoiseError.missingAudio}
+        return try await resolveAudio(track)
+    }
     private func resolveAudio(_ track: Track) async throws -> URL {
         if let file=localAudio(track){return file}
         guard !isOffline,let client,let source=offlinePrefs.streamQuality.source(for:track)else{throw NoiseError.missingAudio}

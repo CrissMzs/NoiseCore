@@ -103,7 +103,7 @@ struct DesktopPlayerBar: View {
                         .frame(height:11)
                 }.frame(minWidth:74,maxWidth:.infinity,alignment:.leading)
                 if let song=player.track{
-                    IconButton(symbol:model.isLiked(song) ? "heart.fill":"heart",label:"Favorita",color:model.isLiked(song) ? colors.accent:colors.muted,size:14){model.toggleFavorite(song)}
+                    QuickLibraryButton(model:model,song:song,accent:colors.accent,inactive:colors.muted,size:14)
                         .frame(width:24)
                 }
             }.padding(6).frame(maxWidth:540)
@@ -206,7 +206,8 @@ struct FullPlayer: View {
                             Spacer(minLength:0)
                             if let song=player.track {
                                 IconButton(symbol:"globe.americas",label:"Nøise Connections",color:.white,size:18){model.closeExpandedPlayer();model.navigate(.connections)}
-                                IconButton(symbol:model.isLiked(song) ? "heart.fill":"heart",label:"Favorita",color:model.isLiked(song) ? colors.accent:.white,size:20){model.toggleFavorite(song)}
+                                if model.account != nil,!song.isLocal{DownloadStatusButton(model:model,track:song)}
+                                QuickLibraryButton(model:model,song:song,accent:colors.accent,inactive:.white,size:20)
                                 Menu{
                                     Button("Ver álbum"){model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}
                                     Button("Ver artista"){model.closeExpandedPlayer();model.navigate(.artist(song.artist.folded))}
@@ -321,6 +322,7 @@ struct QueueView: View {
             }
             if player.queue.isEmpty { EmptyMessage(icon: "list.bullet", title: "Tu cola está vacía", detail: "Añade canciones para reproducirlas a continuación.") }
             else {
+                LazyVStack(spacing:6){
                 ForEach(Array(player.queue.enumerated()), id: \.offset) { index, song in
                     HStack(spacing: 12) {
                         Button { player.jump(to: index) } label: {
@@ -330,11 +332,12 @@ struct QueueView: View {
                                 Spacer()
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
-                        if index == player.index { Text("Actual").font(.caption).foregroundStyle(model.color) }
+                        if index == player.index { PlayingNoiseMark(playing:player.playing).frame(width:25,height:25).foregroundStyle(model.color).accessibilityLabel("Actual") }
                         else {
                             if player.automaticIDs.contains(song.id){Image(systemName:"sparkles").font(.caption).foregroundStyle(model.color).help("Reproducir a continuación")}
                             IconButton(symbol: "xmark", label: "Quitar de la cola") { player.remove(at: index) } }
                     }.padding(8).background(index == player.index ? model.color.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                }
                 }
             }
         }

@@ -58,6 +58,8 @@ struct WrappedStoryView:View{
     @State private var index=0
     @State private var elapsed=0.0
     @State private var paused=false
+    @StateObject private var recap=RecapPlayback()
+    @State private var retry=0
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View{
@@ -75,14 +77,16 @@ struct WrappedStoryView:View{
             HStack{
                 Text(summary.monthLabel+" "+String(summary.monthKey.prefix(4))).font(.subheadline.weight(.semibold))
                 Spacer()
+                IconButton(symbol:recap.muted ? "speaker.slash.fill":"speaker.wave.2.fill",label:recap.muted ? "Activar audio":"Silenciar",color:.white){recap.toggleMute()}
                 IconButton(symbol:paused ? "play.fill":"pause.fill",label:paused ? "Continuar historia":"Pausar historia",color:.white){paused.toggle()}
                 IconButton(symbol:"xmark",label:"Cerrar Wrapped",color:.white,action:close).keyboardShortcut(.cancelAction)
             }
+            if !recap.message.isEmpty{HStack{Text(recap.message).font(.caption);Button("Reintentar"){retry+=1}}}
             Group{
                 if summary.songCount==0 && index<11{
                     VStack(spacing:10){NoiseMark().frame(width:100,height:80);Text("Aún no hay suficientes escuchas").font(.title2.bold());Text("Escucha música para descubrir tu resumen.").foregroundStyle(.white.opacity(0.7))}
                 }else{story}
-            }.frame(maxWidth:.infinity,maxHeight:.infinity).id(index)
+            }.frame(maxWidth:.infinity,maxHeight:.infinity).id(index).transition(reduceMotion ? .identity:.opacity.combined(with:.scale(scale:0.96)))
             HStack{
                 IconButton(symbol:"chevron.left",label:"Historia anterior",color:.white){move(-1)}.disabled(index==0).keyboardShortcut(.leftArrow,modifiers:[])
                 Spacer()
@@ -93,6 +97,12 @@ struct WrappedStoryView:View{
         }.padding(24).frame(width:480,height:630)
             .background(LinearGradient(colors:[Color(hex:0x28213d),Color(hex:0x17131e),Color(hex:0x3f244f)],startPoint:.topLeading,endPoint:.bottomTrailing))
             .foregroundStyle(.white).environment(\.colorScheme,.dark)
+            .task(id:retry){
+                recap.setPaused(paused || phase != .active)
+                await recap.begin(model:model,summary:summary)
+            }
+            .onChange(of:paused || phase != .active){_,value in recap.setPaused(value)}
+            .onDisappear{recap.stop()}
             .task(id:index){
                 while !Task.isCancelled{
                     do{try await Task.sleep(for:.milliseconds(100))}catch{return}
@@ -120,7 +130,7 @@ struct WrappedStoryView:View{
                 Text(minutes(summary.seconds)).font(.system(size:52,weight:.bold,design:.rounded));Text("minutos de música").foregroundStyle(.white.opacity(0.7));Text("\(summary.songCount) canciones · \(summary.artistCount) artistas")
             }
         default:
-            VStack(spacing:16){CapsuleGraphic().frame(height:150);Text("Time Capsule").font(.system(size:38,weight:.bold));Text("Tu música. Tu momento.").foregroundStyle(.white.opacity(0.8));Text("\(summary.capsule.count) canciones que definieron tu mes.")
+            VStack(spacing:16){CapsuleGraphic().frame(height:150);Text("Nøise Capsule").font(.system(size:38,weight:.bold));Text("Tu música. Tu momento.").foregroundStyle(.white.opacity(0.8));Text("\(summary.capsule.count) canciones que definieron tu mes.")
                 Button("Ver playlist",action:capsule).buttonStyle(.borderedProminent).tint(.purple).disabled(summary.capsule.isEmpty)}
         }
     }
@@ -171,7 +181,7 @@ struct CapsuleView:View{
             let tracks=summary.capsule.compactMap{model.track($0.id)}
             VStack(alignment:.leading,spacing:18){
                 HStack(spacing:20){
-                    VStack{Text(summary.monthLabel.uppercased()).font(.caption.weight(.semibold));CapsuleGraphic();Text("Time Capsule").font(.headline)}.padding(12).frame(width:165,height:165).foregroundStyle(.white).background(Color(hex:0x19171f),in:RoundedRectangle(cornerRadius:12))
+                    VStack{Text(summary.monthLabel.uppercased()).font(.caption.weight(.semibold));CapsuleGraphic();Text("Nøise Capsule").font(.headline)}.padding(12).frame(width:165,height:165).foregroundStyle(.white).background(Color(hex:0x19171f),in:RoundedRectangle(cornerRadius:12))
                     VStack(alignment:.leading,spacing:9){
                         Text(summary.capsuleName).font(.largeTitle.bold());Text("\(tracks.count) canciones · Tu música. Tu momento.").foregroundStyle(.secondary)
                         HStack{

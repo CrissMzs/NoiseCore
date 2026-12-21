@@ -398,6 +398,7 @@ struct MainView: View {
             if model.playlists.isEmpty {
                 EmptyMessage(icon: "music.note.list", title: "Tu primera playlist", detail: "Organiza tu música favorita.")
             } else {
+                LibraryPinTip()
                 ForEach(model.playlists) { playlist in
                     HStack {
                         Button { model.navigate(.playlist(playlist.id)) } label: {
@@ -409,6 +410,12 @@ struct MainView: View {
                         }.buttonStyle(.plain)
                         Menu {
                             Button("Editar nombre") { openPlaylistEditor(playlist) }
+                            if model.account != nil{
+                                Menu("Portada"){
+                                    Button("Seleccionar archivo"){model.choosePlaylistCover(playlist)}
+                                    Button("Eliminar portada",role:.destructive){model.edit(LibraryOperation(.playlistCover,target:playlist.id))}.disabled(playlist.cover==nil)
+                                }.disabled(model.playlistCoverBusy.contains(playlist.id))
+                            }
                         if model.account != nil{Button("Compartir playlist"){model.sharePlaylist(playlist)}}
                             Button(playlist.pinned ? "Desfijar playlist" : "Fijar playlist") { model.edit(LibraryOperation(.pin, target: playlist.id, flag: !playlist.pinned)) }
                             Button(playlist.isPublic ? "Hacer privada" : "Hacer pública") { model.edit(LibraryOperation(.visibility, target: playlist.id, flag: !playlist.isPublic)) }
