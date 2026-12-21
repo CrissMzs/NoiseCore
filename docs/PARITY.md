@@ -3,7 +3,7 @@
 Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 "Implementado" significa código inicial escrito, no validado en hardware real.
 
-Estado consolidado en 0.68.0. La cobertura escrita no equivale a paridad 1:1.
+Estado consolidado en 0.69.0. La cobertura escrita no equivale a paridad 1:1.
 Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren otra comparación.
 
 | Área | Estado | Implementación nativa / validación restante |
@@ -23,7 +23,7 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 | Wrapped, Sessions y Capsule | Parcial avanzado | Diario, heatmap, historias y audio del recap, cápsula temporal, sesiones locales desde las 20:00. Falta validación visual y audio. |
 | Amigos, chat, perfil y Blend | Parcial avanzado | Consentimiento, bandeja Realtime, privacidad, perfil, adjuntos, historial offline, Blend bilateral animado, avisos opcionales. Falta prueba con dos cuentas y comparación de perfil público. |
 | Share, Party y control remoto | Parcial avanzado | RPC existente, invitaciones, dos modos, barrera temporal, propuestas/votos, reconexión, control remoto. Falta probar sincronización de dispositivos. |
-| Subida manual y moderación | Parcial | Roles, usuarios, aprobación por canción/álbum, actualización incremental, edición estructurada de metadatos, borrado R2 explícito y cola local de MP3. Falta validar servidor con datos de prueba; mantenimiento masivo y sustitución de originales pendientes; métricas R2 y Supabase de solo lectura y simulador con parámetros de la referencia; subida desde Telegram reutiliza la cola MP3. Validación real pendiente. |
+| Subida manual y moderación | Parcial | Roles, usuarios, aprobación por canción/álbum, actualización incremental, edición estructurada de metadatos, borrado R2 explícito y cola local de MP3. Falta validar servidor con datos de prueba; mantenimiento masivo de metadatos, edición de álbum y foto, numeración de ediciones públicas, limpieza R2 con triple confirmación y sustitución de originales implementados con las APIs existentes; métricas R2 y Supabase de solo lectura y simulador con parámetros de la referencia; subida desde Telegram reutiliza la cola MP3. Validación real pendiente. |
 | Ajustes y accesibilidad | Parcial avanzado | Temas, audio, servicios, offline, notificaciones y recursos. 1,429 traducciones de la interfaz web y etiquetas nativas, idioma ES/EN configurable; quedan mensajes dinámicos por localizar y contraste, foco y teclado por verificar. |
 | Target iOS | Pendiente | NoiseCore es reutilizable; la aplicación solicitada actualmente es macOS. La PWA no se modifica. |
 
@@ -112,3 +112,5 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 - 0.67.0 · Cabeceras inmersivas de álbum, artista y playlist con mosaicos de 2–4 portadas, diseños anteriores conmutables, pantalla de playlists públicas coherente y selector múltiple de canciones. Descarga automática usando el campo auto compartido de la PWA; cambios persistidos en la biblioteca y planificados en cola nativa sin eliminar descargas existentes. El diseño panorámico de macOS permanece fijo: los estilos de carátula anterior/nuevo de la PWA afectan su disposición vertical móvil, no el transporte de escritorio. Pendiente validar apariencia y comportamiento reales en Mac y con servicios vinculados.
 
 - 0.68.0 · Panel administrativo nativo de métricas R2 y PostgreSQL mediante las APIs existentes, con permisos del propietario, paginación validada, simulador de crecimiento con los parámetros congelados de la PWA y consulta solo por acción explícita para limitar consumo. No cambia producción ni ejecuta operaciones de mantenimiento. Se mantiene el registro de paridad visual y de funciones pendientes.
+
+- 0.69.0 · Edición de álbum y portadas compartidas, numeración desde ediciones verificadas, normalización y recuperación de metadatos por lotes, galería de fotos del artista, optimización del original y limpieza R2 con confirmación triple. Las operaciones de mantenimiento usan exclusivamente los contratos existentes y conservan copias locales. El Worker limita las sustituciones no streaming a 25 MiB; se informa ese límite sin cambiar producción.

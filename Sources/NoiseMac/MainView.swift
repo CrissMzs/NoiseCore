@@ -15,6 +15,8 @@ struct MainView: View {
     @State private var playlistEditor = false
     @State private var reorderPlaylist:Playlist?
     @State private var addToPlaylist:Playlist?
+    @State private var albumMaintenance:AlbumMaintenanceTarget?
+    @State private var artistMaintenance:ArtistMaintenanceTarget?
     @AppStorage("noiseLegacyAlbumDesign") private var legacyAlbum=false
     @AppStorage("noiseLegacyArtistDesign") private var legacyArtist=false
     @AppStorage("noiseLegacyPlaylistDesign") private var legacyPlaylist=false
@@ -85,6 +87,8 @@ struct MainView: View {
         .sheet(item:$model.bookmarkTrack){song in BookmarkEditor(model:model,song:song).id(song.id)}
         .sheet(item:$reorderPlaylist){playlist in PlaylistOrderEditor(model:model,playlist:playlist)}
         .sheet(item:$addToPlaylist){playlist in PlaylistTrackPicker(model:model,playlist:playlist)}
+        .sheet(item:$albumMaintenance){target in AlbumMaintenancePanel(model:model,target:target)}
+        .sheet(item:$artistMaintenance){target in ArtistMaintenancePanel(model:model,target:target)}
         .sheet(isPresented: $playlistEditor) {
             VStack(alignment: .leading, spacing: 17) {
                 Text(editingPlaylist == nil ? "Nueva playlist" : "Editar playlist").font(.title2.bold())
@@ -208,6 +212,12 @@ struct MainView: View {
         case .album(let key):
             let rows = model.album(key)
             detailHeader(rows.first?.albumLabel ?? "Álbum", subtitle: rows.first?.albumArtist ?? rows.first?.artistLabel ?? "", rows: rows,animated:true)
+            if model.account?.id.lowercased()==model.config?.ownerId,model.account != nil,!model.isOffline,!rows.isEmpty,rows.allSatisfy({!$0.isLocal}){
+                HStack{
+                    Button{albumMaintenance=AlbumMaintenanceTarget(id:key,rows:rows)}label:{Label("Editar álbum",systemImage:"photo")}
+                    Button{albumMaintenance=AlbumMaintenanceTarget(id:key,rows:rows,order:true)}label:{Label("Ajustar orden",systemImage:"arrow.clockwise")}
+                }.buttonStyle(.bordered).disabled(model.catalogMutation)
+            }
             if !rows.isEmpty{NoiseDataPanel(model:model,subject:.init(kind:.album,id:key,tracks:rows))}
             TrackList(model: model, tracks: rows, numbered: true)
             if let first=rows.first{
@@ -218,6 +228,9 @@ struct MainView: View {
         case .artist(let key):
             let rows = model.artist(key)
             detailHeader(model.artistName(key,rows:rows), subtitle: "\(rows.count) canciones", rows: rows,artistName:model.artistName(key,rows:rows))
+            if model.account?.id.lowercased()==model.config?.ownerId,model.account != nil,!model.isOffline{
+                Button{artistMaintenance=ArtistMaintenanceTarget(name:model.artistName(key,rows:rows))}label:{Label("Cambiar foto del artista",systemImage:"photo")}.buttonStyle(.bordered)
+            }
             if !rows.isEmpty{NoiseDataPanel(model:model,subject:.init(kind:.artist,id:key,tracks:rows))}
             let highlights=model.artistHighlights(rows)
             if !highlights.shown.isEmpty{SectionTitle(title:highlights.title);TrackList(model:model,tracks:highlights.shown,playbackContext:rows)}

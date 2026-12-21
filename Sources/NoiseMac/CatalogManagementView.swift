@@ -11,6 +11,8 @@ struct CatalogManagementView:View {
     @State private var error=""
     @State private var limit=60
     @State private var showStorage=false
+    @State private var showBulk=false
+    @State private var optimize:Track?
     private var rows:[Track] {
         let clean=query.folded
         return model.catalog.filter { clean.isEmpty || ($0.title+" "+$0.artistLabel+" "+$0.albumLabel).folded.contains(clean) }
@@ -22,7 +24,12 @@ struct CatalogManagementView:View {
                 EmptyMessage(icon:"wifi.slash",title:"Sin conexión",detail:"Los cambios del catálogo compartido necesitan conexión.")
             } else if let access {
                 if access.owner || access.deleteTracks {
-                    if access.owner{Button{showStorage=true}label:{Label("Almacenamiento y simulador",systemImage:"chart.bar.xaxis")}.buttonStyle(.bordered)}
+                    if access.owner{
+                        HStack{
+                            Button{showStorage=true}label:{Label("Almacenamiento y simulador",systemImage:"chart.bar.xaxis")}
+                            Button{showBulk=true}label:{Label("Mantenimiento de metadatos",systemImage:"gearshape.2")}
+                        }.buttonStyle(.bordered).disabled(model.catalogMutation)
+                    }
                     TextField("Buscar canción, artista o álbum",text:$query).textFieldStyle(.roundedBorder)
                         .onChange(of:query){_,_ in limit=60}
                     let found=rows
@@ -36,7 +43,12 @@ struct CatalogManagementView:View {
                                     Text(song.artistLabel+" · "+song.albumLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer()
-                                if access.owner { Button("Editar metadatos"){editing=song} }
+                                if access.owner {
+                                    if song.sources["original"] != nil,song.quality != "128"{
+                                        Button("Optimizar"){optimize=song}.disabled(song.id==model.player.track?.id)
+                                    }
+                                    Button("Editar metadatos"){editing=song}
+                                }
                                 if access.deleteTracks { Button(role:.destructive){deleting=song}label:{Image(systemName:"trash")}.help("Eliminar del catálogo compartido") }
                             }.padding(8).background(.secondary.opacity(0.055),in:RoundedRectangle(cornerRadius:10))
                         }
@@ -53,6 +65,8 @@ struct CatalogManagementView:View {
         }.task(id:[model.account?.id ?? "",String(model.isOffline)]) { await loadAccess() }
         .sheet(item:$editing) { song in CatalogMetadataEditor(model:model,song:song) }
         .sheet(isPresented:$showStorage){CloudStoragePanel(model:model)}
+        .sheet(isPresented:$showBulk){CatalogBulkPanel(model:model)}
+        .sheet(item:$optimize){track in OptimizeTrackPanel(model:model,track:track)}
         .alert("Eliminar del catálogo compartido",isPresented:Binding(get:{deleting != nil},set:{if !$0 {deleting=nil}}),presenting:deleting) { song in
             Button("Cancelar",role:.cancel){}
             Button("Eliminar de R2",role:.destructive) {

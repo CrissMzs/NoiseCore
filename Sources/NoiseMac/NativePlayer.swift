@@ -421,6 +421,11 @@ final class NativePlayer: ObservableObject {
         guard queue.indices.contains(index) else{return []}
         return [index-1,index,index+1,repeatMode == .all ? 0:-1].filter{queue.indices.contains($0)}.map{queue[$0]}
     }
+    func updateCatalogMetadata(_ updates:[String:Track]){
+        queue=queue.map{updates[$0.id] ?? $0}
+        if let old=track,let replacement=updates[old.id]{track=replacement}
+        saveSnapshot(force:true)
+    }
     func refreshMix(){updateLookahead(resetCommitted:true)}
     private func pcmPosition(_ value:PCMClockSpan.Position,playing:Bool,loading:Bool) {
         guard usingPCM,queue.indices.contains(value.index) else{return}

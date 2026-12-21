@@ -198,7 +198,7 @@ final class NativeImporter:ObservableObject {
     }
     func pump() {
         wake?.cancel();wake=nil
-        guard task==nil,!queue.paused,permission,let model,!model.isOffline,
+        guard task==nil,!queue.paused,permission,let model,!model.isOffline,!model.catalogMutation,
               let client=model.socialClient,let uid=model.account?.id else { return }
         guard let i=queue.next() else {
             if let next=queue.nextRetry {

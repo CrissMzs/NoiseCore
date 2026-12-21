@@ -387,6 +387,7 @@ final class AppModel: ObservableObject {
     @Published var animatedArtworkEnabled=UserDefaults.standard.object(forKey:"animatedArtwork") as? Bool ?? true {
         didSet{UserDefaults.standard.set(animatedArtworkEnabled,forKey:"animatedArtwork")}
     }
+    @Published private(set) var artistPhotoRevision=UUID()
     private lazy var artistPhotos=ArtistPhotoService(store:store)
     private lazy var motionCache=MotionArtworkCache(root:store.root)
     @Published var lyrics:LyricsDocument?{didSet{lyricsDisplay=LyricPresentation.grouped(lyrics?.lines ?? [])}}
@@ -857,24 +858,228 @@ final class AppModel: ObservableObject {
         guard generation==epoch,!isOffline else{throw NoiseError.changedAccount}
         return result
     }
+    private func startCatalogMaintenance()throws->(CloudClient,String,UUID){
+        guard let client,let uid=account?.id,!isOffline,!catalogMutation,loadTask==nil,deltaTask==nil,
+              downloadTasks.isEmpty,importer.progress==nil,!importer.adding else{throw NoiseError.conflict}
+        catalogMutation=true;cancelStage()
+        return (client,uid,generation)
+    }
+    private func endCatalogMaintenance(_ epoch:UUID){
+        guard generation==epoch else{return}
+        catalogMutation=false;applyCatalogApprovals();pumpDownloads();importer.pump()
+    }
+    private func commitCatalogChanges(_ rows:[Track]) throws{
+        guard !rows.isEmpty else{return}
+        let updates=Dictionary(rows.map{($0.id,$0)},uniquingKeysWith:{_,new in new})
+        let next=catalog.map{updates[$0.id] ?? $0}
+        var manifest=downloadManifest
+        for i in manifest.indices{
+            guard let updated=updates[manifest[i].id] else{continue}
+            let previous=manifest[i]
+            var retained=updated.withoutEphemeralCover()
+            // Existing original/96 kbps downloads must remain playable even
+            // after the cloud has replaced or renamed its source.
+            for (quality,source) in previous.sources where store.audio(previous,source:source) != nil{
+                if !retained.sources.values.contains(source){retained.sources[retained.sources[quality]==nil ? quality:"local-"+quality]=source}
+            }
+            manifest[i]=retained
+        }
+        try store.write(next.map{$0.withoutEphemeralCover()},name:"catalog")
+        try store.write(manifest,name:"download-manifest")
+        catalog=next;downloadManifest=manifest;rebuildIndex()
+        player.updateCatalogMetadata(updates)
+    }
+    func prepareLegacyMetadata(progress:(Int,Int)->Void)async throws->[MetadataChange]{
+        let (client,uid,epoch)=try startCatalogMaintenance();defer{endCatalogMaintenance(epoch)}
+        let rows=try await client.ownerCatalog(expectedUID:uid)
+        var changes=CatalogMaintenancePlan.legacy(rows)
+        let temp=store.root.appendingPathComponent("maintenance").appendingPathComponent(UUID().uuidString)
+        defer{try? FileManager.default.removeItem(at:temp)}
+        for i in changes.indices{
+            try Task.checkCancellation()
+            guard generation==epoch,!isOffline else{throw NoiseError.changedAccount}
+            let t=changes[i].track
+            if t.quality != "128",let source=t.sources["original"],(t.trackNumber ?? 0)==0 || t.albumArtist==nil || t.discNumber==nil{
+                let scratch=OfflineStore(root:temp.appendingPathComponent(t.id))
+                if let local=store.audio(t,source:source){
+                    changes[i].edit=await LegacyCatalogTags.recover(local,edit:changes[i].edit)
+                }else{
+                    do{
+                        let url=try await client.sign(source)
+                        let file=try await scratch.download(t,url:url,source:source,maxBytes:256*1024*1024)
+                        changes[i].edit=await LegacyCatalogTags.recover(file,edit:changes[i].edit)
+                    }catch{ /* retain unknown tag values instead of fabricating them */ }
+                }
+                try? FileManager.default.removeItem(at:scratch.root)
+            }
+            progress(i+1,changes.count)
+        }
+        return changes
+    }
+    func bulkCatalog(_ planned:[MetadataChange],progress:(Int,Int)->Void)async throws->[String]{
+        let (client,uid,epoch)=try startCatalogMaintenance()
+        defer{endCatalogMaintenance(epoch)}
+        let fresh=try await client.ownerCatalog(expectedUID:uid)
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        let index=Dictionary(fresh.map{($0.id,$0)},uniquingKeysWith:{_,new in new})
+        var updated:[Track]=[],errors:[String]=[]
+        for (i,change) in planned.enumerated(){
+            guard generation==epoch,!isOffline,!Task.isCancelled else{errors+=planned.dropFirst(i).map{$0.track.title+": sin conexión o cancelado."};break}
+            defer{progress(i+1,planned.count)}
+            guard let current=index[change.id],CatalogMaintenancePlan.matchesOriginal(change.track,current) else{errors.append(change.track.title+": cambió en el catálogo.");continue}
+            do{updated.append(try await client.changeCatalogMetadata(current,edit:change.edit,expectedUID:uid))}
+            catch{errors.append(change.track.title+": "+error.localizedDescription)}
+            if updated.count>=20, generation==epoch{try commitCatalogChanges(updated);updated=[]}
+        }
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        try commitCatalogChanges(updated)
+        return errors
+    }
+    func editAlbum(_ original:[Track],name:String?,cover:Data?,progress:(Int,Int)->Void)async throws->[String]{
+        guard let first=original.first,original.allSatisfy({!$0.isLocal && $0.albumKey==first.albumKey})else{throw NoiseError.invalidFile}
+        let (client,uid,epoch)=try startCatalogMaintenance();defer{endCatalogMaintenance(epoch)}
+        let fresh=try await client.ownerCatalog(expectedUID:uid)
+        guard generation==epoch,!isOffline else{throw NoiseError.changedAccount}
+        let current=fresh.filter{$0.albumKey==first.albumKey}
+        guard Set(current.map(\.id))==Set(original.map(\.id)) else{throw NoiseError.conflict}
+        if let name{
+            let key=(first.albumArtist ?? first.artist).folded+"\u{001F}"+name.folded
+            guard key==first.albumKey || !fresh.contains(where:{$0.albumKey==key}) else{throw NoiseError.conflict}
+        }
+        let coverKey:String?
+        if let cover{coverKey=try await client.ensureAlbumCover(cover,expectedUID:uid)}else{coverKey=nil}
+        var updated:[Track]=[],errors:[String]=[]
+        for (i,track) in current.enumerated(){
+            guard generation==epoch,!isOffline,!Task.isCancelled else{errors+=current.dropFirst(i).map{$0.title+": sin conexión o cancelado."};break}
+            defer{progress(i+1,current.count)}
+            do{updated.append(try await client.editAlbumTrack(track,name:name,coverKey:coverKey,expectedUID:uid))}
+            catch{errors.append(track.title+": "+error.localizedDescription)}
+            if updated.count>=20,generation==epoch{try commitCatalogChanges(updated);updated=[]}
+        }
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        try commitCatalogChanges(updated)
+        return errors
+    }
+    func lookupAlbum(_ rows:[Track],order:Bool,coverQuery:String?=nil)async throws->[AlbumRelease]{
+        guard let first=rows.first,let uid=account?.id,let client,!isOffline,try await catalogPrivileges().owner else{throw NoiseError.unauthorized}
+        let epoch=generation,album=order ? first.albumLabel:(coverQuery ?? first.albumLabel),artist=first.albumArtist ?? first.artist
+        var found:[AlbumRelease]=[],lastError:Error?,successful=false
+        for provider in (order ? ["itunes","deezer","musicbrainz"]:["deezer","itunes"]){
+            try Task.checkCancellation();guard generation==epoch,!isOffline else{throw NoiseError.changedAccount}
+            do{
+                let page=try await client.releaseSearch(album:album,artist:artist,provider:provider,expectedUID:uid)
+                successful=true
+                let candidates=(page["releases"].array ?? []).compactMap{AlbumRelease($0,source:provider)}
+                    .filter{order ? $0.isAlbum(album,artist:artist):$0.artwork != nil}
+                    .sorted{abs($0.count-rows.count)<abs($1.count-rows.count)}
+                if order{
+                    for candidate in candidates.prefix(3){
+                        try Task.checkCancellation()
+                        try await Task.sleep(for:.milliseconds(provider=="itunes" ? 3100:1250))
+                        do{
+                            let raw=try await client.releaseSearch(album:album,artist:artist,provider:provider,release:candidate.rawID,expectedUID:uid)
+                            if let release=AlbumRelease(raw,source:provider),release.isAlbum(album,artist:artist),!release.match(rows).isEmpty{found.append(release)}
+                        }catch{lastError=error;if let e=error as? NoiseError,case .remote(429)=e{break}}
+                    }
+                    if found.contains(where:{$0.match(rows).count==rows.count}){break}
+                }else{found+=candidates.prefix(12)}
+            }catch{lastError=error}
+        }
+        guard generation==epoch,!Task.isCancelled else{throw NoiseError.changedAccount}
+        if found.isEmpty,!successful,let lastError{throw lastError}
+        return order ? found.sorted{$0.match(rows).count>$1.match(rows).count}:found
+    }
+    func ownerAlbumArtwork(_ url:String)async throws->Data{
+        guard let client,let uid=account?.id,!isOffline else{throw NoiseError.noSession}
+        let raw=try await client.ownerAlbumArtwork(url,expectedUID:uid)
+        return try await Self.prepareCatalogImage(raw)
+    }
+    nonisolated static func prepareCatalogImage(_ data:Data)async throws->Data{
+        try await Task.detached(priority:.utility){
+            let file=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer{try? FileManager.default.removeItem(at:file)}
+            try data.write(to:file,options:.atomic)
+            return try CatalogArtwork.prepare(file)
+        }.value
+    }
+    func optimizeCatalog(_ prior:Track,progress:@escaping @Sendable(Double)->Void)async throws{
+        guard prior.id != player.track?.id,let source=prior.sources["original"] else{throw NoiseError.conflict}
+        let (client,uid,epoch)=try startCatalogMaintenance();defer{endCatalogMaintenance(epoch)}
+        let fresh=try await client.ownerCatalog(expectedUID:uid)
+        guard generation==epoch,let t=fresh.first(where:{$0.id==prior.id}),CatalogMaintenancePlan.matchesOriginal(prior,t),
+              !isOffline,t.duration*16000<24*1024*1024 else{throw NoiseError.conflict}
+        let root=store.root.appendingPathComponent("maintenance").appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        defer{try? FileManager.default.removeItem(at:root)}
+        let temp=OfflineStore(root:root)
+        let file:URL
+        if let cached=store.audio(t,source:source){file=cached}
+        else{
+            let signed=try await client.sign(source)
+            file=try await temp.download(t,url:signed,source:source,progress:{n in if let n{progress(n*0.25)}},maxBytes:512*1024*1024)
+        }
+        guard generation==epoch,!isOffline,!Task.isCancelled else{throw NoiseError.changedAccount}
+        let result=try await client.optimizeOriginal(t,originalFile:file,encoded:root.appendingPathComponent("encoded.mp3"),expectedUID:uid,progress:{progress(0.25+$0*0.75)})
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        try commitCatalogChanges([result]);progress(1)
+    }
+    func artistChoices(_ name:String,page:Int)async throws->JSONValue{
+        guard let client,let uid=account?.id,!isOffline else{throw NoiseError.noSession}
+        return try await client.artistChoices(name:name,page:page,expectedUID:uid)
+    }
+    func artistChoiceImage(_ name:String,choice:JSONValue)async throws->(Data,String,String){
+        guard let client,let uid=account?.id,!isOffline else{throw NoiseError.noSession}
+        let result=try await client.ownerArtistImage(name:name,choice:choice,expectedUID:uid)
+        return (try await Self.prepareCatalogImage(result.0),result.1,result.2)
+    }
+    func publishArtistPhoto(_ name:String,data:Data,source:String,credit:String)async throws{
+        guard let client,let uid=account?.id,!isOffline else{throw NoiseError.noSession}
+        let epoch=generation
+        try await client.saveArtistPhoto(name:name,data:data,source:source,credit:credit,expectedUID:uid)
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        await artistPhotos.replaceCached(name,data:data)
+        artistPhotoRevision=UUID()
+    }
+    func clearRemoteCatalog(confirmation:String,progress:@Sendable(Int)async->Void)async throws{
+        guard confirmation=="LIMPIAR R2" else{throw NoiseError.invalidFile}
+        let (client,uid,epoch)=try startCatalogMaintenance();defer{endCatalogMaintenance(epoch)}
+        do{try await client.clearBucket(confirmation:confirmation,expectedUID:uid,progress:progress)}
+        catch{if generation==epoch{catalogNeedsFullRefresh=true};throw error}
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        var queue=downloadQueue
+        for job in queue.jobs{queue.cancel(job.id)}
+        _=saveQueue(queue)
+        try store.write([Track](),name:"catalog")
+        catalog=[];approvedIDs=[];catalogNeedsFullRefresh=false;rebuildIndex()
+        // Deliberately retain the user's finished local copies and library.
+        // They are the only playable versions after clearing R2.
+        notification="R2 vacío. Se conservan las copias locales."
+    }
     func mutateCatalog(_ song:Track,edit:CatalogMetadataEdit?) async throws {
         guard let client,let uid=account?.id,!isOffline,!catalogMutation,
               loadTask==nil,deltaTask==nil,catalog.contains(where:{$0.id==song.id}) else { throw NoiseError.conflict }
         let epoch=generation
         catalogMutation=true
         defer {
-            if generation==epoch {
-                catalogMutation=false
-                applyCatalogApprovals()
-            }
+            endCatalogMaintenance(epoch)
         }
         let result:Track?
-        if let edit { result=try await client.changeCatalogMetadata(song,edit:edit,expectedUID:uid) }
+        if var edit {
+            let key=edit.albumArtist.folded+"\u{001F}"+edit.album.folded
+            if key != song.albumKey{
+                edit.albumSourceID=catalog.first(where:{$0.id != song.id && $0.albumKey==key})?.id
+            }
+            result=try await client.changeCatalogMetadata(song,edit:edit,expectedUID:uid)
+        }
         else { try await client.deleteCatalogTrack(song,expectedUID:uid); result=nil }
         guard generation==epoch else { throw NoiseError.changedAccount }
+        if let result{
+            try commitCatalogChanges([result])
+            notification="Metadatos actualizados."
+            return
+        }
         var next=catalog
-        if let result,let i=next.firstIndex(where:{$0.id==song.id}) { next[i]=result }
-        else {
+        do {
             next.removeAll{$0.id==song.id}
             // Retain previously downloaded music; do not start new transfers for a deleted remote object.
             cancelDownload(song.id)
@@ -883,11 +1088,7 @@ final class AppModel: ObservableObject {
         catalog=next
         rebuildIndex()
         try store.write(next.map{$0.withoutEphemeralCover()},name:"catalog")
-        if let result,let i=downloadManifest.firstIndex(where:{$0.id==result.id}) {
-            downloadManifest[i]=result.withoutEphemeralCover()
-            try store.write(downloadManifest,name:"download-manifest")
-        }
-        notification=result == nil ? "Canción eliminada del catálogo compartido. Se conservan las descargas locales.":"Metadatos actualizados."
+        notification="Canción eliminada del catálogo compartido. Se conservan las descargas locales."
     }
     private var deltaTask:Task<Void,Never>?
     private var approvedIDs=Set<String>()
@@ -1690,7 +1891,7 @@ final class AppModel: ObservableObject {
         stageTask?.cancel();stageKey=nil
     }
     private func prepareNextAudio(){
-        guard account != nil,!isOffline,!constrainedMemory,preview.item==nil,downloadTasks.isEmpty,let client,
+        guard account != nil,!isOffline,!catalogMutation,!constrainedMemory,preview.item==nil,downloadTasks.isEmpty,let client,
               let track=player.speculativeNext,track.localPath==nil,
               let source=offlinePrefs.streamQuality.source(for:track),
               permanentAudio(track)==nil,stagedAudio(track)==nil else{if stageTask != nil{cancelStage()};return}
@@ -1878,7 +2079,7 @@ final class AppModel: ObservableObject {
     private func pumpDownloads(){
         downloadWakeTask?.cancel();downloadWakeTask=nil
         reconcileAutomatic()
-        guard account != nil,let client,!isOffline,!downloadQueue.paused else{return}
+        guard account != nil,let client,!isOffline,!catalogMutation,!downloadQueue.paused else{return}
         let capacity=downloadLimit-downloadTasks.count
         guard capacity>0 else{return}
         var q=downloadQueue

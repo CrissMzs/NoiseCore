@@ -23,6 +23,7 @@ public struct ArtistPhotoState:Codable,Equatable,Sendable{
 public actor ArtistPhotoService {
     private let store:OfflineStore
     private var active:Set<String>=[]
+    private var versions:[String:UUID]=[:]
     public init(store:OfflineStore){self.store=store}
     public static func key(_ name:String)->String{"artist-photo|"+name.folded}
     public static func eligible(_ name:String)->Bool{
@@ -31,6 +32,13 @@ public actor ArtistPhotoService {
     public func cached(_ name:String)->Data?{
         guard Self.eligible(name),let url=store.artwork(Self.key(name)),let size=try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize,size>0,size<=2*1024*1024 else{return nil}
         return try? Data(contentsOf:url)
+    }
+    public func replaceCached(_ name:String,data:Data){
+        guard Self.eligible(name),!data.isEmpty,data.count<=2*1024*1024 else{return}
+        let key=Self.key(name);versions[key]=UUID()
+        var state=ArtistPhotoState();state.readAt=Date();state.checkedAt=Date()
+        _=try? store.cacheArtwork(data,key:key)
+        try? store.write(state,name:OfflineStore.digest(key))
     }
     public func refresh(_ name:String,client:CloudClient,profile:Bool)async->Data?{
         guard Self.eligible(name) else{return nil}
@@ -42,6 +50,7 @@ public actor ArtistPhotoService {
         }
         guard !Task.isCancelled else{return cached(name)}
         active.insert(key);defer{active.remove(key)}
+        let versionToken=versions[key]
         var state=(try? store.read(ArtistPhotoState.self,name:stateName)) ?? ArtistPhotoState()
         let old=cached(name)
         let automatic=profile && state.requiresProviderCheck()
@@ -54,6 +63,7 @@ public actor ArtistPhotoService {
         do{
             let answer=try await client.artistPhoto(name:name,automatic:automatic,version:automatic && old != nil ? state.version:nil)
             try Task.checkCancellation()
+            guard versions[key]==versionToken else{return cached(name)}
             switch answer{
             case .missing,.unchanged:return old
             case .photo(let data,let version):

@@ -10,6 +10,7 @@ struct CloudStoragePanel:View{
     @State private var bucketError=""
     @State private var databaseError=""
     @State private var tab=0
+    @State private var showClear=false
     @State private var bySongs=false
     @State private var increase=10.0
     @State private var operationsA=0.0
@@ -34,10 +35,12 @@ struct CloudStoragePanel:View{
                         bucketPanel
                         databasePanel
                         StorageUsageView(model:model).padding(16).background(.secondary.opacity(0.07),in:RoundedRectangle(cornerRadius:16))
+                        Button("Limpiar R2…",role:.destructive){showClear=true}.disabled(model.isOffline || model.catalogMutation)
                     }else{simulator}
                 }
             }
         }.padding(24).frame(width:690,height:660)
+            .sheet(isPresented:$showClear){ClearBucketPanel(model:model)}
             .task(id:r2Revision){if r2Revision>0{await refreshBucket()}}
             .task(id:dbRevision){if dbRevision>0{await refreshDB()}}
             .onChange(of:model.account?.id){_,_ in bucket=nil;database=nil;dismiss()}
@@ -128,5 +131,38 @@ struct CloudStoragePanel:View{
         dbBusy=true;databaseError="";defer{dbBusy=false}
         do{let value=try await model.databaseUsage();guard !Task.isCancelled else{return};database=value}
         catch{if !Task.isCancelled{databaseError=error.localizedDescription}}
+    }
+}
+
+@MainActor
+private struct ClearBucketPanel:View{
+    @ObservedObject var model:AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var stage=1
+    @State private var confirmation=""
+    @State private var busy=false
+    @State private var removed=0
+    @State private var status=""
+    var body:some View{
+        VStack(alignment:.leading,spacing:15){
+            Text("Limpiar R2 · \(stage) de 3").font(.title2.bold())
+            Image(systemName:"exclamationmark.triangle.fill").font(.system(size:34)).foregroundStyle(.red)
+            if stage==1{Text("Esta operación elimina definitivamente todos los objetos del bucket de Nøise. Afectará a todas las cuentas que usan esta biblioteca.")}
+            if stage==2{Text("No hay recuperación automática. Supabase y las copias locales terminadas no se borrarán, pero las canciones no podrán descargarse otra vez desde R2.")}
+            if stage==3{Text("Escribe LIMPIAR R2 exactamente para autorizar el borrado.").font(.headline);TextField("Confirmación",text:$confirmation).textFieldStyle(.roundedBorder).disabled(busy)}
+            if busy{ProgressView();Text("\(removed) objetos eliminados").monospacedDigit()}
+            if !status.isEmpty{Text(status).font(.caption).foregroundStyle(.secondary)}
+            HStack{
+                Spacer();Button("Cancelar"){dismiss()}.disabled(busy).keyboardShortcut(.cancelAction)
+                if stage<3{Button("Continuar"){stage+=1}}
+                else{Button("Eliminar definitivamente",role:.destructive){
+                    busy=true;status=""
+                    Task{defer{busy=false}
+                        do{try await model.clearRemoteCatalog(confirmation:confirmation){count in await MainActor.run{removed=count}};dismiss()}
+                        catch{status="La limpieza no se confirmó por completo. "+error.localizedDescription;confirmation=""}
+                    }
+                }.disabled(confirmation != "LIMPIAR R2" || busy || model.isOffline || model.catalogMutation)}
+            }
+        }.padding(25).frame(width:485).interactiveDismissDisabled(busy)
     }
 }

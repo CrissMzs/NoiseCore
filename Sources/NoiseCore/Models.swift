@@ -36,6 +36,7 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
     public var cover: String?
     public var sources: [String: String]
     public var quality: String?
+    public var metadataVersion:Int?
     public var createdAt: String?
     public var genres: [String]?
     public var tags:[String]?
@@ -59,7 +60,7 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
         albumArtist = remote["albumArtist"].string
         trackNumber = Self.integer(remote["trackNumber"]); discNumber = Self.integer(remote["discNumber"])
         coverKey = remote["coverKey"].string; cover = remote["cover"].string
-        quality = remote["quality"].string; createdAt = remote["createdAt"].string
+        quality = remote["quality"].string; metadataVersion=Self.integer(remote["metadataVersion"]); createdAt = remote["createdAt"].string
         let remoteGenres=remote["genres"].array?.compactMap(\.string) ?? []
         genres = remoteGenres.isEmpty ? remote["genre"].string.map { [$0] }:remoteGenres
         tags=remote["tags"].array?.compactMap(\.string)

@@ -77,7 +77,7 @@ struct ArtistPortrait:View{
             }else{SongArt(model:model,track:fallback,radius:radius)}
         }.clipShape(RoundedRectangle(cornerRadius:radius))
         .aspectRatio(1,contentMode:.fit)
-        .task(id:(model.account?.id ?? "local")+"|"+name+"|"+String(profile)){
+        .task(id:(model.account?.id ?? "local")+"|"+name+"|"+String(profile)+"|"+model.artistPhotoRevision.uuidString){
             image=nil
             let cached=await model.cachedArtistPhoto(name)
             if !Task.isCancelled{image=cached}

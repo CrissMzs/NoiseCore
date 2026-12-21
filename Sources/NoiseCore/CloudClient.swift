@@ -892,3 +892,145 @@ public extension CloudClient{
         return try DatabaseUsage(raw)
     }
 }
+
+public extension CloudClient{
+    func ownerCatalog(expectedUID:String)async throws->[Track]{
+        let epoch=generation
+        guard session?.user.id==expectedUID,try await catalogPrivileges().owner,generation==epoch else{throw NoiseError.unauthorized}
+        let rows=try await catalog()
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        return rows
+    }
+    func releaseSearch(album:String,artist:String,provider:String,release:String?=nil,expectedUID:String)async throws->JSONValue{
+        guard ["itunes","deezer","musicbrainz"].contains(provider),session?.user.id==expectedUID,album.count<=120,artist.count<=200 else{throw NoiseError.invalidFile}
+        let epoch=generation
+        var q=release.map{[URLQueryItem(name:"release",value:$0)]} ?? [.init(name:"album",value:album),.init(name:"artist",value:artist)]
+        if provider=="itunes"{q.append(.init(name:"country",value:"MX"))}
+        let data=try await authorized(path:"/"+provider,worker:true,query:q)
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        return data
+    }
+    private func ownerImage(path:String,query:[URLQueryItem],data:Data?=nil,expectedUID:String)async throws->(Data,HTTPURLResponse){
+        let epoch=generation
+        guard session?.user.id==expectedUID,try await catalogPrivileges().owner,generation==epoch else{throw NoiseError.unauthorized}
+        let credential=try await token()
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        var request=URLRequest(url:try config.url(path,worker:true,query:query),timeoutInterval:65)
+        request.httpMethod=data==nil ? "GET":"PUT"
+        request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+        if let data{request.httpBody=data;request.setValue("image/jpeg",forHTTPHeaderField:"Content-Type")}
+        let (bytes,response)=try await network.data(for:request)
+        try Task.checkCancellation()
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        guard let http=response as? HTTPURLResponse else{throw NoiseError.invalidResponse}
+        guard (200..<300).contains(http.statusCode)else{throw NoiseError.remote(http.statusCode)}
+        return (bytes,http)
+    }
+    func ownerAlbumArtwork(_ url:String,expectedUID:String)async throws->Data{
+        guard let c=URLComponents(string:url),c.scheme=="https",c.user==nil,c.password==nil,c.port==nil,url.count<=2048 else{throw NoiseError.invalidFile}
+        let (data,h)=try await ownerImage(path:"/album-artwork",query:[.init(name:"url",value:url)],expectedUID:expectedUID)
+        guard ["image/jpeg","image/png","image/webp"].contains(h.mimeType ?? ""),!data.isEmpty,data.count<=4*1024*1024 else{throw NoiseError.invalidFile}
+        return data
+    }
+    func ensureAlbumCover(_ data:Data,expectedUID:String)async throws->String{
+        guard data.count>2,data.count<=256*1024,data.prefix(2)==Data([255,216]),session?.user.id==expectedUID else{throw NoiseError.invalidFile}
+        let epoch=generation
+        let hash=SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
+        let expected="music/covers/shared/"+hash+".jpg",q=[URLQueryItem(name:"hash",value:hash)]
+        let existing=try await authorized(path:"/cover",worker:true,query:q)
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        if existing["exists"].bool==true{
+            guard existing["key"].string==expected else{throw NoiseError.invalidResponse}
+            return expected
+        }
+        let (bytes,_)=try await ownerImage(path:"/cover",query:q,data:data,expectedUID:expectedUID)
+        guard try JSONDecoder().decode(JSONValue.self,from:bytes)["key"].string==expected else{throw NoiseError.invalidResponse}
+        return expected
+    }
+    func editAlbumTrack(_ track:Track,name:String?,coverKey:String?,expectedUID:String)async throws->Track{
+        let epoch=generation
+        guard session?.user.id==expectedUID,!track.isLocal,UUID(uuidString:track.id) != nil,
+              let body=CatalogMaintenancePlan.albumPatch(track,name:name,coverKey:coverKey) else{throw NoiseError.invalidFile}
+        let value=try await authorized(path:"/metadata",worker:true,query:[.init(name:"id",value:track.id)],method:"PUT",body:body)
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        guard var updated=Track(remote:value),updated.id==track.id else{throw NoiseError.invalidResponse}
+        if let name,updated.albumLabel.folded != name.folded{throw NoiseError.invalidResponse}
+        if let coverKey,updated.coverKey != coverKey{throw NoiseError.invalidResponse}
+        updated.genres=track.genres;updated.year=track.year;updated.explicit_lyrics=track.explicit_lyrics;updated.audioMetadata=track.audioMetadata
+        return updated
+    }
+    func optimizeOriginal(_ track:Track,originalFile:URL,encoded:URL,expectedUID:String,progress:@escaping @Sendable(Double)->Void)async throws->Track{
+        let epoch=generation
+        guard session?.user.id==expectedUID,try await catalogPrivileges().owner,generation==epoch,
+              let source=track.sources["original"],track.quality != "128",source.hasPrefix("r2:music/uploads/"+track.id+"."),
+              UUID(uuidString:track.id) != nil,track.duration.isFinite,track.duration>0 else{throw NoiseError.unauthorized}
+        // The existing Worker expressly refuses streaming replacements; use
+        // a bounded normal PUT and never delete the prior object ourselves.
+        guard track.duration*16000<24*1024*1024 else{throw NoiseError.invalidConfiguration("El Worker actual limita las sustituciones a 25 MiB.")}
+        try await NativeMP3.encode(originalFile,to:encoded){value in progress(value*0.65)}
+        try Task.checkCancellation()
+        let size=try encoded.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+        guard size>12,size<=24*1024*1024 else{throw NoiseError.invalidFile}
+        let credential=try await token()
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        let q:[URLQueryItem]=[("id",track.id),("ext","mp3"),("quality","128"),("replace",String(source.dropFirst(3))),("duration",String(track.duration)),("title",track.title),("artist",track.artist),("album",track.album ?? "Sencillos")].map{.init(name:$0.0,value:$0.1)}
+        var request=URLRequest(url:try config.url("/upload",worker:true,query:q),timeoutInterval:180)
+        request.httpMethod="PUT";request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization");request.setValue("audio/mpeg",forHTTPHeaderField:"Content-Type");request.setValue(String(size),forHTTPHeaderField:"Content-Length")
+        let settings=URLSessionConfiguration.ephemeral;settings.timeoutIntervalForRequest=180;settings.timeoutIntervalForResource=600
+        let session=URLSession(configuration:settings,delegate:UploadProgressDelegate{progress(0.65+$0*0.35)},delegateQueue:nil)
+        defer{session.finishTasksAndInvalidate()}
+        do{
+            let (data,response)=try await session.upload(for:request,fromFile:encoded)
+            guard generation==epoch,self.session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+            guard let h=response as? HTTPURLResponse else{throw NoiseError.invalidResponse}
+            guard (200..<300).contains(h.statusCode)else{throw NoiseError.remote(h.statusCode)}
+            guard var updated=Track(remote:try JSONDecoder().decode(JSONValue.self,from:data)),updated.id==track.id,updated.quality=="128" else{throw NoiseError.invalidResponse}
+            updated.genres=track.genres;updated.year=track.year;updated.explicit_lyrics=track.explicit_lyrics;updated.audioMetadata=track.audioMetadata
+            return updated
+        }catch{
+            try Task.checkCancellation()
+            guard generation==epoch,self.session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+            // A lost response must not prompt a destructive second upload.
+            if let confirmed=try? await catalog(ids:[track.id]).first,confirmed.quality=="128"{return confirmed}
+            throw error
+        }
+    }
+    func artistChoices(name:String,page:Int,expectedUID:String)async throws->JSONValue{
+        let epoch=generation
+        guard ArtistPhotoService.eligible(name),(0...100).contains(page),session?.user.id==expectedUID,try await catalogPrivileges().owner,generation==epoch else{throw NoiseError.unauthorized}
+        let data=try await authorized(path:"/artist-photo",worker:true,query:[.init(name:"name",value:name),.init(name:"choices",value:"2"),.init(name:"page",value:String(page))])
+        guard generation==epoch,session?.user.id==expectedUID,data["choices"].array != nil else{throw NoiseError.invalidResponse}
+        return data
+    }
+    func ownerArtistImage(name:String,choice:JSONValue,expectedUID:String)async throws->(Data,String,String){
+        if let raw=choice["data"].string,raw.count<=2_800_000,let data=Data(base64Encoded:raw),!data.isEmpty,data.count<=2*1024*1024,
+           let source=choice["source"].string{return(data,source,choice["credit"].string ?? "")}
+        var q=[URLQueryItem(name:"name",value:name)]
+        if let file=choice["file"].string,file.count<=250{q.append(.init(name:"file",value:file))}
+        else if let artwork=choice["artwork"].string,artwork.count<=2048{q.append(.init(name:"artwork",value:artwork))}
+        else{throw NoiseError.invalidFile}
+        let (data,http)=try await ownerImage(path:"/artist-photo",query:q,expectedUID:expectedUID)
+        guard ["image/jpeg","image/png","image/webp"].contains(http.mimeType ?? ""),!data.isEmpty,data.count<=2*1024*1024 else{throw NoiseError.invalidFile}
+        return(data,http.value(forHTTPHeaderField:"X-Sonora-Photo-Source")?.removingPercentEncoding ?? choice["source"].string ?? "",http.value(forHTTPHeaderField:"X-Sonora-Photo-Credit")?.removingPercentEncoding ?? choice["credit"].string ?? "")
+    }
+    func saveArtistPhoto(name:String,data:Data,source:String,credit:String,expectedUID:String)async throws{
+        guard ArtistPhotoService.eligible(name),data.count>2,data.count<=256*1024,data.prefix(2)==Data([255,216]),!source.isEmpty,source.count<2048,credit.count<500 else{throw NoiseError.invalidFile}
+        let (bytes,_)=try await ownerImage(path:"/artist-photo",query:[.init(name:"name",value:name),.init(name:"source",value:source),.init(name:"credit",value:credit),.init(name:"replace",value:"1")],data:data,expectedUID:expectedUID)
+        guard try JSONDecoder().decode(JSONValue.self,from:bytes)["saved"].bool==true else{throw NoiseError.invalidResponse}
+    }
+    func clearBucket(confirmation:String,expectedUID:String,progress:@Sendable(Int)async->Void)async throws{
+        let epoch=generation
+        guard confirmation=="LIMPIAR R2",session?.user.id==expectedUID,try await catalogPrivileges().owner,generation==epoch else{throw NoiseError.unauthorized}
+        var total=0
+        for _ in 0..<10000{
+            try Task.checkCancellation()
+            guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+            let value=try await authorized(path:"/clean",worker:true,query:[.init(name:"confirm",value:confirmation)],method:"DELETE")
+            guard let n=value["deleted"].number,n.isFinite,n>=0,n<=100000,let done=value["done"].bool else{throw NoiseError.invalidResponse}
+            total+=Int(n);await progress(total)
+            if done{return}
+            guard n>0 else{throw NoiseError.invalidResponse}
+        }
+        throw NoiseError.invalidResponse
+    }
+}
