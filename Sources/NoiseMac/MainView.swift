@@ -11,6 +11,7 @@ struct MainView: View {
     @State private var playlistName = ""
     @State private var editingPlaylist: String?
     @State private var playlistEditor = false
+    @State private var reorderPlaylist:Playlist?
     @State private var deleteID: String?
     @State private var showDelete = false
     @State private var searchFilter = "Todo"
@@ -75,6 +76,7 @@ struct MainView: View {
         .background(colors.background)
         .sheet(isPresented: $model.settings) { SettingsView(model: model) }
         .sheet(item:$model.shareTarget){target in MusicSharePanel(model:model,target:target)}
+        .sheet(item:$reorderPlaylist){playlist in PlaylistOrderEditor(model:model,playlist:playlist)}
         .sheet(isPresented: $playlistEditor) {
             VStack(alignment: .leading, spacing: 17) {
                 Text(editingPlaylist == nil ? "Nueva playlist" : "Editar playlist").font(.title2.bold())
@@ -229,6 +231,7 @@ struct MainView: View {
                     detailHeader(playlist.name, subtitle: "\(playlist.trackIDs.count) canciones · " + (playlist.isPublic ? "Pública" : "Privada"), rows: rows,personalCover:playlist.cover)
                     Menu {
                         Button("Editar nombre") { openPlaylistEditor(playlist) }
+                        Button("Reordenar canciones"){reorderPlaylist=playlist}.disabled(playlist.trackIDs.count<2)
                         Menu("Subir portada"){
                             Button("Seleccionar archivo"){model.choosePlaylistCover(playlist)}
                             Button("Eliminar portada",role:.destructive){model.edit(LibraryOperation(.playlistCover,target:playlist.id))}.disabled(playlist.cover == nil)
@@ -464,6 +467,7 @@ struct MainView: View {
                         }.buttonStyle(.plain)
                         Menu {
                             Button("Editar nombre") { openPlaylistEditor(playlist) }
+                        Button("Reordenar canciones"){reorderPlaylist=playlist}.disabled(playlist.trackIDs.count<2)
                             if model.account != nil{
                                 Menu("Portada"){
                                     Button("Seleccionar archivo"){model.choosePlaylistCover(playlist)}

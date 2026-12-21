@@ -133,3 +133,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.59.0 · Subida manual autorizada, compresión MP3 local de 128 kbps por bloques, metadatos editables, cola persistente y recuperación por ID. Realtime incorpora aprobaciones por lotes de veinte. Pendiente verificar en macOS y con el Worker real.
 
 - 0.60.0 · Administración nativa del catálogo: edición de artistas y álbum por el propietario, borrado de canción en R2 con confirmación y permisos renovados, conservación de descargas locales. Matriz de paridad consolidada; faltan pruebas del servidor, Telegram y otros flujos marcados.
+
+- 0.61.0 · Editor de orden de playlist con arrastre y controles de teclado/cursor, borrador local que conserva referencias no disponibles y replay seguro ante altas o bajas remotas. Reordenamiento de próximas canciones sin reiniciar una transición PCM comprometida.

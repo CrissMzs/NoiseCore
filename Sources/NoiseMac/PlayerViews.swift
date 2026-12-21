@@ -341,6 +341,10 @@ struct QueueView: View {
                         if index == player.index { PlayingNoiseMark(playing:player.playing).frame(width:25,height:25).foregroundStyle(model.color).accessibilityLabel("Actual") }
                         else {
                             if player.automaticIDs.contains(song.id){Image(systemName:"sparkles").font(.caption).foregroundStyle(model.color).help("Reproducir a continuación")}
+                            if index>player.index,!player.shareSession,!player.remoteDisplay {
+                                IconButton(symbol:"chevron.up",label:"Subir en la cola"){if !player.moveUpcoming(from:index,to:index-1){model.notification="Espera a que termine la transición para ordenar la cola."}}.disabled(index==player.index+1)
+                                IconButton(symbol:"chevron.down",label:"Bajar en la cola"){if !player.moveUpcoming(from:index,to:index+1){model.notification="Espera a que termine la transición para ordenar la cola."}}.disabled(index==player.queue.count-1)
+                            }
                             IconButton(symbol: "xmark", label: "Quitar de la cola") { player.remove(at: index) } }
                     }.padding(8).background(index == player.index ? model.color.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
                 }

@@ -172,7 +172,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
                 list.append(.object(fields))
             }
             object["playlists"] = .array(list)
-        case .renamePlaylist, .playlistCover, .addTrack, .removeTrack, .visibility, .pin, .played, .mixEnabled, .mixPair, .removeMixPair:
+        case .renamePlaylist, .playlistCover, .addTrack, .removeTrack, .reorderTracks, .visibility, .pin, .played, .mixEnabled, .mixPair, .removeMixPair:
             object["playlists"] = .array(playlists.map { p in
                 guard p.id == operation.target else { return p.raw }
                 var fields = p.raw.object ?? [:]
@@ -213,6 +213,8 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
                         mix["pairs"] = .object(pairs)
                     }
                     fields["mix"] = .object(mix)
+                } else if operation.action == .reorderTracks,let desired=operation.trackIDs {
+                    fields["tracks"] = .array(PlaylistReorder.merge(current:p.trackIDs,desired:desired).map(JSONValue.string))
                 } else if let id = operation.text {
                     var ids = p.trackIDs
                     if operation.action == .addTrack, !ids.contains(id), ids.count < 999 { ids.append(id) }
@@ -237,7 +239,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     }
 }
 public struct LibraryOperation: Codable, Equatable, Identifiable, Sendable {
-    public enum Action: String, Codable, Sendable { case favorite, createImport, createPlaylist, createBlend, createCapsule, createSelection, renamePlaylist, playlistCover, deletePlaylist, addTrack, removeTrack, visibility, pin, played, mixEnabled, mixPair, removeMixPair }
+    public enum Action: String, Codable, Sendable { case favorite, createImport, createPlaylist, createBlend, createCapsule, createSelection, renamePlaylist, playlistCover, deletePlaylist, addTrack, removeTrack, reorderTracks, visibility, pin, played, mixEnabled, mixPair, removeMixPair }
     public var id = UUID()
     public var action: Action; public var target: String
     public var text: String?; public var flag: Bool?

@@ -457,6 +457,14 @@ final class NativePlayer: ObservableObject {
         queue.insert(song, at: min(index + 1, queue.count)); updateLookahead(resetCommitted:true);saveSnapshot(force: true)
     }
     func enqueue(_ song: Track) { if remoteGate?("enqueue",song,0)==true{return};if track == nil { start([song], at: song.id) } else { queue.append(song); updateLookahead(resetCommitted:true);saveSnapshot(force: true) } }
+    @discardableResult func moveUpcoming(from:Int,to:Int)->Bool {
+        guard !shareSession,!remoteDisplay,queue.indices.contains(from),queue.indices.contains(to),
+              from>index,to>index,from != to else { return false }
+        // Never tear down a crossfade whose frames have already been scheduled.
+        if usingPCM,pcm.hasCommittedNext { return false }
+        let item=queue.remove(at:from);queue.insert(item,at:to)
+        updateLookahead(resetCommitted:false);saveSnapshot(force:true);return true
+    }
     func remove(at offset: Int) {
         guard !shareGuest,queue.indices.contains(offset), offset != index else { return }
         let removed=queue[offset];if automaticIDs.contains(removed.id){blockedAutomaticIDs.insert(removed.id);automaticIDs.remove(removed.id)}
