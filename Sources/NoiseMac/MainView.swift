@@ -167,7 +167,7 @@ struct MainView: View {
                 Spacer(minLength: 0)
             }.padding(.horizontal, 10).frame(height: 40).contentShape(Rectangle())
                 .foregroundStyle(model.route == route ? colors.accent : colors.muted)
-                .background(model.route == route ? colors.selected : .clear, in: RoundedRectangle(cornerRadius: 10))
+                .modifier(FocusedNavSurface(selected:model.route==route,tint:colors.accent,selection:colors.selected))
         }.buttonStyle(.plain)
             .animation(reduceMotion ? nil:.easeOut(duration:0.16),value:model.route == route)
     }
@@ -624,12 +624,20 @@ struct HomeHero: View {
                     Button { if player.track?.id == song.id { player.toggle() } else { model.play(song, in: [song]) } } label: {
                         Label(player.track?.id == song.id && player.playing ? "Pausar" : "Reproducir", systemImage: player.track?.id == song.id && player.playing ? "pause.fill" : "play.fill")
                             .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 18).padding(.vertical, 10)
-                            .foregroundStyle(colors.accent).background(.white, in: Capsule())
+                            .foregroundStyle(.black).background(.white, in: Capsule())
                     }.buttonStyle(.plain)
                 }
                 Spacer(minLength: 12)
-                SongArt(model: model, track: song, radius: 17).frame(width: 145, height: 145)
+                SongArt(model: model, track: song, radius: 17).frame(width: 160, height: 160)
+                    .overlay(RoundedRectangle(cornerRadius:17).strokeBorder(.white.opacity(0.17),lineWidth:1))
+                    .shadow(color:.black.opacity(0.36),radius:19,y:10)
             }.padding(25).foregroundStyle(.white)
-            .background(LinearGradient(colors: [colors.accent, Color(hex: 0x3b315c)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
+            .background {
+                ZStack(alignment:.bottomTrailing) {
+                    HeroAtmosphere(model:model,track:song)
+                    HeroWave(color:.white).frame(width:220,height:58).rotationEffect(.degrees(-8)).padding(12).opacity(0.42)
+                }
+            }.clipShape(RoundedRectangle(cornerRadius:22))
+            .overlay(RoundedRectangle(cornerRadius:22).strokeBorder(.white.opacity(0.11),lineWidth:1))
     }
 }

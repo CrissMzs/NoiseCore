@@ -10,7 +10,6 @@ struct ConnectionsView:View{
     @State private var focus:Track?
     @State private var visibleLevel=0
     @State private var floating=false
-    @State private var pulse=false
     @AppStorage("connectionsMotion") private var motion=true
     @AppStorage("connectionsSpace") private var spacing=1.0
     private var animate:Bool{motion && !reduceMotion}
@@ -95,6 +94,10 @@ struct ConnectionsView:View{
                 }
             }.padding(16)
         }.foregroundStyle(.white).background(.black)
+            .onAppear { player.useVisualMeter(animate && !model.expandedPlayer) }
+            .onDisappear { player.useVisualMeter(false) }
+            .onChange(of:animate) { _,active in player.useVisualMeter(active && !model.expandedPlayer) }
+            .onChange(of:model.expandedPlayer) { _,expanded in player.useVisualMeter(animate && !expanded) }
             .onChange(of:player.track?.id){_,_ in focus=nil}
             .onChange(of:model.isOffline){_,_ in focus=nil}
             .task(id:queryKey){
@@ -113,12 +116,13 @@ struct ConnectionsView:View{
                         withAnimation(.easeOut(duration:0.52)){visibleLevel=level}
                     }
                 }
-                loading=false;floating.toggle();pulse.toggle()
+                loading=false;floating.toggle()
             }
     }
     private var space:some View{
         ZStack{
             LinearGradient(colors:[Color(red:0.025,green:0.04,blue:0.10),.black,Color(red:0.07,green:0.025,blue:0.12)],startPoint:.topLeading,endPoint:.bottomTrailing)
+            NebulaField()
             Canvas{context,size in
                 for i in 0..<230{
                     let x=CGFloat((i*7919+367)%1009)/1009*size.width
@@ -145,14 +149,13 @@ struct ConnectionsView:View{
         VStack(spacing:4){
             ZStack{
                 if root{
-                    Circle().stroke(.cyan.opacity(0.23),lineWidth:2).frame(width:size+17,height:size+17)
-                        .scaleEffect(animate && pulse && player.playing ? 1.15:1)
-                        .animation(animate && player.playing ? .easeInOut(duration:1.2).repeatForever(autoreverses:true):nil,value:pulse)
-                    Circle().stroke(.white.opacity(0.13),lineWidth:1).frame(width:size+29,height:size+29)
+                    AudioOrbit(player:player,animate:animate && !model.expandedPlayer)
+                        .frame(width:size+40,height:size+40).allowsHitTesting(false)
                 }
                 ArtistPortrait(model:model,name:label,fallback:track,radius:size/2).frame(width:size,height:size)
                     .clipShape(Circle()).overlay(Circle().stroke(.white.opacity(0.18),lineWidth:1))
                     .shadow(color:root ? .cyan.opacity(0.35):.white.opacity(0.14),radius:root ? 17:7)
+                    .opacity(root ? 1 : level==1 ? 0.94 : level==2 ? 0.76 : 0.58)
             }
             Text(label).font(.system(size:root ? 14:level==1 ? 11:9,weight:root ? .bold:.medium))
                 .foregroundStyle(.white.opacity(level>=2 ? 0.65:0.95)).lineLimit(1).frame(maxWidth:root ? 150:100)

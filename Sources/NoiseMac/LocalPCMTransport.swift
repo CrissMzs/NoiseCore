@@ -31,6 +31,13 @@ final class LocalPCMTransport {
     private var meter:PCMAudioMeter?
     private var normalizer=AudioNormalizer()
     private var normalizationEnabled=false
+    private var visualEnabled=false
+    func setVisualMeter(_ value:Bool) {
+        guard value != visualEnabled else { return }
+        visualEnabled=value
+        meter?.setEnabled(normalizationEnabled || visualEnabled)
+    }
+    var visualAmplitude:Double { meter?.latestAmplitude() ?? 0 }
     private var normalizerSegment:UUID?
     private var meterClock:Double=0
     private var lastMeasurement:Double=0
@@ -77,7 +84,7 @@ final class LocalPCMTransport {
         graph.attach(p);graph.attach(normalizer);graph.attach(filter)
         graph.connect(p,to:normalizer,format:format);graph.connect(normalizer,to:filter,format:format);graph.connect(filter,to:graph.mainMixerNode,format:format)
         self.meter=meter;normalizerUnit=normalizer
-        meter.setEnabled(normalizationEnabled)
+        meter.setEnabled(normalizationEnabled || visualEnabled)
         p.installTap(onBus:0,bufferSize:2048,format:format){buffer,_ in meter.capture(buffer)}
         graph.mainMixerNode.outputVolume=level
         engine=graph;node=p;eq=filter
@@ -98,7 +105,7 @@ final class LocalPCMTransport {
     }
     func setNormalization(_ enabled:Bool){
         guard normalizationEnabled != enabled else{return}
-        normalizationEnabled=enabled;meter?.setEnabled(enabled)
+        normalizationEnabled=enabled;meter?.setEnabled(enabled || visualEnabled)
         normalizer.reset();normalizerSegment=nil;meterClock=0;lastMeasurement=0
         normalizerUnit?.globalGain=0
     }

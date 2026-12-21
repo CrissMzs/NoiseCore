@@ -262,6 +262,6 @@ struct CoverCard: View {
                 Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }.frame(width: 140, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(NoiseCardSurface())
     }
 }

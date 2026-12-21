@@ -8,7 +8,11 @@ struct FlowLaunchCard:View{
     var body:some View{
         Button{model.startFlow()}label:{
             HStack(spacing:16){
-                NoiseMark().frame(width:56,height:56).foregroundStyle(model.color)
+                ZStack {
+                    Circle().fill(model.color.opacity(0.16)).frame(width:64,height:64)
+                    Circle().strokeBorder(model.color.opacity(0.28),lineWidth:1).frame(width:64,height:64)
+                    PlayingNoiseMark(playing:player.flowMode && player.playing).foregroundStyle(model.color).frame(width:44,height:44)
+                }
                 VStack(alignment:.leading,spacing:5){
                     Text("Nøise Flow").font(.title2.bold())
                     Text(player.flowMode ? "Tu sesión está activa":"Una sesión basada en tus gustos y afinidad musical").font(.callout).foregroundStyle(.secondary)
@@ -17,7 +21,7 @@ struct FlowLaunchCard:View{
                 if model.recommendationWorking{ProgressView().controlSize(.small)}
                 else{Image(systemName:player.flowMode ? "arrow.clockwise":"play.circle.fill").font(.system(size:30)).foregroundStyle(model.color)}
             }.padding(18).background(LinearGradient(colors:[model.color.opacity(0.20),model.color.opacity(0.05)],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:15))
-        }.buttonStyle(.plain).disabled(model.recommendationWorking)
+        }.buttonStyle(NoiseCardSurface()).disabled(model.recommendationWorking)
     }
 }
 @MainActor

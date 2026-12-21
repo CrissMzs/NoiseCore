@@ -7,9 +7,14 @@ import Accelerate
 final class PCMAudioMeter:@unchecked Sendable{
     private let lock=NSLock()
     private var enabled=false
+    private var visual:(rms:Double,peak:Double)?
+    func latestAmplitude()->Double {
+        lock.lock();defer{lock.unlock()}
+        return visual?.rms ?? 0
+    }
     private var sample:(rms:Double,peak:Double)?
     func setEnabled(_ value:Bool){
-        lock.lock();enabled=value;sample=nil;lock.unlock()
+        lock.lock();enabled=value;sample=nil;visual=nil;lock.unlock()
     }
     func capture(_ buffer:AVAudioPCMBuffer){
         guard lock.try() else{return}
@@ -27,7 +32,7 @@ final class PCMAudioMeter:@unchecked Sendable{
         }
         let rms=sqrt(Double(squares)/Double(count)),magnitude=Double(peak)
         guard rms.isFinite,magnitude.isFinite,lock.try() else{return}
-        if enabled{sample=(rms,magnitude)}
+        if enabled{sample=(rms,magnitude);visual=(rms,magnitude)}
         lock.unlock()
     }
     func read()->(rms:Double,peak:Double)?{
