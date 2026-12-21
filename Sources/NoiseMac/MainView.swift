@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
@@ -6,6 +7,7 @@ struct MainView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var paletteTrack:String?
     @State private var playlistName = ""
     @State private var editingPlaylist: String?
     @State private var playlistEditor = false
@@ -60,6 +62,12 @@ struct MainView: View {
         }
         .overlay(alignment:.topTrailing){PreviewToast(preview:model.preview).padding(.top,88).padding(.trailing,18)}
         .animation(reduceMotion ? nil:.easeInOut(duration:0.20),value:model.expandedPlayer)
+        .onReceive(model.player.$track.map{$0?.id}.removeDuplicates()){id in
+            paletteTrack=id
+        }
+        .task(id:[paletteTrack ?? "",model.paletteID,model.account?.id ?? "",String(model.offlinePrefs.offlineOnly)].joined(separator:"|")){
+            await model.updateCoverColors(model.player.track)
+        }
         .foregroundStyle(colors.text)
         .background(colors.background)
         .sheet(isPresented: $model.settings) { SettingsView(model: model) }

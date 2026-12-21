@@ -9,8 +9,8 @@ struct PlayerAppearance:View {
     @AppStorage("clock24") private var clock24=true
     @AppStorage("coverDuration") private var duration=800.0
     @AppStorage("useLiquidGlass") private var glass=false
-    @AppStorage("liquidGlass") private var level=55.0
-    @AppStorage("liquidGlassBlur") private var blur=65.0
+    @AppStorage("liquidGlass") private var level=0.0
+    @AppStorage("liquidGlassBlur") private var blur=30.0
     @AppStorage("dynamicPlayerColor") private var dynamic=false
     @State private var expanded=false
     var body:some View{
@@ -39,8 +39,8 @@ struct PlayerAppearance:View {
 struct PlayerGlass:ViewModifier {
     let moments:Bool
     @AppStorage("useLiquidGlass") private var enabled=false
-    @AppStorage("liquidGlass") private var level=55.0
-    @AppStorage("liquidGlassBlur") private var blur=65.0
+    @AppStorage("liquidGlass") private var level=0.0
+    @AppStorage("liquidGlassBlur") private var blur=30.0
     @Environment(\.accessibilityReduceTransparency) private var reduce
     func body(content:Content)->some View {
         let glass=enabled && level>0
@@ -99,5 +99,34 @@ private struct CoverTurn:ViewModifier {
     func body(content:Content)->some View {
         content.rotation3DEffect(.degrees(angle),axis:(x:0,y:1,z:0),perspective:0.44)
             .scaleEffect(angle==0 ? 1:0.92).opacity(angle==0 ? 1:0)
+    }
+}
+
+enum CoverColors {
+    static func dominant(_ image:CGImage) async -> [UInt32] {
+        let size=40
+        var pixels=[UInt8](repeating:0,count:size*size*4)
+        let drawn=pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let ctx=CGContext(data:bytes.baseAddress,width:size,height:size,bitsPerComponent:8,bytesPerRow:size*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return false}
+            ctx.interpolationQuality = .medium
+            ctx.draw(image,in:CGRect(x:0,y:0,width:size,height:size))
+            return true
+        }
+        guard drawn else{return []}
+        var buckets=[Int:(n:Int,r:Int,g:Int,b:Int)]()
+        for i in stride(from:0,to:pixels.count,by:4) where pixels[i+3]>220 {
+            let r=Int(pixels[i]),g=Int(pixels[i+1]),b=Int(pixels[i+2])
+            let key=(r>>5)*64+(g>>5)*8+(b>>5)
+            let v=buckets[key] ?? (0,0,0,0)
+            buckets[key]=(v.0+1,v.1+r,v.2+g,v.3+b)
+        }
+        return buckets.keys.sorted { a,b in
+            let x=buckets[a]?.n ?? 0,y=buckets[b]?.n ?? 0
+            return x==y ? a<b:x>y
+        }.prefix(2).compactMap{key -> UInt32? in
+            guard let v=buckets[key] else{return nil}
+            let red=UInt32(v.r/v.n),green=UInt32(v.g/v.n),blue=UInt32(v.b/v.n)
+            return (red << 16) | (green << 8) | blue
+        }
     }
 }

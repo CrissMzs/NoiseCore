@@ -57,7 +57,8 @@ struct Palette: Identifiable, Hashable {
         Palette(id: "sky", label: "Azul cielo", rgb: 0x5b8ec0),
         Palette(id: "mint", label: "Menta", rgb: 0x43978f),
         Palette(id: "butter", label: "Vainilla", rgb: 0xa48946),
-        Palette(id: "mauve", label: "Malva", rgb: 0x9969af)
+        Palette(id: "mauve", label: "Malva", rgb: 0x9969af),
+        Palette(id:"dynamic",label:"Dinámico",rgb:0x7761cc)
     ]
 }
 extension Color {
@@ -490,7 +491,34 @@ final class AppModel: ObservableObject {
         }
     }
     var socialClient: CloudClient? { account == nil ? nil : client }
-    var color: Color { (Palette.all.first(where: { $0.id == paletteID }) ?? Palette.all[0]).color }
+    @Published private(set) var coverColors:[UInt32]=[]
+    func updateCoverColors(_ track:Track?)async{
+        guard paletteID=="dynamic",let track else{if !coverColors.isEmpty{coverColors=[]};return}
+        let epoch=generation
+        let image=await artwork(track)
+        guard !Task.isCancelled,generation==epoch else{return}
+        var result:[UInt32]=[]
+        if let cg=image?.cgImage(forProposedRect:nil,context:nil,hints:nil){result=await CoverColors.dominant(cg)}
+        guard generation==epoch,!Task.isCancelled,player.track?.id==track.id,paletteID=="dynamic" else{return}
+        if result != coverColors{coverColors=result}
+    }
+    private var paletteCache=[String:AppearancePalette]()
+    func appearance(dark:Bool)->AppearancePalette?{
+        guard paletteID != "lavender" else{return nil}
+        let dynamic=paletteID=="dynamic"
+        guard let rgb=dynamic ? coverColors.first:Palette.all.first(where:{$0.id==paletteID})?.rgb else{return nil}
+        let second=coverColors.dropFirst().first
+        let key=[paletteID,String(rgb),String(second ?? 0),String(dark),theme.rawValue,String(coverColors.count)].joined(separator:"|")
+        if let cached=paletteCache[key]{return cached}
+        let value=AppearancePalette(main:rgb,secondary:second,dark:dark,oled:theme == .oled,dynamic:dynamic)
+        if paletteCache.count>=32{paletteCache.removeAll()}
+        paletteCache[key]=value
+        return value
+    }
+    var color:Color{
+        let dark=theme == .dark || theme == .oled || (theme == .system && NSApp.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua)
+        return Color(hex:appearance(dark:dark)?.accent ?? (dark ? 0xb5a3ff:0x7761cc))
+    }
     var library: LibrarySnapshot { journal.view }
     var tracks: [Track] {
         if account == nil { return local }
@@ -610,7 +638,7 @@ final class AppModel: ObservableObject {
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
-        playlistCoverBusy=[];imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
+        coverColors=[];playlistCoverBusy=[];imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
         downloadManifest = [];manifestByID=[:]
         player.stop();closeExpandedPlayer();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
     }

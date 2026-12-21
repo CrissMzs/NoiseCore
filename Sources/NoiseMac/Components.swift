@@ -8,18 +8,20 @@ struct NoiseColors {
     var dark: Bool
     var oled: Bool
     var accent: Color
-    var background: Color { Color(hex: oled ? 0x000000 : dark ? 0x171520 : 0xfaf9fd) }
-    var panel: Color { Color(hex: oled ? 0x000000 : dark ? 0x211e2c : 0xffffff) }
-    var raised: Color { Color(hex: oled ? 0x101010 : dark ? 0x252132 : 0xffffff) }
-    var soft: Color { Color(hex: oled ? 0x151515 : dark ? 0x282435 : 0xf0edf7) }
-    var line: Color { Color(hex: oled ? 0x292929 : dark ? 0x353041 : 0xe9e5f0) }
-    var text: Color { Color(hex: dark ? 0xf9f7ff : 0x171521) }
-    var muted: Color { Color(hex: dark ? 0xb6b0c2 : 0x696576) }
-    var selected: Color { Color(hex: oled ? 0x251c3b : dark ? 0x3b315c : 0xece7ff) }
+    private var palette:AppearancePalette?
+    var background: Color { Color(hex: palette?.background ?? (oled ? 0x000000 : dark ? 0x171520 : 0xfaf9fd)) }
+    var panel: Color { Color(hex: palette?.panel ?? (oled ? 0x000000 : dark ? 0x211e2c : 0xffffff)) }
+    var raised: Color { Color(hex: palette?.raised ?? (oled ? 0x101010 : dark ? 0x252132 : 0xffffff)) }
+    var soft: Color { Color(hex: palette?.soft ?? (oled ? 0x151515 : dark ? 0x282435 : 0xf0edf7)) }
+    var line: Color { Color(hex: palette?.line ?? (oled ? 0x292929 : dark ? 0x353041 : 0xe9e5f0)) }
+    var text: Color { Color(hex: palette?.text ?? (dark ? 0xf9f7ff : 0x171521)) }
+    var muted: Color { Color(hex: palette?.muted ?? (dark ? 0xb6b0c2 : 0x696576)) }
+    var selected: Color { Color(hex: palette?.selected ?? (oled ? 0x251c3b : dark ? 0x3b315c : 0xece7ff)) }
     init(model: AppModel, scheme: ColorScheme) {
         oled = model.theme == .oled
         dark = oled || model.theme == .dark || (model.theme == .system && scheme == .dark)
-        accent = dark && model.paletteID == "lavender" ? Color(hex: 0xb5a3ff) : model.color
+        palette=model.appearance(dark:dark)
+        accent=Color(hex:palette?.accent ?? (dark ? 0xb5a3ff:0x7761cc))
     }
 }
 @MainActor

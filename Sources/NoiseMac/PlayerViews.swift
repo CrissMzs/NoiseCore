@@ -159,6 +159,7 @@ struct FullPlayer: View {
     private var colors:NoiseColors{
         var value=NoiseColors(model:model,scheme:scheme)
         value.dark=true
+        if let p=model.appearance(dark:true){value.accent=Color(hex:p.accent)}
         if dynamic,let extracted{value.accent=extracted}
         return value
     }
