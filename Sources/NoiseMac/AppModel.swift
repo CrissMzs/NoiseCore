@@ -231,6 +231,9 @@ final class AppModel: ObservableObject {
     private var listenTracker=ListeningTracker()
     private var statsTask:Task<Void,Never>?
     let preview=NativePreview()
+    @Published var homeLayout = HomeLayout() {
+        didSet { if homeLayout != oldValue { try? store.write(homeLayout,name:"home-layout") } }
+    }
     @Published var spotify: SpotifyCatalog?
     @Published var spotifyID = ""
     @Published var provider: CatalogProvider = .automatic
@@ -671,6 +674,8 @@ final class AppModel: ObservableObject {
         loadDisk(); syncStatus = isOffline ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !isOffline{startDeviceLoop();friendActivity.start();share.start();scheduleSocialRefresh()}
     }
     private func loadDisk() {
+        let layout = (try? store.read(HomeLayout.self,name:"home-layout")) ?? HomeLayout()
+        homeLayout = HomeLayout(order:layout.order,hidden:layout.hidden)
         artistPhotos=ArtistPhotoService(store:store)
         motionCache=MotionArtworkCache(root:store.root)
         do {

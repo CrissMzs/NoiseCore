@@ -280,9 +280,34 @@ struct MainView: View {
                 }.controlSize(.large)
             }.frame(maxWidth: .infinity).padding(45).background(colors.panel, in: RoundedRectangle(cornerRadius: 20))
         } else {
-            HomeHero(model: model, player: model.player, colors: colors)
-            FlowLaunchCard(model:model,player:model.player)
+            if model.isOffline {
+                Label("Sin conexión · Tu música local está disponible",systemImage:"wifi.slash").foregroundStyle(colors.muted)
+            }
+            if model.homeLayout.visible.isEmpty {
+                Button("Restablecer Inicio") { model.homeLayout = HomeLayout() }
+            }
+            ForEach(model.homeLayout.visible,id: \.self) { module in
+                homeModule(module)
+            }
+        }
+    }
+    @ViewBuilder private func homeModule(_ module:String) -> some View {
+        switch module {
+        case "recommendations":
+            HomeHero(model:model,player:model.player,colors:colors,activity:model.friendActivity)
+        case "moments":
             MomentsLaunchCard(model:model,player:model.player)
+        case "discovery":
+            HStack(spacing:14) {
+                FlowLaunchCard(model:model,player:model.player)
+                Button { model.navigate(.dj) } label: {
+                    VStack(spacing:6) {
+                        Label("Nøise DJ",systemImage:"waveform").font(.title3.bold())
+                        Text(model.isOffline ? "Sesión local" : "Elige con IA").font(.callout)
+                    }.frame(minWidth:144,minHeight:92).background(colors.accent.opacity(0.14),in:RoundedRectangle(cornerRadius:15))
+                }.buttonStyle(.plain)
+            }
+        case "recent":
             if !model.recentCards.isEmpty {
                 SectionTitle(title: "Recientes")
                 ScrollView(.horizontal,showsIndicators:false){
@@ -299,12 +324,23 @@ struct MainView: View {
                     }
                 }
             }
-            SectionTitle(title: "Añadido recientemente")
-            songCards(Array(model.tracks.prefix(12)))
+        case "added":
+            SectionTitle(title:"Añadido recientemente")
+            songCards(Array(model.searchableTracks.prefix(10)))
+        case "playlists":
             if !model.playlists.isEmpty {
-                SectionTitle(title: "Tus playlists")
-                playlistCards(model.playlists)
+                SectionTitle(title:"Tus playlists")
+                playlistCards(Array(model.playlists.prefix(4)))
             }
+        case "library":
+            SectionTitle(title:"Tu biblioteca")
+            HStack {
+                Button("Favoritas"){model.navigate(.favorites)}
+                Button("Descargas"){model.navigate(.downloads)}
+                Button("Playlists"){model.navigate(.library)}
+                Button("Géneros"){model.navigate(.genres)}
+            }.buttonStyle(.bordered).controlSize(.large)
+        default: EmptyView()
         }
     }
     private func songCards(_ rows: [Track]) -> some View {
@@ -505,11 +541,67 @@ struct HomeHero: View {
     @ObservedObject var model: AppModel
     @ObservedObject var player: NativePlayer
     var colors: NoiseColors
+    @ObservedObject var activity: FriendActivityCoordinator
+    @State private var picks: HomePicks?
+    @State private var page = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var refreshKey:String {
+        model.graphVersion.uuidString + ListeningDay.key(Date()) + String(model.isOffline) + String(model.downloadIDs.count) + String(model.listening.rows.count)
+    }
+    private var slides: [(String,Track)] {
+        var list: [(String,Track)] = []
+        func add(_ caption:String,_ song:Track?) {
+            guard let song, !model.isOffline || song.isLocal || model.downloadIDs.contains(song.id),
+                  !list.contains(where:{$0.1.id == song.id}) else { return }
+            list.append((caption,song))
+        }
+        add("Escuchando ahora",player.track)
+        add("Destacada",picks?.feature.flatMap { model.track($0) })
+        add("Recomendación",picks?.recommend.flatMap { model.track($0) })
+        add("Canciones olvidadas",picks?.forgotten.flatMap { model.track($0) })
+        if !model.isOffline, let entry = activity.activities.first(where:{$0.active() && $0.status == .playing}),
+           let friend = model.socialDirectory?.friends.first(where:{$0.id == entry.id}) {
+            add("También la escucha " + friend.name,model.track(entry.trackID))
+        }
+        return list
+    }
+    private func select(_ index:Int) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration:0.32)) { page = index }
+    }
     var body: some View {
-        if let song = player.track ?? model.tracks.first {
+        let cards = slides
+        let current = min(page,max(0,cards.count-1))
+        VStack(spacing:10) {
+            if cards.indices.contains(current) {
+                card(cards[current].0,cards[current].1)
+                    .id(cards[current].1.id).transition(.opacity)
+                    .simultaneousGesture(DragGesture(minimumDistance:36).onEnded { gesture in
+                        let dx = gesture.translation.width
+                        if abs(dx) > abs(gesture.translation.height) { select((current + (dx < 0 ? 1 : cards.count-1)) % cards.count) }
+                    })
+                if cards.count > 1 {
+                    HStack(spacing:6) {
+                        ForEach(cards.indices,id:\.self) { index in
+                            Button { select(index) } label: {
+                                Capsule().fill(colors.accent.opacity(current == index ? 1 : 0.28))
+                                    .frame(width:current == index ? 25 : 8,height:7).padding(.vertical,5).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityLabel(cards[index].0)
+                        }
+                    }
+                }
+            } else if model.isOffline {
+                Button("Ver descargas") { model.navigate(.downloads) }
+            }
+        }.task(id:refreshKey) {
+            let tracks = model.searchableTracks, rows = model.listening.rows, scope = model.store.root.lastPathComponent
+            let next = await Task.detached(priority:.utility) { HomePicks(ids:tracks.map(\.id),rows:rows,scope:scope) }.value
+            if !Task.isCancelled { picks = next }
+        }
+    }
+    private func card(_ label:String,_ song:Track) -> some View {
             HStack(spacing: 24) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(player.track == nil ? "Añadido recientemente" : "Escuchando ahora").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                    Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.75))
                     Text(song.title).font(.system(size: 31, weight: .bold)).lineLimit(2)
                     Text(song.artistLabel).font(.subheadline).lineLimit(1).foregroundStyle(.white.opacity(0.85))
                     Button { if player.track?.id == song.id { player.toggle() } else { model.play(song, in: [song]) } } label: {
@@ -522,6 +614,5 @@ struct HomeHero: View {
                 SongArt(model: model, track: song, radius: 17).frame(width: 145, height: 145)
             }.padding(25).foregroundStyle(.white)
             .background(LinearGradient(colors: [colors.accent, Color(hex: 0x3b315c)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22))
-        }
     }
 }
