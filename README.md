@@ -1,4 +1,4 @@
-# NøiseCore · 0.57.0
+# NøiseCore · 0.57.1
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.57.1
+
+Corrige el progreso indeterminado de descargas. El checksum de ONNX Runtime 1.23.2 se fija al que verificó la compilación 0.56.1, con 131 pruebas aprobadas y paquete completo.
 
 ## Novedades 0.57.0
 

@@ -1736,7 +1736,9 @@ final class AppModel: ObservableObject {
                 _=try await currentStore.resumeDownload(job.track,url:url,source:job.source,progress:{[weak self] value in
                     Task{@MainActor in
                         guard let self,self.generation==epoch,self.downloadJob(id)?.phase == .active else{return}
-                        if value>=1 || abs((self.downloadProgress[id] ?? -1)-value)>=0.01 { self.downloadProgress[id]=value }
+                        if let value {
+                            if value>=1 || abs((self.downloadProgress[id] ?? -1)-value)>=0.01 { self.downloadProgress[id]=value }
+                        } else { self.downloadProgress[id]=nil }
                     }
                 })
                 guard generation==epoch else{return}
