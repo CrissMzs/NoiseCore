@@ -109,7 +109,7 @@ struct MainView: View {
             }.padding(.horizontal, 8).padding(.top, 13).padding(.bottom, 10)
             HStack(spacing:7){
                 Image(systemName:"magnifyingglass").foregroundStyle(colors.muted)
-                TextField(globalDirect ? "Buscar en Deezer":"Buscar música",text:$model.search).textFieldStyle(.plain).focused($searchFocused)
+                TextField(globalDirect ? "Buscar en "+model.providerName:"Buscar música",text:$model.search).textFieldStyle(.plain).focused($searchFocused)
                     .onChange(of:model.search){_,value in if value.count>150{model.search=String(value.prefix(150));return};searchLimit=SearchWindow.initial;requestedGlobal=nil;if model.route != .search,!value.isEmpty{model.navigate(.search,topLevel:true)};if !value.isEmpty{model.rememberSearch(value,debounced:true)}}
                     .onSubmit{model.rememberSearch(model.search);model.navigate(.search,topLevel:true)}
                 if !model.search.isEmpty{Button{model.rememberSearch(model.search);model.search=""}label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).foregroundStyle(colors.muted)}
@@ -119,7 +119,7 @@ struct MainView: View {
                         requestedGlobal=nil;searchFilter="Todo";globalSearch.clear()
                         model.navigate(.search,topLevel:true)
                     }label:{Image(systemName:"globe").foregroundStyle(globalDirect ? colors.accent:colors.muted)}
-                        .buttonStyle(.plain).help(globalDirect ? "Volver a buscar en biblioteca":"Búsqueda global directa en Deezer")
+                        .buttonStyle(.plain).help(globalDirect ? "Volver a buscar en biblioteca":"Búsqueda global directa en "+model.providerName)
                 }
             }.padding(10).background(colors.soft,in:RoundedRectangle(cornerRadius:9))
             .onTapGesture{searchFocused=true;model.navigate(.search,topLevel:true)}

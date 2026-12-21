@@ -20,11 +20,12 @@ struct StoreView:View{
         VStack(alignment:.leading,spacing:17){
             Text("Tienda integrada").font(.largeTitle.bold())
             if !model.storeEnabled{
-                EmptyMessage(icon:"music.note.list",title:"Tienda desactivada",detail:"Activa la búsqueda de catálogo en Deezer.")
+                EmptyMessage(icon:"music.note.list",title:"Tienda desactivada",detail:"Activa la búsqueda de catálogo.")
                 Button("Activar tienda"){model.setStoreEnabled(true)}.buttonStyle(.borderedProminent)
             }else if model.isOffline{
                 EmptyMessage(icon:"wifi.slash",title:"Sin conexión",detail:"Tu biblioteca y descargas siguen disponibles.")
             }else{
+                if selected == nil, model.spotify != nil { SpotifyImport(model:model) }
                 if let selected{
                     HStack{
                         IconButton(symbol:"chevron.left",label:"Volver a resultados"){
@@ -34,7 +35,7 @@ struct StoreView:View{
                         VStack(alignment:.leading){Text(selected.title).font(.title2.bold());Text(selected.artist).foregroundStyle(.secondary)}
                     }
                 }else{
-                    HStack{TextField("Buscar en Deezer",text:$query).textFieldStyle(.roundedBorder).onSubmit{search()};Button("Buscar"){search()}.buttonStyle(.borderedProminent)}
+                    HStack{TextField("Buscar en "+model.providerName,text:$query).textFieldStyle(.roundedBorder).onSubmit{search()};Button("Buscar"){search()}.buttonStyle(.borderedProminent)}
                     Picker("Catálogo",selection:$kind){ForEach(StoreKind.allCases){Text($0.label).tag($0)}}.pickerStyle(.segmented).onChange(of:kind){_,_ in search()}
                 }
                 if loading{ProgressView().controlSize(.small)}

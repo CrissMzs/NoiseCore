@@ -36,7 +36,7 @@ struct SettingsView: View {
                     if tab == "Cuenta" { accountTab }
                     else if tab == "Apariencia" { appearanceTab }
                     else if tab == "Audio" { AudioSettingsPanel(player:model.player);Divider();OfflineSettingsPanel(model:model);Divider();LyricSettingsPanel(model:model);Divider();AutoplaySettingsPanel(model:model) }
-                    else if tab == "Servicios" { DJServiceSettings(model:model);Divider();Toggle("Tienda integrada",isOn:Binding(get:{model.storeEnabled},set:{model.setStoreEnabled($0)})) }
+                    else if tab == "Servicios" { SpotifySettings(model:model);Divider();DJServiceSettings(model:model);Divider();Toggle("Tienda integrada",isOn:Binding(get:{model.storeEnabled},set:{model.setStoreEnabled($0)})) }
                     else { aboutTab }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(2)
             }
@@ -132,7 +132,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.44.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.45.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             Text("Base inicial de la migración desde Nøise 4.2.12.").font(.callout)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

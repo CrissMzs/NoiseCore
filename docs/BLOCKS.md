@@ -95,3 +95,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.43.0 · Wrapped con canción del mes en bucle, reintento, silencio y restauración de sesión. Panel rápido de favoritas y playlists, acceso a portadas y tutorial de fijación. Validación de hardware pendiente.
 
 - 0.44.0 · Afinar sesión con cuatro controles persistentes y notas proactivas locales tras 12 segundos de escucha, tres entradas y dos minutos. Pendiente contraste del ranking con el grafo web.
+
+- 0.45.0 · Spotify con autorización PKCE y llavero por cuenta, selector de proveedor, búsqueda global y tienda, importación de likes y playlists por coincidencias en lotes de 999 con descarga opcional. Redirección com.crissmzs.noisecore://spotify/callback. Pendiente validar con OAuth real y reanudar importaciones interrumpidas.

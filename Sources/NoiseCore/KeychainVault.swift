@@ -35,9 +35,11 @@ private struct VaultError: LocalizedError { var status: OSStatus; var errorDescr
 /// The authenticated relay returns a sealed credential. Keep even this opaque
 /// value in the macOS keychain, scoped to deployment, member and provider.
 public struct AIServiceVault:Sendable{
+    private var service="com.crissmzs.noisecore.ai"
+    init(spotifyScope:String){service="com.crissmzs.noisecore.spotify";scope=spotifyScope}
     private let scope:String
     public init(config:Deployment,member:String,provider:DJProvider){scope=config.supabaseUrl+"|"+config.workerUrl+"|"+member+"|"+provider.rawValue}
-    private var query:[String:Any]{[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.crissmzs.noisecore.ai",kSecAttrAccount as String:scope]}
+    private var query:[String:Any]{[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:scope]}
     public func read()throws->String?{
         var q=query;q[kSecReturnData as String]=true;q[kSecMatchLimit as String]=kSecMatchLimitOne
         var result:CFTypeRef?;let status=SecItemCopyMatching(q as CFDictionary,&result)

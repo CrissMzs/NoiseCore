@@ -68,3 +68,43 @@ public struct StoreMatchIndex:Sendable{
         return candidates.count==1 ? candidates.first:nil
     }
 }
+
+extension StoreItem {
+    public init?(spotify raw: JSONValue, kind: StoreKind, context: StoreItem? = nil) {
+        func key(_ value: JSONValue) -> String? {
+            guard let key = value.string, key.range(of: "^[a-zA-Z0-9]{22}$", options: .regularExpression) != nil else { return nil }
+            return "s" + key
+        }
+        guard let keyID = key(raw["id"]), let name = raw["name"].string, !name.isEmpty,
+              raw["type"].string == nil || raw["type"].string == kind.rawValue else { return nil }
+        id = keyID
+        self.kind = kind
+        title = String(name.prefix(250))
+        artist = raw["artists"].array?.first?["name"].string ?? raw["owner"]["display_name"].string ?? context?.artist ?? ""
+        album = raw["album"]["name"].string ?? (context?.kind == .album ? context?.title ?? "" : "")
+        albumID = key(raw["album"]["id"]) ?? (context?.kind == .album ? context?.id : nil)
+        duration = MixPlan.clamp((raw["duration_ms"].number ?? 0) / 1000, 0, 86400)
+        let images = raw["images"].array ?? raw["album"]["images"].array ?? []
+        cover = images.compactMap { image -> URL? in
+            guard let path = image["url"].string, let url = URL(string:path), url.scheme == "https",
+                  url.user == nil, url.password == nil, url.port == nil, url.host?.hasSuffix(".scdn.co") == true else { return nil }
+            return url
+        }.first ?? context?.cover
+        explicit = raw["explicit"].bool ?? false
+        preview = nil
+        let count = raw["total_tracks"].number ?? raw["items"]["total"].number ?? raw["tracks"]["total"].number
+        trackCount = count.flatMap { (0...1_000_000).contains($0) ? Int($0) : nil }
+    }
+}
+
+extension StorePageResult {
+    public init(spotify raw: JSONValue, kind: StoreKind, context: StoreItem? = nil) throws {
+        guard let rows = raw["items"].array, rows.count <= 100 else { throw NoiseError.invalidResponse }
+        items = rows.compactMap { row in
+            let item = row["item"].object != nil ? row["item"] : (row["track"].object != nil ? row["track"] : row)
+            return StoreItem(spotify:item,kind:kind,context:context)
+        }
+        advance = rows.count
+        hasNext = !rows.isEmpty && raw["next"].string?.isEmpty == false
+    }
+}

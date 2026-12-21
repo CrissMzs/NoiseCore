@@ -231,6 +231,10 @@ final class AppModel: ObservableObject {
     private var listenTracker=ListeningTracker()
     private var statsTask:Task<Void,Never>?
     let preview=NativePreview()
+    @Published var spotify: SpotifyCatalog?
+    @Published var spotifyID = ""
+    @Published var provider: CatalogProvider = .automatic
+    var providerName: String { provider == .automatic ? (spotify == nil ? "Deezer" : "Spotify") : provider.rawValue }
     @Published private(set) var storeEnabled=false
     @Published private(set) var remoteDeviceLabel:String?
     @Published private(set) var deviceStatus=""
@@ -651,7 +655,7 @@ final class AppModel: ObservableObject {
         homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
         cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
         approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil;linked=[];linkedBusy=false;linkedAt = .distantPast
-        stopDeviceLoop();preview.stop(resume:false);storeEnabled=false
+        stopDeviceLoop();preview.stop(resume:false);storeEnabled=false;spotify=nil;spotifyID="";provider = .automatic
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
@@ -703,6 +707,11 @@ final class AppModel: ObservableObject {
             }
             lyricPrefs=try store.read(LyricPreferences.self,name:"lyric-preferences") ?? LyricPreferences()
             djPreferences=try store.read(DJPreferences.self,name:"dj-preferences") ?? DJPreferences()
+            provider = (try? store.read(CatalogProvider.self,name:"catalog-provider")) ?? .automatic
+            spotifyID = (try? store.read(String.self,name:"spotify-id")) ?? ""
+            if account != nil, !spotifyID.isEmpty, (try? store.read(Bool.self,name:"spotify-linked")) == true {
+                spotify = SpotifyCatalog(scope:store.root.lastPathComponent,client:spotifyID)
+            }
             storeEnabled=try store.read(Bool.self,name:"store-enabled") ?? false
             dj=try store.read(DJSession.self,name:"dj-session") ?? DJSession()
             refreshDJCredential()
@@ -887,18 +896,45 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    func saveImport(_ title: String, ids: [String], download: Bool) throws {
+        guard account != nil, !ids.isEmpty else { throw NoiseError.invalidFile }
+        let groups = ImportBatch.split(ids)
+        var updated = journal
+        var first: String?
+        for (index, group) in groups.enumerated() {
+            let name = String(title.prefix(110)) + (groups.count > 1 ? " · " + String(index+1) : "")
+            if let existing = playlists.first(where: { $0.name == name && $0.trackIDs == group }) {
+                first = first ?? existing.id
+                continue
+            }
+            let id = UUID().uuidString.lowercased()
+            updated.pending.append(LibraryOperation(.createImport,target:id,text:name,trackIDs:group))
+            first = first ?? id
+        }
+        try store.write(updated,name:"library")
+        journal = updated
+        sync()
+        if download { enqueueDownloads(ids.compactMap { track($0) }) }
+        if let first { navigate(.playlist(first)) }
+    }
     func setStoreEnabled(_ value:Bool){
         do{try store.write(value,name:"store-enabled");storeEnabled=value;if !value{preview.stop(resume:false)}}
         catch{notification="No se pudo guardar el ajuste de tienda."}
     }
     var globalCatalogIdentity:String?{
         guard let account,let config,storeEnabled else{return nil}
-        return config.supabaseUrl+"|"+config.workerUrl+"|"+account.id
+        return config.supabaseUrl+"|"+config.workerUrl+"|"+account.id+"|"+providerName+"|"+spotifyID
     }
     var globalCatalogScope:String?{online && !isOffline ? globalCatalogIdentity:nil}
     func storeSearch(kind:StoreKind,query:String,index:Int=0)async throws->StorePageResult{
         guard let client,account != nil,storeEnabled,!isOffline else{throw NoiseError.noSession}
         let epoch=generation
+        if providerName == "Spotify" {
+            guard let spotify else { throw SpotifyFailure.login }
+            let page = try await spotify.page(kind:kind, query:query, index:index)
+            guard generation == epoch, self.spotify === spotify, storeEnabled, !isOffline else { throw NoiseError.changedAccount }
+            return page
+        }
         let value=try await client.deezerCatalog(path:kind == .track ? "search":"search/"+kind.rawValue,query:query,index:index)
         guard generation==epoch,storeEnabled,!Task.isCancelled else{throw NoiseError.changedAccount}
         return try StorePageResult(raw:value,kind:kind)
@@ -906,6 +942,12 @@ final class AppModel: ObservableObject {
     func storeCollection(_ item:StoreItem,index:Int=0)async throws->StorePageResult{
         guard let client,account != nil,storeEnabled,!isOffline,item.kind != .track else{throw NoiseError.invalidResponse}
         let epoch=generation,kind:StoreKind=item.kind == .artist ? .album:.track
+        if item.id.hasPrefix("s") {
+            guard let spotify else { throw SpotifyFailure.login }
+            let page = try await spotify.page(kind:kind,index:index,context:item)
+            guard generation == epoch, self.spotify === spotify, storeEnabled, !isOffline else { throw NoiseError.changedAccount }
+            return page
+        }
         let path=item.kind.rawValue+"/"+item.remoteID+(item.kind == .artist ? "/albums":"/tracks")
         let value=try await client.deezerCatalog(path:path,index:index)
         guard generation==epoch,storeEnabled,!Task.isCancelled else{throw NoiseError.changedAccount}

@@ -141,10 +141,15 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
             if operation.flag == true { if !list.contains(operation.target) { list.append(operation.target) } }
             else { list.removeAll { $0 == operation.target } }
             object["favorites"] = .array(list.map(JSONValue.string))
-        case .createPlaylist, .createBlend, .createCapsule, .createSelection:
+        case .createImport, .createPlaylist, .createBlend, .createCapsule, .createSelection:
             var list = playlists.map(\.raw)
             if !playlists.contains(where: { $0.id == operation.target }), let name = operation.text {
                 var fields: [String: JSONValue] = ["id": .string(operation.target), "name": .string(name), "tracks": .array([]), "isPublic": .bool(false), "created": .number(operation.created)]
+                if operation.action == .createImport {
+                    var seen = Set<String>()
+                    fields["tracks"] = .array((operation.trackIDs ?? []).filter { seen.insert($0).inserted }.prefix(999).map(JSONValue.string))
+                    fields["auto"] = .bool(false)
+                }
                 if operation.action == .createBlend {
                     fields["tracks"] = .array((operation.trackIDs ?? []).map(JSONValue.string))
                     fields["description"] = .string("Dos ADN, una playlist.")
@@ -230,7 +235,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     }
 }
 public struct LibraryOperation: Codable, Equatable, Identifiable, Sendable {
-    public enum Action: String, Codable, Sendable { case favorite, createPlaylist, createBlend, createCapsule, createSelection, renamePlaylist, playlistCover, deletePlaylist, addTrack, removeTrack, visibility, pin, played, mixEnabled, mixPair, removeMixPair }
+    public enum Action: String, Codable, Sendable { case favorite, createImport, createPlaylist, createBlend, createCapsule, createSelection, renamePlaylist, playlistCover, deletePlaylist, addTrack, removeTrack, visibility, pin, played, mixEnabled, mixPair, removeMixPair }
     public var id = UUID()
     public var action: Action; public var target: String
     public var text: String?; public var flag: Bool?

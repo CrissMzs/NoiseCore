@@ -70,13 +70,13 @@ struct GlobalSearchResults:View{
             HStack{
                 VStack(alignment:.leading,spacing:4){
                     Text("Búsqueda global").font(.title2.bold())
-                    Text("Deezer · "+query.term).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(model.providerName+" · "+query.term).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
                 if !direct{Button("Biblioteca",action:close).buttonStyle(.bordered)}
             }
             if state.key != query || state.loading || state.result==nil && state.error==nil{
-                VStack(spacing:10){ProgressView();Text("Buscando en Deezer…").font(.headline)}.frame(maxWidth:.infinity,minHeight:130)
+                VStack(spacing:10){ProgressView();Text("Buscando en "+model.providerName+"…").font(.headline)}.frame(maxWidth:.infinity,minHeight:130)
             }else if let error=state.error{
                 EmptyMessage(icon:"icloud.slash",title:"No se pudo completar la búsqueda",detail:error)
                 Button("Reintentar"){retry+=1}.buttonStyle(.borderedProminent)
