@@ -14,6 +14,7 @@ final class KaraokeCoordinator:ObservableObject {
     private var processing:String?
     private var disk:OfflineStore?
     var resolve:((String)->URL?)?
+    var onPreparedChange:(()->Void)?
     private var backing:URL?
     private var file = URL(fileURLWithPath:"/")
     private var folder = URL(fileURLWithPath:"/")
@@ -38,14 +39,25 @@ final class KaraokeCoordinator:ObservableObject {
         let identity = url.path+"|"+String(stamp?.fileSize ?? 0)+"|"+String(stamp?.contentModificationDate?.timeIntervalSince1970 ?? 0)
         return folder.appendingPathComponent(OfflineStore.digest(identity)+".caf")
     }
-    func ready(_ source:URL) -> Bool { FileManager.default.fileExists(atPath:destination(source).path) }
+    func preparedURL(_ source:URL)->URL? {
+        let local=destination(source),received=local.deletingPathExtension().appendingPathExtension("mp3")
+        return [local,received].first { FileManager.default.fileExists(atPath:$0.path) }
+    }
+    func ready(_ source:URL) -> Bool { preparedURL(source) != nil }
+    func saveReceived(_ temporary:URL,source:URL)throws {
+        let target=destination(source).deletingPathExtension().appendingPathExtension("mp3")
+        try FileManager.default.createDirectory(at:target.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        if FileManager.default.fileExists(atPath:target.path){return}
+        try FileManager.default.moveItem(at:temporary,to:target)
+        completed+=1;onPreparedChange?()
+    }
     func toggle(_ source:URL) {
         if active == source { active=nil;backing=nil }
-        else if ready(source) { backing=destination(source);voice=0;active=source }
+        else if let prepared=preparedURL(source) { backing=prepared;voice=0;active=source }
     }
     func remove(_ url:URL) {
         if active == url { toggle(url) }
-        do { try FileManager.default.removeItem(at:destination(url));status = "Copia eliminada." }
+        do { for file in [destination(url),destination(url).deletingPathExtension().appendingPathExtension("mp3")] where FileManager.default.fileExists(atPath:file.path){try FileManager.default.removeItem(at:file)};status = "Copia eliminada.";completed+=1;onPreparedChange?() }
         catch { status = error.localizedDescription }
     }
     func cancel() {
@@ -127,7 +139,7 @@ final class KaraokeCoordinator:ObservableObject {
             if ticket==id,let job=processing {
                 operation=nil;progress=nil;processing=nil
                 var copy=queue
-                if ready(source) { copy.remove(job);completed+=1 }
+                if ready(source) { copy.remove(job);completed+=1;onPreparedChange?() }
                 else { copy.mark(job,failed:true) }
                 commit(copy)
             }
@@ -142,7 +154,7 @@ struct KaraokeButton:View {
     @ObservedObject var service:KaraokeCoordinator
     @State private var open=false
     var body:some View {
-        if service.installed,player.track != nil {
+        if player.track != nil {
             Button { open.toggle() } label: {
                 Label("Nøise K",systemImage:"mic.fill").font(.caption.bold()).padding(8)
                     .background(.ultraThinMaterial,in:Capsule())
@@ -163,7 +175,8 @@ struct KaraokePanel:View {
     var body:some View {
         VStack(alignment:.leading,spacing:10) {
             Text("Nøise K · Beta").font(.title3.bold())
-            if !service.installed {
+            if !service.installed && !ready {
+                if let source,let song=player.track,!service.ready(source){KaraokeReceiveButton(model:model,relay:model.karaokeRelay,song:song)}
                 Text("Instala el modelo MDX de 30 MB. La separación se procesa en este Mac con canciones locales o descargadas de hasta seis minutos.").font(.callout)
                 if !service.installing {
                     Button("Instalar modelo") { service.install() }.disabled(model.isOffline)
@@ -185,6 +198,7 @@ struct KaraokePanel:View {
                     Text("Esta pista supera los seis minutos.")
                 } else if !service.queue.jobs.contains(where:{$0.id==song.id}) {
                     Button(service.progress == nil ? "Preparar instrumental" : "Añadir a la cola") { service.enqueue(song) }
+                    KaraokeReceiveButton(model:model,relay:model.karaokeRelay,song:song)
                 }
             } else {
                 Text("Selecciona una canción local o descargada.").font(.callout)

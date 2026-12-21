@@ -795,3 +795,64 @@ public extension CloudClient {
         guard result["deleted"].bool==true,result["id"].string==track.id else { throw NoiseError.invalidResponse }
     }
 }
+
+public extension CloudClient {
+    private func karaokeQuery(device:String,op:String,params:[URLQueryItem]=[])throws->[URLQueryItem] {
+        guard UUID(uuidString:device) != nil else{throw NoiseError.invalidFile}
+        return [.init(name:"device",value:device),.init(name:"op",value:op)]+params
+    }
+    func karaokeManifest(device:String,enabled:Bool,tracks:[String])async throws {
+        let result=try await authorized(path:"/noise-k-share",worker:true,query:try karaokeQuery(device:device,op:"manifest"),method:"PUT",body:KaraokeRelayContract.manifest(enabled,tracks:tracks))
+        guard result["ok"].bool==true else{throw NoiseError.invalidResponse}
+    }
+    func karaokeInbox(device:String)async throws->[KaraokeRequest] {
+        let result=try await authorized(path:"/noise-k-share",worker:true,query:try karaokeQuery(device:device,op:"inbox"))
+        guard let requests=result["requests"].array else{throw NoiseError.invalidResponse}
+        return requests.prefix(4).compactMap(KaraokeRequest.init)
+    }
+    func karaokeProviders(device:String,track:String)async throws->[KaraokeProvider] {
+        guard UUID(uuidString:track) != nil else{throw NoiseError.invalidFile}
+        let result=try await authorized(path:"/noise-k-share",worker:true,query:try karaokeQuery(device:device,op:"lookup",params:[.init(name:"track",value:track)]))
+        guard let providers=result["providers"].array else{throw NoiseError.invalidResponse}
+        return providers.prefix(4).compactMap(KaraokeProvider.init)
+    }
+    func karaokeRequest(device:String,ticket:KaraokeTicket)async throws {
+        let value=try await authorized(path:"/noise-k-share",worker:true,query:try karaokeQuery(device:device,op:"request"),method:"POST",body:ticket.body)
+        guard value["id"].string==ticket.id else{throw NoiseError.invalidResponse}
+    }
+    func karaokeReady(device:String,ticket:KaraokeTicket)async throws->Bool {
+        let result=try await authorized(path:"/noise-k-share",worker:true,query:try karaokeQuery(device:device,op:"status",params:ticket.parameters))
+        return result["ready"].bool==true
+    }
+    func karaokeAck(device:String,ticket:KaraokeTicket)async throws {
+        let result=try await authorized(path:"/noise-k-share",worker:true,query:try karaokeQuery(device:device,op:"ack",params:ticket.parameters),method:"POST")
+        guard result["ok"].bool==true,result["deleted"].bool==true else{throw NoiseError.invalidResponse}
+    }
+    func karaokeUpload(device:String,id:String,file:URL,expectedUID:String)async throws {
+        guard UUID(uuidString:id) != nil,session?.user.id==expectedUID,
+              let count=try file.resourceValues(forKeys:[.fileSizeKey]).fileSize,(128...KaraokeRelayContract.limit).contains(count) else{throw NoiseError.invalidFile}
+        let epoch=generation,credential=try await token()
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        let query=try karaokeQuery(device:device,op:"upload",params:[.init(name:"id",value:id)])
+        var request=URLRequest(url:try config.url("/noise-k-share",worker:true,query:query),timeoutInterval:45)
+        request.httpMethod="PUT";request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization");request.setValue("audio/mpeg",forHTTPHeaderField:"Content-Type")
+        let (bytes,response)=try await network.upload(for:request,fromFile:file)
+        try Task.checkCancellation();guard generation==epoch else{throw NoiseError.changedAccount}
+        guard let status=(response as? HTTPURLResponse)?.statusCode,(200..<300).contains(status),
+              try JSONDecoder().decode(JSONValue.self,from:bytes)["ok"].bool==true else{throw NoiseError.invalidResponse}
+    }
+    func karaokeDownload(device:String,ticket:KaraokeTicket,expectedUID:String,to target:URL)async throws {
+        guard session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        let epoch=generation,credential=try await token()
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        let query=try karaokeQuery(device:device,op:"download",params:ticket.parameters)
+        var request=URLRequest(url:try config.url("/noise-k-share",worker:true,query:query),timeoutInterval:45)
+        request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+        let (tmp,response)=try await network.download(for:request)
+        defer{try? FileManager.default.removeItem(at:tmp)}
+        try Task.checkCancellation();guard generation==epoch else{throw NoiseError.changedAccount}
+        guard let http=response as? HTTPURLResponse,http.statusCode==200,http.mimeType=="audio/mpeg",
+              let bytes=try tmp.resourceValues(forKeys:[.fileSizeKey]).fileSize,(128...KaraokeRelayContract.limit).contains(bytes) else{throw NoiseError.invalidFile}
+        try FileManager.default.moveItem(at:tmp,to:target)
+    }
+}

@@ -36,6 +36,7 @@ private struct VaultError: LocalizedError { var status: OSStatus; var errorDescr
 /// value in the macOS keychain, scoped to deployment, member and provider.
 public struct AIServiceVault:Sendable{
     private var service="com.crissmzs.noisecore.ai"
+    init(telegramScope:String){service="com.crissmzs.noisecore.telegram";scope=telegramScope}
     init(spotifyScope:String){service="com.crissmzs.noisecore.spotify";scope=spotifyScope}
     private let scope:String
     public init(config:Deployment,member:String,provider:DJProvider){scope=config.supabaseUrl+"|"+config.workerUrl+"|"+member+"|"+provider.rawValue}

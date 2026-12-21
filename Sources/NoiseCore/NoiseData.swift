@@ -28,6 +28,9 @@ public struct NoiseDataSubject:Sendable,Equatable{
         return String(decoding:try JSONEncoder().encode(fields),as:UTF8.self)
     }
     public var key:String{"noise-data-"+OfflineStore.digest(kind.rawValue+"|"+id)}
+    public func answerKey(_ question:String,description:String)->String {
+        "noise-answer-"+OfflineStore.digest(kind.rawValue+"|"+id+"|"+question+"|"+description)
+    }
 }
 public struct NoiseDataResult:Codable,Equatable,Sendable{
     public var text:String,questions:[String],provider:DJProvider

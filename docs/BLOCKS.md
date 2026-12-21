@@ -139,3 +139,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.62.0 · Reintentos persistentes a 15, 60 y 180 segundos que no bloquean la siguiente subida, límite de espacio temporal y comprobación de cuenta durante la subida. Las aprobaciones confirmadas actualizan el historial local sin eliminar música.
 
 - 0.63.0 · Caché persistente de letras por cuenta, pista y proveedor, con límite de 24 MiB y 1500 entradas, separada de las descargas explícitas. El panel de almacenamiento contabiliza subidas, Nøise K y caché de letras. La 0.61.0 compiló y empaquetó el binario con 138 pruebas correctas.
+
+- 0.64.0 · Telegram mediante TDLib con API ID y hash en llavero, autenticación nativa y cola recuperable desde Spotify/Deezer. Intercambio temporal Nøise K opt-in, siete ramas de Connections, aprendizaje local de Moments/ADN, continuidad Flow y DJ offline, respuestas Data persistentes. Validación funcional de servicios reales y refinamiento visual pendientes.

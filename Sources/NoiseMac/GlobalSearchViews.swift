@@ -148,7 +148,10 @@ private struct GlobalSongRow:View{
             if let local{
                 Image(systemName:"checkmark.circle.fill").foregroundStyle(model.color).help("En biblioteca")
                 IconButton(symbol:model.isLiked(local) ? "heart.fill":"heart",label:"Favorita",color:model.isLiked(local) ? model.color:.secondary){model.toggleFavorite(local)}
-            }else if item.preview != nil{IconButton(symbol:preview.item?.id==item.id ? "stop.circle":"play.circle",label:"Preview"){play()}}
+            }else{
+                if item.preview != nil{IconButton(symbol:preview.item?.id==item.id ? "stop.circle":"play.circle",label:"Preview"){play()}}
+                if model.telegram.owner,let link=item.telegramLink {IconButton(symbol:"paperplane",label:"Solicitar en Telegram"){model.telegram.enqueue(link);model.navigate(.telegram)}}
+            }
         }.padding(6)
     }
     private func play(){if let local{model.play(local,in:[local])}else{model.startPreview(item)}}

@@ -11,8 +11,8 @@ public struct ListeningSession:Codable,Identifiable,Equatable,Sendable {
 public struct ListeningSessions:Codable,Sendable {
     public var rows:[ListeningSession]=[]
     public init(){}
-    public mutating func record(_ delta:ListeningDelta){
-        guard delta.seconds.isFinite,delta.seconds>0,ListeningDay.valid(delta.day),!delta.track.isLocal else{return}
+    public mutating func record(_ delta:ListeningDelta,allowLocal:Bool=false){
+        guard delta.seconds.isFinite,delta.seconds>0,ListeningDay.valid(delta.day),(allowLocal || !delta.track.isLocal) else{return}
         let time=delta.at.timeIntervalSince1970*1000
         if !rows.contains(where:{$0.day==delta.day}){
             rows.append(ListeningSession(id:delta.day,day:delta.day,start:time-delta.seconds*1000,end:time,entries:[]))

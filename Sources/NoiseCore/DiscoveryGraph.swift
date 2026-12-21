@@ -497,6 +497,7 @@ public struct DiscoveryGraph:Sendable{
         let profile=root.styles.isEmpty ? self.profile(root):root.styles
         var results:[(Connection,Double)]=[]
         for (key,artist) in artists where key != root.main && !excluding.contains(key){
+            if Task.isCancelled{return []}
             let tags=artist.styles.sorted{$0.value>$1.value}.prefix(6).map(\.key),exact=profile.filter{tags.contains($0)},affinity=self.affinity(profile,tags) ?? 0,shared=Int(current.links[key] ?? 0)
             guard shared>0 || (!exact.isEmpty && affinity>=0.57)else{continue}
             let candidates=artist.tracks.compactMap{rows[$0]}.filter{$0.main==key && $0.id != root.id}
@@ -508,6 +509,6 @@ public struct DiscoveryGraph:Sendable{
             let score=shared>0 ? 2+min(1,log1p(Double(shared))/3)+affinity*0.2:affinity*0.7+min(1,Double(exact.count)/4)*0.3
             results.append((Connection(id:key,label:artist.label,track:representative.track,shared:shared,affinity:affinity,genres:Array(exact.prefix(3))),score))
         }
-        return results.sorted{if $0.1 != $1.1{return $0.1>$1.1};return $0.0.label<$1.0.label}.prefix(max(0,min(7,limit))).map(\.0)
+        return results.sorted{if $0.1 != $1.1{return $0.1>$1.1};return $0.0.label<$1.0.label}.prefix(max(0,min(400,limit))).map(\.0)
     }
 }

@@ -65,7 +65,7 @@ final class MacInbox:NSObject,ObservableObject,UNUserNotificationCenterDelegate 
         guard epoch==link,let model,model.account?.id==uid,!model.isOffline else { return }
         if case .connected=event { live=true }
         if case .signal(let name,let data)=event {
-            if name=="catalog-approved" {
+            if name=="karaoke" { model.karaokeRelay.wake() } else if name=="catalog-approved" {
                 let ids=Array((data["ids"].array ?? []).prefix(100).compactMap(\.string))
                 model.receiveCatalogApproval(ids)
             } else if name=="permissions-changed" {

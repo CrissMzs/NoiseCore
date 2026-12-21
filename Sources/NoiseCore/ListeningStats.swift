@@ -157,12 +157,12 @@ public struct ListeningJournal:Codable,Sendable {
     public var rows:[ListeningStat]=[]
     public var dirty:Set<String>=[]
     public init(){}
-    public mutating func record(_ delta:ListeningDelta){
-        guard !delta.track.isLocal,ListeningDay.valid(delta.day),!delta.track.id.isEmpty,delta.track.id.count<=150 else{return}
+    public mutating func record(_ delta:ListeningDelta,allowLocal:Bool=false){
+        guard (allowLocal || !delta.track.isLocal),ListeningDay.valid(delta.day),!delta.track.id.isEmpty,delta.track.id.count<=150 else{return}
         var row=ListeningStat(device:device,day:delta.day,track:delta.track)
         if let i=rows.firstIndex(where:{$0.key==row.key}){rows[i].add(delta);row=rows[i]}
         else{row.add(delta);rows.append(row)}
-        dirty.insert(row.key)
+        if !delta.track.isLocal { dirty.insert(row.key) }
     }
     public var patch:[ListeningStat]{Array(rows.filter{ $0.device==device && dirty.contains($0.key)}.prefix(250))}
     public mutating func integrate(snapshot:[ListeningStat],version:String?) {

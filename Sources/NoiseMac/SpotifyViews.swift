@@ -64,6 +64,19 @@ struct SpotifySettings: View {
     }
 }
 
+private struct SpotifyMissing:Codable,Equatable {
+    let link:String,title:String,artist:String,album:String
+    let duration:Double
+    init(_ item:StoreItem,link:String){self.link=link;title=item.title;artist=item.artist;album=item.album;duration=item.duration}
+    func match(_ catalog:[Track])->Track? {
+        let candidates=catalog.filter { row in
+            row.title.folded==title.folded && (row.artist.folded==artist.folded || (row.artists ?? []).contains(where:{$0.folded==artist.folded})) &&
+            (duration<=0 || abs(row.duration-duration)<=3)
+        }
+        if let exact=candidates.first(where:{!album.isEmpty && $0.albumLabel.folded==album.folded}){return exact}
+        return candidates.count==1 ? candidates.first:nil
+    }
+}
 private struct ImportProgress: Codable {
     var playlist: String?
     var name: String
@@ -71,6 +84,8 @@ private struct ImportProgress: Codable {
     var found: [String]
     var missing: Int
     var complete: Bool
+    var missingLinks:[String]?
+    var missingRows:[SpotifyMissing]?
     var source: StoreItem? {
         guard let playlist else { return nil }
         return StoreItem(spotify:.object(["name":.string(name),"id":.string(playlist)]),kind:.playlist)
@@ -113,6 +128,18 @@ struct SpotifyImport: View {
             if !choices.isEmpty && task == nil && checkpoint == nil {
                 Menu("Elegir playlist") { ForEach(choices) { item in Button(item.title) { load(library:false,item:item) } } }.fixedSize()
             }
+            if let saved=checkpoint,saved.complete,model.telegram.owner,let missing=saved.missingLinks,!missing.isEmpty {
+                Button("Añadir "+String(missing.count)+" faltantes a la cola de Telegram"){
+                    let accepted=model.telegram.enqueueLinks(missing)
+                    guard !accepted.isEmpty else{message="La cola de Telegram está llena o no disponible.";return}
+                    var next=saved;next.missingLinks=missing.filter{!accepted.contains($0)}
+                    do{try model.store.write(next,name:"spotify-import");checkpoint=next;message="Solicitudes preparadas · "+String(accepted.count);model.navigate(.telegram)}
+                    catch{message=error.localizedDescription}
+                }
+            }
+            if let saved=checkpoint,saved.complete,let missing=saved.missingRows,!missing.isEmpty {
+                Button("Revisar faltantes ya publicados"){recheck(saved)}
+            }
             if !results.isEmpty {
                 HStack {
                     TextField("Nombre",text:$title)
@@ -131,6 +158,19 @@ struct SpotifyImport: View {
                 message = "\(saved.name) · \(saved.found.count) únicas · \(saved.missing) sin coincidencia"
             }
         }.onDisappear { task?.cancel(); task = nil }
+    }
+    private func recheck(_ saved:ImportProgress) {
+        var changed=saved,known=Set(saved.found),stillMissing:[SpotifyMissing]=[]
+        for row in saved.missingRows ?? [] {
+            if let match=row.match(model.catalog){
+                if known.insert(match.id).inserted{changed.found.append(match.id)}
+                changed.missing=max(0,changed.missing-1)
+            }else{stillMissing.append(row)}
+        }
+        changed.missingRows=stillMissing
+        let missing=Set(stillMissing.map(\.link));changed.missingLinks=changed.missingLinks?.filter{missing.contains($0)}
+        do{try model.store.write(changed,name:"spotify-import");checkpoint=changed;results=changed.found;message="\(changed.found.count) disponibles · \(changed.missing) faltantes"}
+        catch{message=error.localizedDescription}
     }
     private func discard() {
         do {
@@ -154,6 +194,10 @@ struct SpotifyImport: View {
                 var offset = resume?.offset ?? 0, found = resume?.found ?? [], lists = [StoreItem]()
                 var seen = Set(found)
                 var missing = resume?.missing ?? 0
+                var missingLinks=resume?.missingLinks ?? []
+                var seenMissing=Set(missingLinks)
+                var missingRows=resume?.missingRows ?? []
+                seenMissing.formUnion(missingRows.map(\.link))
                 while true {
                     try Task.checkCancellation()
                     guard !model.isOffline, model.spotify === service else { throw NoiseError.changedAccount }
@@ -165,10 +209,10 @@ struct SpotifyImport: View {
                     for row in page.items {
                         if library { if seen.insert(row.id).inserted { lists.append(row) } }
                         else if let track = index.match(row) { if seen.insert(track.id).inserted { found.append(track.id) } }
-                        else { missing += 1 }
+                        else { missing += 1;if let link=row.telegramLink,seenMissing.insert(link).inserted{missingLinks.append(link);missingRows.append(SpotifyMissing(row,link:link))} }
                     }
                     if !library {
-                        let saved = ImportProgress(playlist:item?.remoteID,name:title,offset:offset,found:found,missing:missing,complete:!page.hasNext)
+                        let saved = ImportProgress(playlist:item?.remoteID,name:title,offset:offset,found:found,missing:missing,complete:!page.hasNext,missingLinks:missingLinks,missingRows:missingRows)
                         try model.store.write(saved,name:"spotify-import")
                         checkpoint = saved
                     }

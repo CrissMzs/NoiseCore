@@ -55,17 +55,17 @@ final class NativeImporter:ObservableObject {
             } catch { if generation==epoch { status=error.localizedDescription } }
         }
     }
-    func choose(_ urls:[URL]) {
+    func choose(_ urls:[URL],pauseBefore:Bool=true) {
         guard permission,let disk,!adding else { return }
         let generation=epoch
         adding=true
         // A new batch awaits an explicit upload decision. Previously authorized
         // work can be resumed with the same identifiers.
-        var current=queue;current.paused=true
-        if task != nil { suspend() }
+        var current=queue
+        if pauseBefore {current.paused=true;if task != nil { suspend() }}
         guard save(current) else { adding=false;return }
         addingTask=Task {
-            defer { if generation==epoch { adding=false;addingTask=nil } }
+            defer { if generation==epoch { adding=false;addingTask=nil;if !queue.paused{pump()} } }
             for url in urls.prefix(100) {
                 if queue.jobs.filter({ $0.phase == .pending || $0.phase == .failed || $0.phase == .active }).count>=100 {
                     status="La cola admite hasta cien archivos pendientes.";break

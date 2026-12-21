@@ -20,13 +20,14 @@ public struct ConnectionTree:Sendable{
         // The source app uses round-robin branches to keep one large artist
         // network from occupying the entire second/third ring.
         func ring(parents:[Node],cap:Int,level:Int,maxPerParent:Int)->[Node]{
-            var branches=parents.map{graph.connections(anchor:$0.connection.track,limit:7,excluding:seen)}
+            var branches=parents.map{graph.connections(anchor:$0.connection.track,limit:min(400,maxPerParent*parents.count),excluding:seen)}
             var used=Array(repeating:0,count:parents.count),out:[Node]=[]
+            var exhausted=Set<Int>()
             while out.count<cap && !Task.isCancelled{
                 var progress=false
-                for i in branches.indices where used[i]<maxPerParent{
+                for i in branches.indices where used[i]<maxPerParent && !exhausted.contains(i){
                     while let first=branches[i].first,seen.contains(first.id){branches[i].removeFirst()}
-                    guard !branches[i].isEmpty else{continue}
+                    guard !branches[i].isEmpty else{exhausted.insert(i);continue}
                     let connection=branches[i].removeFirst()
                     seen.insert(connection.id);used[i]+=1
                     out.append(Node(connection:connection,parent:parents[i].id,level:level))
@@ -37,9 +38,9 @@ public struct ConnectionTree:Sendable{
             }
             return out
         }
-        let second=ring(parents:result,cap:14,level:2,maxPerParent:7)
+        let second=ring(parents:result,cap:49,level:2,maxPerParent:7)
         result+=second
-        if universe{result+=ring(parents:second,cap:28,level:3,maxPerParent:2)}
+        if universe{result+=ring(parents:second,cap:343,level:3,maxPerParent:7)}
         nodes=result
     }
 }

@@ -3,7 +3,7 @@
 Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 "Implementado" significa código inicial escrito, no validado en hardware real.
 
-Estado consolidado en 0.60.0. La cobertura escrita no equivale a paridad 1:1.
+Estado consolidado en 0.64.0. La cobertura escrita no equivale a paridad 1:1.
 Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren otra comparación.
 
 | Área | Estado | Implementación nativa / validación restante |
@@ -12,18 +12,18 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 | Cuenta, catálogo y bibliotecas | Implementado | Email, Keychain, renovación, páginas R2, deduplicación, diario de operaciones local, favoritos y playlists sincronizadas, privacidad, fijación y recientes. Falta prueba simultánea con PWA y dos cuentas. |
 | Portadas y compartir | Parcial avanzado | Portadas personalizadas, collage, referencias, enlaces, canciones y playlists públicas, caché. Falta validación entre dispositivos. |
 | Inicio | Implementado | Módulos configurables, recientes por origen, top, selección diaria y olvidadas, tarjeta mensual, paleta por carátula. Falta comparación de animaciones y diseño. |
-| Búsqueda y tienda | Parcial avanzado | Índice local, ranking, selección temporal, Spotify/Deezer, colecciones, previews y coincidencias. Importación Spotify con PKCE y páginas reanudables. Falta validar OAuth real y adquisición externa mediante Telegram. |
+| Búsqueda y tienda | Parcial avanzado | Índice local, ranking, selección temporal, Spotify/Deezer, colecciones, previews y coincidencias. Importación Spotify con PKCE y páginas reanudables. Telegram TDLib nativo reutiliza API ID/hash con nueva sesión, cola de enlaces y preparación autorizada de faltantes desde Spotify/Deezer. Faltan QA OAuth, Telegram real e inline search del bot. |
 | Reproductor básico y modo local | Implementado | AVPlayer, prioridad al archivo disponible, caché de audio, cola restaurable, controles macOS y carpeta sin sesión. Falta QA de hardware, permisos y volumen externo. |
-| Audio avanzado | Parcial | PCM con AVAudioEngine, EQ, normalización, crossfade, gapless, mezcla de voz Nøise K con ONNX opcional y cola. Falta procesamiento durante streaming sin archivo preparado, intercambio temporal de Nøise K y mediciones. |
+| Audio avanzado | Parcial | PCM con AVAudioEngine, EQ, normalización, crossfade, gapless, mezcla de voz Nøise K con ONNX opcional y cola. Falta procesamiento durante streaming sin archivo preparado, mediciones; intercambio temporal Nøise K conectado al Worker existente, pendiente comprobar con dos dispositivos. |
 | Mix Mode | Parcial avanzado | Editor de marcas/curvas, vista de ondas, persistencia, precarga condicionada, reloj PCM y mezcla de carátulas ligada a frames. Falta prueba de entrega física, latencia, sleep/wake y red lenta. |
 | Descargas y offline | Implementado | Manifiesto, calidad, rango/ETag, reglas automáticas, límite inteligente, cola reanudable, detección de red, almacenamiento por categoría. Falta validar Worker y recuperación real. |
 | Letras | Implementado | LRC, roles, Kanji, sincronización, archivo local, barra al arrastrar, selección para compartir. Falta contraste visual y prueba de casos límite. |
-| Carátulas animadas y modos visuales | Parcial avanzado | AVPlayerLooper, caché acotada, Moments, Car Mode, Connections/Universe, nodos, foco, fondo espacial y amplitud PCM. Falta QA del proveedor, sincronía de video y comparación de arte/constelaciones. |
-| ADN, Flow, DJ y Data | Parcial avanzado | Escucha efectiva, diario, pesos, afinidad, recomendaciones locales/híbridas, afinado, proactividad, preguntas contextuales y créditos Deezer. Falta contraste del ranking con PWA y mapa completo de créditos. |
+| Carátulas animadas y modos visuales | Parcial avanzado | AVPlayerLooper, caché acotada, Moments, Car Mode, Connections/Universe, nodos, foco, fondo espacial y amplitud PCM. Connections/Universe admiten hasta siete vecinos por rama y renderizado por viewport. Moments aprende también de archivos locales sin sesión, sin subir ese historial. Falta QA de video y comparación del arte/constelaciones. |
+| ADN, Flow, DJ y Data | Parcial avanzado | Escucha efectiva, diario, pesos, afinidad, recomendaciones locales/híbridas, afinado, proactividad, preguntas contextuales y créditos Deezer. Flow reancla en la última pista cuando se agota, DJ cae al modo local si la IA falla, Data conserva respuestas de seguimiento offline y ADN aprende en almacenamiento local. Falta contraste del ranking y mapa visual completo de créditos. |
 | Wrapped, Sessions y Capsule | Parcial avanzado | Diario, heatmap, historias y audio del recap, cápsula temporal, sesiones locales desde las 20:00. Falta validación visual y audio. |
 | Amigos, chat, perfil y Blend | Parcial avanzado | Consentimiento, bandeja Realtime, privacidad, perfil, adjuntos, historial offline, Blend bilateral animado, avisos opcionales. Falta prueba con dos cuentas y comparación de perfil público. |
 | Share, Party y control remoto | Parcial avanzado | RPC existente, invitaciones, dos modos, barrera temporal, propuestas/votos, reconexión, control remoto. Falta probar sincronización de dispositivos. |
-| Subida manual y moderación | Parcial | Roles, usuarios, aprobación por canción/álbum, actualización incremental, edición estructurada de metadatos, borrado R2 explícito y cola local de MP3. Falta validar servidor con datos de prueba; mantenimiento masivo, descarga externa/Telegram y sustitución de originales pendientes. |
+| Subida manual y moderación | Parcial | Roles, usuarios, aprobación por canción/álbum, actualización incremental, edición estructurada de metadatos, borrado R2 explícito y cola local de MP3. Falta validar servidor con datos de prueba; mantenimiento masivo y sustitución de originales pendientes; subida desde Telegram reutiliza la cola MP3. Validación real pendiente. |
 | Ajustes y accesibilidad | Parcial avanzado | Temas, audio, servicios, offline, notificaciones y recursos. Falta idioma inglés integral y contraste de todos los diálogos, foco y teclado. |
 | Target iOS | Pendiente | NoiseCore es reutilizable; la aplicación solicitada actualmente es macOS. La PWA no se modifica. |
 
@@ -100,3 +100,5 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 - 0.62.0 · Reintentos persistentes a 15, 60 y 180 segundos que no bloquean la siguiente subida, límite de espacio temporal y comprobación de cuenta durante la subida. Las aprobaciones confirmadas actualizan el historial local sin eliminar música.
 
 - 0.63.0 · Caché persistente de letras por cuenta, pista y proveedor, con límite de 24 MiB y 1500 entradas, separada de las descargas explícitas. El panel de almacenamiento contabiliza subidas, Nøise K y caché de letras. La 0.61.0 compiló y empaquetó el binario con 138 pruebas correctas.
+
+- 0.64.0 · Telegram mediante TDLib con API ID y hash en llavero, autenticación nativa y cola recuperable desde Spotify/Deezer. Intercambio temporal Nøise K opt-in, siete ramas de Connections, aprendizaje local de Moments/ADN, continuidad Flow y DJ offline, respuestas Data persistentes. Validación funcional de servicios reales y refinamiento visual pendientes.

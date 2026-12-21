@@ -21,7 +21,7 @@ struct NoiseDataPanel:View{
                     if let result{
                         Text(result.text).font(.callout).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
                         ForEach(result.questions,id:\.self){question in
-                            Button{ask(question,previous:result)}label:{HStack{NoiseMark().frame(width:16,height:17);Text(question).multilineTextAlignment(.leading);Spacer()}}.buttonStyle(.bordered).disabled(busy || !model.djCredentialReady || model.isOffline)
+                            Button{ask(question,previous:result)}label:{HStack{NoiseMark().frame(width:16,height:17);Text(question).multilineTextAlignment(.leading);Spacer()}}.buttonStyle(.bordered).disabled(busy || ((model.isOffline || !model.djCredentialReady) && model.cachedNoiseAnswer(subject,question:question,previous:result)==nil))
                         }
                     }
                     if let selected{
@@ -64,6 +64,7 @@ struct NoiseDataPanel:View{
     private func ask(_ question:String,previous:NoiseDataResult){
         guard previous.questions.contains(question)else{return}
         job?.cancel();selected=question;answer="";status="";busy=true
+        if let cached=model.cachedNoiseAnswer(subject,question:question,previous:previous){answer=cached.text;busy=false;job=nil;return}
         job=Task{do{
             let value=try await model.requestNoiseData(subject,question:question,previous:previous,onText:{text in await MainActor.run{answer=text}})
             guard !Task.isCancelled else{return};answer=value.text

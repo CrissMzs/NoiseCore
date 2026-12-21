@@ -66,15 +66,15 @@ public struct ImportQueue:Codable,Sendable {
 
 /// Convert bounded segments of authorized local audio without loading entire tracks into memory.
 public enum NativeMP3 {
-    public static func encode(_ file:URL,to output:URL,library:URL?=nil,progress:@Sendable(Double)->Void) async throws {
-        guard let codec=library ?? Bundle.main.privateFrameworksURL?.appendingPathComponent("libmp3lame.dylib"),
-              let encoder=noise_mp3_open(codec.path) else {
+    public static func encode(_ file:URL,to output:URL,library:URL?=nil,bitrate:Int=128,progress:@Sendable(Double)->Void) async throws {
+        guard [96,128].contains(bitrate),let codec=library ?? Bundle.main.privateFrameworksURL?.appendingPathComponent("libmp3lame.dylib"),
+              let encoder=noise_mp3_open_bitrate(codec.path,Int32(bitrate)) else {
             throw NoiseError.invalidConfiguration("El codificador MP3 nativo no está instalado. Usa la aplicación empaquetada.")
         }
         defer { noise_mp3_close(encoder) }
         let reader=try PCMFileReader(url:file)
         let hz=44100.0
-        let estimate=reader.duration*16000
+        let estimate=reader.duration*Double(bitrate*125)
         guard estimate <= 89*1024*1024 else { throw NoiseError.invalidConfiguration("El MP3 superaría 90 MiB.") }
         let tmp=output.deletingLastPathComponent().appendingPathComponent(UUID().uuidString+".mp3")
         defer { try? FileManager.default.removeItem(at:tmp) }

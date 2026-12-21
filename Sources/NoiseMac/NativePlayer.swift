@@ -211,7 +211,7 @@ final class NativePlayer: ObservableObject {
         guard let initial = tracks.firstIndex(where: { $0.id == id }) else { return }
         if remoteGate?("select",tracks[initial],0)==true{return}
         leaveRemoteDisplay()
-        if flowMode || djMode{onListenBoundary?(.switchTrack);flight?.cancel();clearItem();shuffle=false;repeatMode = .off}
+        if flowMode || djMode || momentsMode{onListenBoundary?(.switchTrack);flight?.cancel();clearItem();shuffle=false;repeatMode = .off}
         playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false
         queue=tracks;index=initial;self.originPlaylist=originPlaylist;self.originAlbum=originAlbum;self.flowMode=flowMode;self.djMode=djMode;self.momentsMode=momentsMode
         automaticIDs=(flowMode || djMode) ? Set(tracks.map(\.id)):[];autoplayAnchorID=(flowMode || djMode) ? nil:id
@@ -373,10 +373,12 @@ final class NativePlayer: ObservableObject {
         loading=false;playing=false;waitingContinuation=true;publishNowPlaying();saveSnapshot(force:true)
         onNeedRecommendations?()
     }
-    func appendAutomatic(_ tracks:[Track],session:UUID){
+    var playableUpcomingCount:Int{queue.indices.dropFirst(index+1).filter(available).count}
+    func appendAutomatic(_ tracks:[Track],session:UUID,allowRecycled:Bool=false){
         guard playbackSessionID==session,repeatMode == .off,!shuffle,track != nil else{return}
-        var seen=Set(queue.map(\.id)).union(blockedAutomaticIDs),counts:[String:Int]=[:],added:[Track]=[]
-        for row in queue.dropFirst(index).filter({automaticIDs.contains($0.id)}){for artist in DiscoveryGraph.creditedArtists(row){counts[artist,default:0]+=1}}
+        let existing=allowRecycled && flowMode ? Array(queue.suffix(from:max(0,index-11))):queue
+        var seen=Set(existing.map(\.id)).union(blockedAutomaticIDs),counts:[String:Int]=[:],added:[Track]=[]
+        for row in queue.dropFirst(index).filter({automaticIDs.contains($0.id) && (canPlayInQueue?($0) ?? true)}){for artist in DiscoveryGraph.creditedArtists(row){counts[artist,default:0]+=1}}
         for row in tracks{
             let credits=DiscoveryGraph.creditedArtists(row)
             guard djMode || credits.allSatisfy({counts[$0,default:0]<4}),seen.insert(row.id).inserted else{continue}
@@ -384,7 +386,7 @@ final class NativePlayer: ObservableObject {
         }
         guard !added.isEmpty else{return}
         automaticIDs.formUnion(added.map(\.id));queue.append(contentsOf:added)
-        if waitingContinuation,index+1<queue.count{waitingContinuation=false;index+=1;load(queue[index])}
+        if waitingContinuation,let next=sequentialNext(){waitingContinuation=false;index=next;load(queue[index])}
         else{updateLookahead(resetCommitted:false);saveSnapshot(force:true)}
     }
     func clearAutomaticUpcoming(){

@@ -26,6 +26,10 @@ lipo "$mp3lib" -verify_arch arm64
 for notice in COPYING LICENSE LICENSE.txt; do if [[ -f "$lame/$notice" ]]; then cp "$lame/$notice" "$app/Contents/Resources/LAME-$notice"; fi; done
 printf "%s\n" "LAME MP3 encoder, LGPL 2.0 or later. Source: https://lame.sourceforge.io/" > "$app/Contents/Resources/LAME-source.txt"
 python3 -c 'import sys,ctypes; assert ctypes.CDLL(sys.argv[1]).lame_init' "$mp3lib"
+# TDLib is a native client, not a browser runtime. Relocate its bottle dependencies.
+if [[ ! -f "$(brew --prefix tdlib)/lib/libtdjson.dylib" ]]; then brew install tdlib; fi
+python3 scripts/bundle-tdlib.py "$(brew --prefix tdlib)/lib/libtdjson.dylib" "$app/Contents/Frameworks" "$app/Contents/Resources"
+python3 -c 'import sys,ctypes; assert ctypes.CDLL(sys.argv[1]).td_create_client_id' "$app/Contents/Frameworks/libtdjson.dylib"
 python3 -c 'import sys,ctypes; assert ctypes.CDLL(sys.argv[1]).OrtGetApiBase' "$runtime"
 cp "$bin/NoiseMac" "$app/Contents/MacOS/NoiseMac"
 lipo "$app/Contents/MacOS/NoiseMac" -verify_arch arm64

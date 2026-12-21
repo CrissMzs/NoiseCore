@@ -33,6 +33,7 @@ struct StoreView:View{
                 TrackList(model:model,tracks:rows)
             }else{
                 if selected == nil, model.spotify != nil { SpotifyImport(model:model) }
+                if model.telegram.owner { Button { model.navigate(.telegram) } label: { Label("Telegram",systemImage:"paperplane") } }
                 if let selected{
                     HStack{
                         IconButton(symbol:"chevron.left",label:"Volver a resultados"){
@@ -48,6 +49,16 @@ struct StoreView:View{
                 if loading{ProgressView().controlSize(.small)}
                 if !error.isEmpty{Text(error).font(.callout).foregroundStyle(.secondary)}
                 if let selected, selected.kind == .album || selected.kind == .playlist {
+                    if model.telegram.owner,let link=selected.telegramLink,!hasNext,!loading {
+                        let missing=items.filter{matches[$0.id]==nil}
+                        if !missing.isEmpty {
+                            Button("Solicitar "+String(missing.count)+" faltantes en Telegram"){
+                                if missing.count<=5 {model.telegram.enqueueLinks(missing.compactMap(\.telegramLink))}
+                                else {model.telegram.enqueue(link)}
+                                model.navigate(.telegram)
+                            }
+                        }
+                    }
                     StoreCollectionActions(model:model,item:selected,tracks:matchedTracks,total:items.count,partial:hasNext,loading:loading)
                 } else if selected == nil, let first=items.first {
                     Text(first.id.hasPrefix("s") ? "Spotify" : "Deezer").font(.caption.bold()).foregroundStyle(.secondary)
@@ -75,6 +86,9 @@ struct StoreView:View{
             VStack(alignment:.leading,spacing:4){Text(item.title).font(.headline).lineLimit(1);Text(item.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)}
             if item.explicit{Text("E").font(.caption2.bold()).padding(3).background(.secondary.opacity(0.13),in:RoundedRectangle(cornerRadius:3)).help("Contenido explícito")}
             Spacer()
+            if local==nil,item.kind == .track,model.telegram.owner,let link=item.telegramLink {
+                IconButton(symbol:"paperplane",label:"Solicitar en Telegram"){model.telegram.enqueue(link);model.navigate(.telegram)}
+            }
             if let local{
                 DownloadStatusButton(model:model,track:local)
                 Label("En biblioteca",systemImage:"checkmark.circle.fill").font(.caption).foregroundStyle(.secondary)

@@ -175,6 +175,7 @@ struct MainView: View {
     }
     @ViewBuilder private var page: some View {
         switch model.route {
+        case .telegram: TelegramStoreView(model:model,service:model.telegram)
         case .catalogManagement: CatalogManagementView(model:model)
         case .imports: NativeImportView(model:model,service:model.importer)
         case .home: home

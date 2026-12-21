@@ -21,14 +21,14 @@ public struct MomentJournal:Codable,Sendable{
     public var device=UUID().uuidString.lowercased()
     private var local:[String:MomentRow]=[:],remote:[String:MomentRow]=[:],acked:[String:Double]=[:]
     public init(){}
-    public var patch:[MomentRow]{Array(local.values.filter{$0.seconds>(acked[$0.key] ?? 0)}.sorted{$0.key<$1.key}.prefix(250))}
+    public var patch:[MomentRow]{Array(local.values.filter{!$0.id.hasPrefix("local-") && $0.seconds>(acked[$0.key] ?? 0)}.sorted{$0.key<$1.key}.prefix(250))}
     public var rows:[MomentRow]{
         var combined=remote
         for (key,row) in local{var value=row;value.seconds+=remote[key]?.seconds ?? 0;combined[key]=value}
         return Array(combined.values)
     }
-    public mutating func record(_ delta:ListeningDelta,calendar:Calendar = .current){
-        guard !delta.track.isLocal else{return}
+    public mutating func record(_ delta:ListeningDelta,calendar:Calendar = .current,allowLocal:Bool=false){
+        guard allowLocal || !delta.track.isLocal else{return}
         let row=MomentRow(id:delta.track.id,day:delta.day,slot:MomentPeriod.at(delta.at,calendar:calendar).rawValue,seconds:delta.seconds)
         guard row.valid else{return}
         var value=local[row.key] ?? row

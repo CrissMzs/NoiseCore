@@ -13,7 +13,9 @@ void noise_mp3_close(NoiseMP3 *s) {
     if (s->library) dlclose(s->library);
     free(s);
 }
-NoiseMP3 *noise_mp3_open(const char *path) {
+NoiseMP3 *noise_mp3_open(const char *path) { return noise_mp3_open_bitrate(path,128); }
+NoiseMP3 *noise_mp3_open_bitrate(const char *path,int bitrate) {
+    if (bitrate!=96 && bitrate!=128) return NULL;
     NoiseMP3 *s=calloc(1,sizeof(*s));
     if (!s) return NULL;
     s->library=dlopen(path,RTLD_NOW|RTLD_LOCAL);
@@ -25,7 +27,7 @@ NoiseMP3 *noise_mp3_open(const char *path) {
     int (*params)(void *)=dlsym(s->library,"lame_init_params");
     if (!init || !s->close || !s->encode || !s->finish || !params || !(s->encoder=init())) goto fail;
     const char *names[]={"lame_set_in_samplerate","lame_set_out_samplerate","lame_set_num_channels","lame_set_brate","lame_set_quality","lame_set_bWriteVbrTag"};
-    const int values[]={44100,44100,2,128,3,0};
+    const int values[]={44100,44100,2,bitrate,3,0};
     for (int i=0;i<6;i++) {
         int (*setting)(void *,int)=dlsym(s->library,names[i]);
         if (!setting || setting(s->encoder,values[i])<0) goto fail;

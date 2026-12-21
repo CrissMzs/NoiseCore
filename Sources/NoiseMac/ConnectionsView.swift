@@ -24,7 +24,7 @@ struct ConnectionsView:View{
     @GestureState private var drag:CGSize = .zero
     @GestureState private var magnification:CGFloat=1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var scale:CGFloat{min(4,max(0.35,zoom*magnification))}
+    private var scale:CGFloat{min(4,max(0.08,zoom*magnification))}
     var body:some View{
         ZStack{
             space
@@ -46,9 +46,13 @@ struct ConnectionsView:View{
                                 .position(center).accessibilityLabel("Artista actual: "+tree.root.artist)
                         }
                         ForEach(tree.nodes){node in
-                            if node.level<=visibleLevel,let point=points[node.id]{
+                            if node.level<=visibleLevel,let point=points[node.id],isVisible(point,size:g.size){
                                 Button{selected=node}label:{
-                                    planet(track:node.connection.track,label:node.connection.label,size:node.level==1 ? 59:node.level==2 ? 43:32,root:false,level:node.level)
+                                    if scale < 0.48 && node.level>1 {
+                                        Circle().fill(.cyan.opacity(0.65)).frame(width:18,height:18)
+                                    }else{
+                                        planet(track:node.connection.track,label:node.connection.label,size:node.level==1 ? 59:node.level==2 ? 43:32,root:false,level:node.level)
+                                    }
                                 }.buttonStyle(.plain)
                                     .offset(y:animate && floating ? CGFloat(2+node.level):0)
                                     .animation(animate ? .easeInOut(duration:2.0+Double(node.level)*0.35).repeatForever(autoreverses:true):nil,value:floating)
@@ -63,7 +67,7 @@ struct ConnectionsView:View{
             }.clipped().allowsHitTesting(!loading)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance:5).updating($drag){value,state,_ in state=value.translation}.onEnded{value in pan.width+=value.translation.width;pan.height+=value.translation.height;selected=nil})
-                .simultaneousGesture(MagnifyGesture().updating($magnification){value,state,_ in state=value.magnification}.onEnded{value in zoom=min(4,max(0.35,zoom*value.magnification))})
+                .simultaneousGesture(MagnifyGesture().updating($magnification){value,state,_ in state=value.magnification}.onEnded{value in zoom=min(4,max(0.08,zoom*value.magnification))})
             VStack{
                 HStack{
                     VStack(alignment:.leading,spacing:3){
@@ -79,7 +83,7 @@ struct ConnectionsView:View{
                         Button("Restablecer"){spacing=1;zoom=1;pan = .zero}
                     }label:{Image(systemName:"slider.horizontal.3")}.menuStyle(.borderlessButton).fixedSize().help("Ajustar mapa")
                     Toggle("Universe",isOn:$universe).toggleStyle(.switch).controlSize(.small)
-                    IconButton(symbol:"minus.magnifyingglass",label:"Alejar",color:.white){zoom=max(0.35,zoom/1.2)}
+                    IconButton(symbol:"minus.magnifyingglass",label:"Alejar",color:.white){zoom=max(0.08,zoom/1.2)}
                     IconButton(symbol:"plus.magnifyingglass",label:"Acercar",color:.white){zoom=min(4,zoom*1.2)}
                     IconButton(symbol:"scope",label:"Centrar mapa",color:.white){zoom=1;pan = .zero;selected=nil}
                     IconButton(symbol:"xmark",label:"Cerrar Connections",color:.white){model.back()}
@@ -108,7 +112,9 @@ struct ConnectionsView:View{
                 guard !Task.isCancelled else{return}
                 let levels=universe ? 3:2
                 withAnimation(animate ? .easeInOut(duration:0.5):nil){
-                    tree=next;visibleLevel=animate ? 1:levels;pan = .zero;zoom=1
+                    tree=next;visibleLevel=animate ? 1:levels;pan = .zero
+                    let outer=next?.nodes.filter{$0.level==levels}.count ?? 0
+                    zoom=universe ? max(0.08,min(1,13/CGFloat(max(1,outer)))):max(0.3,min(1,23/CGFloat(max(1,outer))))
                 }
                 if animate {
                     for level in 2...levels {
@@ -140,10 +146,16 @@ struct ConnectionsView:View{
             let ring=tree.nodes.filter{$0.level==level}
             for (index,node) in ring.enumerated(){
                 let angle=2*Double.pi*Double(index)/Double(max(1,ring.count))-Double.pi/2+(level==2 ? 0.2:0)
-                let distance=radius*CGFloat(spacing)*(level==1 ? 0.64:level==2 ? 1.05:1.53)
+                let base=radius*(level==1 ? 0.64:level==2 ? 1.25:2.1)
+                let distance=max(base,CGFloat(ring.count)*(level==1 ? 120:level==2 ? 95:65)/(2*CGFloat.pi))*CGFloat(spacing)
                 result[node.id]=CGPoint(x:center.x+CGFloat(cos(angle))*distance,y:center.y+CGFloat(sin(angle))*distance)
             }
         };return result
+    }
+    private func isVisible(_ point:CGPoint,size:CGSize)->Bool {
+        let center=CGPoint(x:size.width/2,y:size.height/2)
+        let screen=CGPoint(x:center.x+(point.x-center.x)*scale+pan.width+drag.width,y:center.y+(point.y-center.y)*scale+pan.height+drag.height)
+        return CGRect(origin:.zero,size:size).insetBy(dx:-125,dy:-125).contains(screen)
     }
     private func planet(track:Track,label:String,size:CGFloat,root:Bool,level:Int)->some View{
         VStack(spacing:4){

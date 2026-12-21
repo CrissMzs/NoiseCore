@@ -38,9 +38,10 @@ final class DiscoveryGraphTests:XCTestCase{
         let catalog=[root]+(0..<60).map{song("track\($0)","Artist \($0)","indie rock")}
         let tree=ConnectionTree(graph:DiscoveryGraph(catalog:catalog),root:root,universe:true)
         XCTAssertEqual(tree.nodes.filter{$0.level==1}.count,7)
-        XCTAssertLessThanOrEqual(tree.nodes.filter{$0.level==2}.count,14)
-        XCTAssertLessThanOrEqual(tree.nodes.filter{$0.level==3}.count,28)
+        XCTAssertLessThanOrEqual(tree.nodes.filter{$0.level==2}.count,49)
+        XCTAssertLessThanOrEqual(tree.nodes.filter{$0.level==3}.count,343)
         XCTAssertEqual(Set(tree.nodes.map(\.id)).count,tree.nodes.count)
+        XCTAssertTrue(Dictionary(grouping:tree.nodes,by:{$0.parent}).values.allSatisfy{$0.count<=7})
         let parents=Dictionary(uniqueKeysWithValues:tree.nodes.map{($0.id,$0.level)})
         for node in tree.nodes{
             XCTAssertNotEqual(node.id,tree.rootID)
