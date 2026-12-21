@@ -3,39 +3,34 @@
 Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 "Implementado" significa código inicial escrito, no validado en hardware real.
 
-| Área | Estado | Observaciones |
+Estado consolidado en 0.60.0. La cobertura escrita no equivale a paridad 1:1.
+Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren otra comparación.
+
+| Área | Estado | Implementación nativa / validación restante |
 |---|---|---|
-| Shell de escritorio y logo | Implementado | SwiftUI, navegación lateral y controles arriba; diseño Nøise. 0.36 indicador de canción activa y animaciones acotadas de portada/selección. Comparación visual en Mac pendiente. |
-| Cuenta | Implementado | Email + contraseña, /me, Keychain, renovación, credenciales importables. |
-| Catálogo R2 | Implementado | Paginación 100, metadatos y género, deduplicación, caché. |
-| Bibliotecas | Implementado parcial | Favoritos, playlist crear/editar/borrar/añadir/quitar/privacidad, orden de uso y fijación (hasta cuatro). |
-| Portadas personalizadas, compartir | Parcial | 0.23 código persistente y vista previa de playlist pública; 0.29: selección y eliminación de portada, JPEG acotado, caché local y referencia r2j con autenticación en el Worker; se muestra en biblioteca, Inicio, perfil y detalle. Referencias de chat/PWA, collage y QA pendientes. |
-| Inicio | Parcial | Actual, recientes por origen real (0.25), últimos añadidos, playlists; faltan módulos dinámicos y personalización de PWA. |
-| Búsqueda | Parcial | Local, títulos/álbumes/artistas/playlist. 0.27 historial de búsqueda, cinco recientes visibles; 0.30: destacado de artista y Nøise Selection temporal/regenerable y guardado explícito. 0.31–0.31.1: ranking local PWA exacto/fuzzy, destacados de artista/álbum/género, categorías y recientes, separación offline, paginación de 40 por sección. 0.33: búsqueda global Deezer directa/por confirmación, 550 ms, consultas de dos en dos, fichas y navegación, coincidencias y preview. Spotify, importaciones y QA comparativa pendientes. |
-| Reproductor básico | Implementado | AVPlayer, URL firmada, archivo local primero, controles macOS, seek, cola persistente. Expansión exclusiva por botón a la derecha de Siguiente. |
-| Audio preciso | Parcial | AVAudioEngine, reloj común PCM, crossfade/gapless y EQ para archivos locales y descargados. 0.32.1 normalización RMS adaptativa local/PCM con los parámetros de la PWA, sin alterar el reloj de mezcla. Falta procesamiento de streaming, Nøise K y QA de audio físico. |
-| Mix Mode | Parcial | Modelo de marcas y curvas, editor nativo, persistencia por pareja, formas de onda y previsualización PCM local; transporte PCM conectado a la cola local; falta precarga remota y QA 1:1. |
-| Descargas | Parcial | Archivo completo, manifiesto, cola persistente, pausa, reintentos, calidad, descarga manual de colección y modo offline. 0.28: auto-descarga por favoritas, álbum, artista y catálogo, cola gradual y reglas locales. 0.36: sincronizaciones suspendidas en offline explícito y reanudadas al salir. Falta reanudación por rangos, almacenamiento global y QA. |
-| Local sin cuenta | Implementado | Selección de carpeta, extracción de metadatos y portada; 0.36 índice persistente, recuperación de archivos disponibles y cola, caché local de arte, desvinculación. QA de permisos/volúmenes externos pendiente. |
-| Letras | Parcial | LRC, caché local, búsqueda Worker, scroll por tiempo, vista panorámica y popover independiente. Palabra por palabra, Kanji, roles y descarga local. Falta compartir, timeline con letras, ondas y QA. |
-| Portada animada | Parcial | Proveedor de la PWA, validación y descarga fMP4 video-only, AVPlayerLooper, ajustes y caché acotada. Falta QA del proveedor, transición durante Mix Mode y otras vistas (Car Mode). |
-| Nøise Moments / Connections / Universe | Parcial | 0.13 mapa Connections/Universe conectado al catálogo; 0.16 Moments conectado y modo carro inicial; 0.21 retratos compartidos /artist-photo y revisión en perfil cada día; galería, índice, animaciones y gestos completos pendientes. |
-| ADN | Parcial | Pesos, decaimiento, normalización y afinidad desde estadísticas existentes para Blend. Captura nativa por escucha efectiva y sincronización del diario; falta administración y QA. |
-| Flow, DJ, autoplay | Parcial | Flow y autoplay conectados en 0.12; DJ local/híbrido en 0.15; 0.17 Data conectado; afinado, proactividad, Song DNA de Deezer y contraste con la PWA pendientes. |
-| Wrapped / Sessions / Capsule | Parcial | Estadísticas R2 y sesiones locales desde las 20:00, panel de actividad; 0.14 historias, heatmap y Capsule conectados; audio de recap, animaciones y QA pendientes. |
-| Amigos y chat | Parcial | Directorio y código, añadir/eliminar, mensajes, historial y reconexión por inbox privado; aún sin QA con dos cuentas. |
-| Blend | Parcial | Consentimiento bilateral en RPC existente, IDs candidatos, playlist privada sin duplicados; falta probar con dos cuentas y portar animación completa. |
-| Perfiles sociales | Parcial | 0.24 perfiles públicos proyectados y playlists vinculadas; 0.34 edición de perfil y foto R2, caché, directorio global y señal de perfiles/amistades, rotación de código. 0.35 actividad de amigos y likes por escucha, centro de avisos y Share; publicación con consentimiento de esta instalación (desactivada inicialmente). Mensajes globales, top musical/recientes y mezclas compartidas pendientes. |
-| Nøise Share / Party / control remoto | Parcial | 0.18 control por lease/RPC y transferencia; 0.23 enlaces de invitado y códigos SNR; 0.32: RPC noise_share_v3, señal Realtime Share/dispositivo, invitaciones, dos modos, barrera ready/scheduled/started y recuperación, control remoto y Party con propuestas/votos/ganador. Realtime de demás eventos y QA de dos cuentas/dispositivos pendientes. |
-| Tienda | Parcial | 0.19 catálogo Deezer y previews públicas; 0.33 búsqueda integrada y colecciones Deezer desde Buscar; Spotify, importaciones autorizadas y gestión de tareas pendientes. |
-| Moderación/administración | Parcial | 0.22 solicitudes, decisiones de canción/álbum y permisos del Worker; 0.26 gestión de usuarios/roles; mantenimiento y señal Realtime pendientes. |
-| Ajustes avanzados | Pendiente | Dynamic palette, Liquid Glass, idioma, rendimiento, audio, tutoriales y avisos de versión. |
-| Pruebas de regresión iOS/macOS | Pendiente | iOS será otro target; la PWA no cambia. |
+| Shell, identidad y aspecto | Parcial avanzado | SwiftUI, navegación lateral, transporte fijo superior, expansión explícita, temas OLED/dinámicos, Liquid Glass nativo en macOS 26, hover y movimiento reducido. Falta comparación visual en Mac. |
+| Cuenta, catálogo y bibliotecas | Implementado | Email, Keychain, renovación, páginas R2, deduplicación, diario de operaciones local, favoritos y playlists sincronizadas, privacidad, fijación y recientes. Falta prueba simultánea con PWA y dos cuentas. |
+| Portadas y compartir | Parcial avanzado | Portadas personalizadas, collage, referencias, enlaces, canciones y playlists públicas, caché. Falta validación entre dispositivos. |
+| Inicio | Implementado | Módulos configurables, recientes por origen, top, selección diaria y olvidadas, tarjeta mensual, paleta por carátula. Falta comparación de animaciones y diseño. |
+| Búsqueda y tienda | Parcial avanzado | Índice local, ranking, selección temporal, Spotify/Deezer, colecciones, previews y coincidencias. Importación Spotify con PKCE y páginas reanudables. Falta validar OAuth real y adquisición externa mediante Telegram. |
+| Reproductor básico y modo local | Implementado | AVPlayer, prioridad al archivo disponible, caché de audio, cola restaurable, controles macOS y carpeta sin sesión. Falta QA de hardware, permisos y volumen externo. |
+| Audio avanzado | Parcial | PCM con AVAudioEngine, EQ, normalización, crossfade, gapless, mezcla de voz Nøise K con ONNX opcional y cola. Falta procesamiento durante streaming sin archivo preparado, intercambio temporal de Nøise K y mediciones. |
+| Mix Mode | Parcial avanzado | Editor de marcas/curvas, vista de ondas, persistencia, precarga condicionada, reloj PCM y mezcla de carátulas ligada a frames. Falta prueba de entrega física, latencia, sleep/wake y red lenta. |
+| Descargas y offline | Implementado | Manifiesto, calidad, rango/ETag, reglas automáticas, límite inteligente, cola reanudable, detección de red, almacenamiento por categoría. Falta validar Worker y recuperación real. |
+| Letras | Implementado | LRC, roles, Kanji, sincronización, archivo local, barra al arrastrar, selección para compartir. Falta contraste visual y prueba de casos límite. |
+| Carátulas animadas y modos visuales | Parcial avanzado | AVPlayerLooper, caché acotada, Moments, Car Mode, Connections/Universe, nodos, foco, fondo espacial y amplitud PCM. Falta QA del proveedor, sincronía de video y comparación de arte/constelaciones. |
+| ADN, Flow, DJ y Data | Parcial avanzado | Escucha efectiva, diario, pesos, afinidad, recomendaciones locales/híbridas, afinado, proactividad, preguntas contextuales y créditos Deezer. Falta contraste del ranking con PWA y mapa completo de créditos. |
+| Wrapped, Sessions y Capsule | Parcial avanzado | Diario, heatmap, historias y audio del recap, cápsula temporal, sesiones locales desde las 20:00. Falta validación visual y audio. |
+| Amigos, chat, perfil y Blend | Parcial avanzado | Consentimiento, bandeja Realtime, privacidad, perfil, adjuntos, historial offline, Blend bilateral animado, avisos opcionales. Falta prueba con dos cuentas y comparación de perfil público. |
+| Share, Party y control remoto | Parcial avanzado | RPC existente, invitaciones, dos modos, barrera temporal, propuestas/votos, reconexión, control remoto. Falta probar sincronización de dispositivos. |
+| Subida manual y moderación | Parcial | Roles, usuarios, aprobación por canción/álbum, actualización incremental, edición estructurada de metadatos, borrado R2 explícito y cola local de MP3. Falta validar servidor con datos de prueba; mantenimiento masivo, descarga externa/Telegram y sustitución de originales pendientes. |
+| Ajustes y accesibilidad | Parcial avanzado | Temas, audio, servicios, offline, notificaciones y recursos. Falta idioma inglés integral y contraste de todos los diálogos, foco y teclado. |
+| Target iOS | Pendiente | NoiseCore es reutilizable; la aplicación solicitada actualmente es macOS. La PWA no se modifica. |
 
 **0.20:** prefetch del próximo audio remoto condicionado al buffer, cache limitada y aislada de descargas. No garantiza transición PCM si la pista saliente está en AVPlayer ni si el archivo entrante no termina de descargarse.
 
 ## Puertas de calidad
-1. Compilar y ejecutar en macOS 14/15+ Apple Silicon; CI macOS debe estar verde.
+1. CI macOS y empaquetado Apple Silicon: 0.58.0 verificado con 132 pruebas y ZIP. A partir de 0.59, consultar ejecución correspondiente. Ejecutar en Mac real sigue pendiente.
 2. Validar con una cuenta de prueba real: lectura de catálogo, reproducción,
    renovación de token, cierre de sesión, y pérdida/recuperación de conexión.
 3. Confirmar sincronización concurrente con PWA sin perder campos ni cambios.
@@ -97,3 +92,5 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 - 0.58.0 · Inicio con iluminación de la portada real, ondas decorativas y botones de alto contraste. Tarjetas y navegación con respuesta al cursor. Connections usa una nebulosa nativa y ondas según la amplitud real del audio PCM. Las animaciones respetan Reducir movimiento y el medidor se activa solo con el mapa visible.
 
 - 0.59.0 · Subida manual autorizada, compresión MP3 local de 128 kbps por bloques, metadatos editables, cola persistente y recuperación por ID. Realtime incorpora aprobaciones por lotes de veinte. Pendiente verificar en macOS y con el Worker real.
+
+- 0.60.0 · Administración nativa del catálogo: edición de artistas y álbum por el propietario, borrado de canción en R2 con confirmación y permisos renovados, conservación de descargas locales. Matriz de paridad consolidada; faltan pruebas del servidor, Telegram y otros flujos marcados.

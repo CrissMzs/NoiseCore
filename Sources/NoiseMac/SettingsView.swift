@@ -63,6 +63,7 @@ struct SettingsView: View {
                 FriendActivityPanel(model:model,activity:model.friendActivity)
                 if model.socialDirectory != nil{Button("Editar perfil"){editingProfile=true}.disabled(model.isOffline || model.socialBusy)}
                 Button { model.navigate(.approvals);dismiss() } label: { Label("Solicitudes y aprobaciones",systemImage:"checkmark.shield") }
+                Button { model.navigate(.catalogManagement);dismiss() } label: { Label("Administrar catálogo",systemImage:"square.stack.badge.gearshape") }
                 Button("Cerrar sesión", role: .destructive) { Task { await model.signOut(); notice = "Sesión cerrada." } }
                 Text("Las descargas y cambios pendientes permanecen separados por cuenta.").font(.caption).foregroundStyle(.secondary)
             } else {
@@ -133,7 +134,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.59.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.60.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             ReleaseStrip(permanent:true)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

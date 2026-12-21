@@ -768,3 +768,28 @@ extension CloudClient {
         }
     }
 }
+
+public extension CloudClient {
+    func catalogPrivileges() async throws -> CatalogPrivileges {
+        CatalogPrivileges(try await verifyMembership())
+    }
+    func changeCatalogMetadata(_ track:Track,edit:CatalogMetadataEdit,expectedUID:String) async throws -> Track {
+        guard !track.isLocal, UUID(uuidString:track.id) != nil,let body=edit.request,session?.user.id==expectedUID else { throw NoiseError.invalidFile }
+        let epoch=generation
+        guard try await catalogPrivileges().owner,generation==epoch else { throw NoiseError.unauthorized }
+        let value=try await authorized(path:"/metadata",worker:true,query:[.init(name:"id",value:track.id)],method:"PUT",body:body)
+        guard generation==epoch,session?.user.id==expectedUID else { throw NoiseError.changedAccount }
+        guard var updated=Track(remote:value),updated.id==track.id else { throw NoiseError.invalidResponse }
+        // The mutation result does not include the separate published genre index.
+        updated.genres=track.genres;updated.year=track.year;updated.explicit_lyrics=track.explicit_lyrics;updated.audioMetadata=track.audioMetadata
+        return updated
+    }
+    func deleteCatalogTrack(_ track:Track,expectedUID:String) async throws {
+        guard !track.isLocal,UUID(uuidString:track.id) != nil,session?.user.id==expectedUID else { throw NoiseError.invalidFile }
+        let epoch=generation
+        guard try await catalogPrivileges().deleteTracks,generation==epoch else { throw NoiseError.unauthorized }
+        let result=try await authorized(path:"/delete",worker:true,query:[.init(name:"id",value:track.id)],method:"DELETE")
+        guard generation==epoch,session?.user.id==expectedUID else { throw NoiseError.changedAccount }
+        guard result["deleted"].bool==true,result["id"].string==track.id else { throw NoiseError.invalidResponse }
+    }
+}

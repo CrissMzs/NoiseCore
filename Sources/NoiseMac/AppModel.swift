@@ -8,9 +8,10 @@ import NoiseCore
 
 enum Route: Hashable {
     case storeCollection(StoreItem), notifications
-    case imports, home, search, albums, artists, recent, songs, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
+    case catalogManagement, imports, home, search, albums, artists, recent, songs, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
     var title: String {
         switch self {
+        case .catalogManagement:return "Administrar catálogo"
         case .imports:return "Añadir música"
         case .home: return "Inicio"
         case .albums:return "Álbumes"
@@ -708,7 +709,7 @@ final class AppModel: ObservableObject {
         share.stop(markHost:true);friendActivity.stop();inbox.stop();importer.stop()
         socialRefreshTask?.cancel();socialRefreshTask=nil;socialDirectory=nil;socialBusy=false;socialError=nil;socialFetched = .distantPast;socialPending=false
         generation = UUID()
-        deltaTask?.cancel();deltaTask=nil;approvedIDs=[];catalogNeedsFullRefresh=false
+        deltaTask?.cancel();deltaTask=nil;approvedIDs=[];catalogNeedsFullRefresh=false;catalogMutation=false
         selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[];searchIndex=MusicSearchIndex([]);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
         homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
         cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
@@ -817,16 +818,56 @@ final class AppModel: ObservableObject {
         if account != nil, isOffline { updateStagedIDs(stageStore.downloadedIDs(tracks)) }
         if !tracks.isEmpty { karaoke.pump() }
     }
+    func catalogPrivileges() async throws -> CatalogPrivileges {
+        guard let client,account != nil,!isOffline else { throw NoiseError.noSession }
+        let epoch=generation
+        let result=try await client.catalogPrivileges()
+        guard generation==epoch,!isOffline else { throw NoiseError.changedAccount }
+        return result
+    }
+    func mutateCatalog(_ song:Track,edit:CatalogMetadataEdit?) async throws {
+        guard let client,let uid=account?.id,!isOffline,!catalogMutation,
+              loadTask==nil,deltaTask==nil,catalog.contains(where:{$0.id==song.id}) else { throw NoiseError.conflict }
+        let epoch=generation
+        catalogMutation=true
+        defer {
+            if generation==epoch {
+                catalogMutation=false
+                applyCatalogApprovals()
+            }
+        }
+        let result:Track?
+        if let edit { result=try await client.changeCatalogMetadata(song,edit:edit,expectedUID:uid) }
+        else { try await client.deleteCatalogTrack(song,expectedUID:uid); result=nil }
+        guard generation==epoch else { throw NoiseError.changedAccount }
+        var next=catalog
+        if let result,let i=next.firstIndex(where:{$0.id==song.id}) { next[i]=result }
+        else {
+            next.removeAll{$0.id==song.id}
+            // Retain previously downloaded music; do not start new transfers for a deleted remote object.
+            cancelDownload(song.id)
+            approvedIDs.remove(song.id)
+        }
+        catalog=next
+        rebuildIndex()
+        try store.write(next.map{$0.withoutEphemeralCover()},name:"catalog")
+        if let result,let i=downloadManifest.firstIndex(where:{$0.id==result.id}) {
+            downloadManifest[i]=result.withoutEphemeralCover()
+            try store.write(downloadManifest,name:"download-manifest")
+        }
+        notification=result == nil ? "Canción eliminada del catálogo compartido. Se conservan las descargas locales.":"Metadatos actualizados."
+    }
     private var deltaTask:Task<Void,Never>?
     private var approvedIDs=Set<String>()
     private var catalogNeedsFullRefresh=false
+    @Published private(set) var catalogMutation=false
     func receiveCatalogApproval(_ ids:[String]) {
         approvedIDs.formUnion(ids.filter { UUID(uuidString:$0) != nil })
         if approvedIDs.count>1000 { approvedIDs=[];catalogNeedsFullRefresh=true }
         applyCatalogApprovals()
     }
     private func applyCatalogApprovals() {
-        guard account != nil,!isOffline,let client,loadTask==nil,deltaTask==nil else { return }
+        guard account != nil,!isOffline,let client,loadTask==nil,deltaTask==nil,!catalogMutation else { return }
         if catalogNeedsFullRefresh { refresh();return }
         guard !approvedIDs.isEmpty else { return }
         let epoch=generation
@@ -854,7 +895,7 @@ final class AppModel: ObservableObject {
         }
     }
     func refresh() {
-        guard account != nil, !isOffline, let client, loadTask == nil,deltaTask==nil else { return }
+        guard account != nil, !isOffline, let client, loadTask == nil,deltaTask==nil,!catalogMutation else { return }
         let epoch = generation, currentStore = store
         let wasFullRefresh=catalogNeedsFullRefresh
         catalogNeedsFullRefresh=false
