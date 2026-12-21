@@ -151,6 +151,7 @@ struct FullPlayer: View {
     @Environment(\.colorScheme) private var scheme
     @State private var showLyrics=true
     @State private var carMode=false
+    @State private var showCredits=false
     @State private var backgroundArt:NSImage?
     @State private var extracted:Color?
     @AppStorage("clock24") private var clock24=true
@@ -215,9 +216,11 @@ struct FullPlayer: View {
                                     Button("Ver álbum"){model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}
                                     Button("Ver artista"){model.closeExpandedPlayer();model.navigate(.artist(song.artist.folded))}
                                     Button("Ver cola"){model.closeExpandedPlayer();model.navigate(.queue)}
+                                    Button("Song DNA") { showCredits=true }
                                     if model.account != nil,!song.isLocal{Button("Compartir canción"){model.shareSong(song)}}
                                 }label:{Image(systemName:"ellipsis.circle").font(.system(size:20))}
                                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                                .popover(isPresented:$showCredits) { SongCreditsView(model:model,song:song).id(song.id) }
                             }
                         }
                         PlayerTimeline(model:model,player:player,accent:colors.accent)

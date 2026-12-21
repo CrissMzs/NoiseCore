@@ -199,7 +199,7 @@ public actor CloudClient {
         return try DeviceSnapshot(value)
     }
     public func deezerCatalog(path:String,query:String="",index:Int=0)async throws->JSONValue{
-        guard path.range(of:"^(search(/(track|album|artist|playlist))?|(album|artist|playlist)/[0-9]{1,20}(/(tracks|albums))?)$",options:.regularExpression) != nil,(0...5000).contains(index),query.count<=250 else{throw NoiseError.invalidConfiguration("Consulta de catálogo inválida.")}
+        guard path.range(of:"^(track/[0-9]{1,20}|search(/(track|album|artist|playlist))?|(album|artist|playlist)/[0-9]{1,20}(/(tracks|albums))?)$",options:.regularExpression) != nil,(0...5000).contains(index),query.count<=250 else{throw NoiseError.invalidConfiguration("Consulta de catálogo inválida.")}
         var params=[URLQueryItem(name:"path",value:path),URLQueryItem(name:"index",value:String(index))]
         if !query.isEmpty{params.append(URLQueryItem(name:"q",value:query))}
         return try await authorized(path:"/deezer-catalog",worker:true,query:params)
