@@ -135,6 +135,13 @@ final class AppModel: ObservableObject {
         guard generation==epoch else{throw NoiseError.changedAccount}
         return result
     }
+    func adminDNA(_ user:String) async throws -> DNAReport {
+        guard let uid=account?.id, uid.lowercased()==config?.ownerId, approvals?.admin==true, !isOffline, let client else { throw NoiseError.unauthorized }
+        let epoch=generation
+        let report=try await client.readDNA(user:user,catalog:catalog)
+        guard generation==epoch, approvals?.admin==true, !isOffline else { throw NoiseError.changedAccount }
+        return report
+    }
     func loadManagedUsers(page:Int=1)async throws->ManagedUsersPage{
         guard account != nil,!isOffline,let client else{throw NoiseError.noSession}
         let epoch=generation

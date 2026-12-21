@@ -669,3 +669,15 @@ public extension CloudClient {
         return (value["version"].string,value["snapshot"].array?.compactMap(ListeningStat.init(raw:)))
     }
 }
+
+extension CloudClient {
+    public func readDNA(user:String,catalog:[Track]) async throws -> DNAReport {
+        guard let uid = session?.user.id, uid.lowercased() == config.ownerId,
+              UUID(uuidString:user) != nil else { throw NoiseError.unauthorized }
+        let epoch = generation
+        let value = try await authorized(path:"/admin-adn",worker:true,query:[.init(name:"user",value:user)])
+        try Task.checkCancellation()
+        guard generation == epoch, session?.user.id == uid else { throw NoiseError.changedAccount }
+        return try DNAReport(value,catalog:catalog)
+    }
+}

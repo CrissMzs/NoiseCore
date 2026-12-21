@@ -22,6 +22,9 @@ struct ManagedUsersView:View{
                 if busy{ProgressView().controlSize(.small)}
                 Button{Task{await load()}}label:{Label("Actualizar",systemImage:"arrow.clockwise")}.disabled(busy)
             }
+            if model.approvals?.admin == true, let uid = model.account?.id, uid.lowercased() == model.config?.ownerId, !model.isOffline {
+                AdminDNAView(model:model,users:rows).id(uid)
+            }
             if model.approvals?.allows(.addUsers)==true{
                 DisclosureGroup("Añadir usuario"){
                     VStack(alignment:.leading){
