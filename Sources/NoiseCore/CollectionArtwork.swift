@@ -30,6 +30,6 @@ public struct StorageReport:Sendable {
             }
             return sum
         }
-        return try StorageReport(audio:bytes("audio"),artwork:bytes("artwork"),animation:bytes("motion-artwork"),playback:bytes("playback-cache"),state:bytes("state"))
+        return try StorageReport(audio:bytes("audio")+bytes("partial"),artwork:bytes("artwork"),animation:bytes("motion-artwork"),playback:bytes("playback-cache"),state:bytes("state"))
     }
 }

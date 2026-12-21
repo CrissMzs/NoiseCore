@@ -29,7 +29,7 @@ public struct OfflineStore: Sendable {
         let file=root.appendingPathComponent("state").appendingPathComponent(name+".json")
         if FileManager.default.fileExists(atPath:file.path){try FileManager.default.removeItem(at:file)}
     }
-    private static let extensions=["mp3","m4a","wav","flac","aiff","aac","caf","ogg","opus"]
+    static let extensions=["mp3","m4a","wav","flac","aiff","aac","caf","ogg","opus"]
     private func files(_ track:Track,source:String)->[URL]{
         let folder=root.appendingPathComponent("audio")
         let base=Self.digest(track.id+"|"+source)

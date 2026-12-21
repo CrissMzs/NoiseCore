@@ -1477,9 +1477,13 @@ final class AppModel: ObservableObject {
     private func reconcileAutomatic(){
         guard account != nil else{return}
         var q=downloadQueue
+        let queued=downloadQueue.jobs
         let removed=automaticDownloads.reconcile(queue:&q,wanted:automaticWanted,have:downloadIDs,quality:offlinePrefs.downloadQuality,
             canFeed:!offlinePrefs.offlineOnly && !busy)
-        if q != downloadQueue,saveQueue(q){for id in removed{downloadTasks[id]?.cancel();downloadProgress[id]=nil}}
+        if q != downloadQueue,saveQueue(q){for id in removed{
+            if let prior=queued.first(where:{$0.id==id}),downloadTasks[id]==nil{store.discardPartial(prior.track,source:prior.source)}
+            downloadTasks[id]?.cancel();downloadProgress[id]=nil
+        }}
     }
     func enqueueDownloads(_ tracks:[Track]){
         cancelStage()
@@ -1497,8 +1501,13 @@ final class AppModel: ObservableObject {
     }
     func cancelDownload(_ id:String){
         var state=automaticDownloads;state.skip(id);guard saveAutomatic(state)else{return}
+        let prior=downloadJob(id)
         var q=downloadQueue;q.cancel(id)
-        if saveQueue(q){downloadTasks[id]?.cancel();downloadProgress[id]=nil;pumpDownloads()}
+        if saveQueue(q){
+            downloadTasks[id]?.cancel()
+            if let prior,downloadTasks[id]==nil {store.discardPartial(prior.track,source:prior.source)}
+            downloadProgress[id]=nil;pumpDownloads()
+        }
     }
     func retryDownload(_ id:String){
         var q=downloadQueue;q.retry(id)
@@ -1547,13 +1556,14 @@ final class AppModel: ObservableObject {
             guard let self else{return}
             defer{
                 if generation==epoch{
+                    if Task.isCancelled,downloadJob(id)==nil{currentStore.discardPartial(job.track,source:job.source)}
                     downloadTasks[id]=nil;downloadProgress[id]=nil;pumpDownloads()
                 }
             }
             do{
                 let url=try await client.sign(job.source)
                 try Task.checkCancellation()
-                _=try await currentStore.download(job.track,url:url,source:job.source,progress:{[weak self] value in
+                _=try await currentStore.resumeDownload(job.track,url:url,source:job.source,progress:{[weak self] value in
                     Task{@MainActor in
                         guard let self,self.generation==epoch,self.downloadJob(id)?.phase == .active else{return}
                         self.downloadProgress[id]=value
