@@ -17,6 +17,9 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var tab = "Cuenta"
     @State private var editingProfile=false
+    @State private var appearanceSection="General"
+    @AppStorage("noiseLanguage") private var language="es"
+    @AppStorage("noiseReferenceBase") private var referenceBase="https://crissmzs.github.io/sonora/"
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
@@ -36,7 +39,7 @@ struct SettingsView: View {
                     if tab == "Cuenta" { accountTab }
                     else if tab == "Apariencia" { appearanceTab }
                     else if tab == "Audio" { KaraokePanel(model:model,player:model.player,service:model.karaoke);KaraokeRelaySettings(model:model,relay:model.karaokeRelay);Divider();AudioSettingsPanel(player:model.player);Divider();OfflineSettingsPanel(model:model);Divider();LyricSettingsPanel(model:model);Divider();AutoplaySettingsPanel(model:model) }
-                    else if tab == "Servicios" { MacAlertsView(inbox:model.inbox,owner:model.approvals?.admin==true);Divider();SpotifySettings(model:model);if model.telegram.owner { Divider();Button { model.navigate(.telegram);dismiss() } label: { Label("Vincular Telegram",systemImage:"paperplane") } };Divider();DJServiceSettings(model:model);Divider();Toggle("Tienda integrada",isOn:Binding(get:{model.storeEnabled},set:{model.setStoreEnabled($0)})) }
+                    else if tab == "Servicios" { TextField("URL pública de Nøise",text:$referenceBase).textFieldStyle(.roundedBorder);Divider();MacAlertsView(inbox:model.inbox,owner:model.approvals?.admin==true);Divider();SpotifySettings(model:model);if model.telegram.owner { Divider();Button { model.navigate(.telegram);dismiss() } label: { Label("Vincular Telegram",systemImage:"paperplane") } };Divider();DJServiceSettings(model:model);Divider();Toggle("Tienda integrada",isOn:Binding(get:{model.storeEnabled},set:{model.setStoreEnabled($0)})) }
                     else { aboutTab }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(2)
             }
@@ -107,26 +110,39 @@ struct SettingsView: View {
         .sheet(isPresented:$editingProfile){if let person=model.socialDirectory?.profile{SocialProfileEditor(model:model,person:person)}}
     }
     private var appearanceTab: some View {
-        VStack(alignment: .leading, spacing: 17) {
-            Text("Modo de apariencia").font(.headline)
-            Picker("Tema", selection: $model.theme) { ForEach(ThemeMode.allCases) { theme in Text(theme.label).tag(theme) } }.pickerStyle(.segmented)
-            Toggle("Portadas animadas",isOn:$model.animatedArtworkEnabled)
-            HomeSettings(model:model)
-            PlayerAppearance()
-            MomentPreviewSettings()
-            Text("Color de acento").font(.headline)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 105), spacing: 12)], spacing: 12) {
-                ForEach(Palette.all) { palette in
-                    Button { model.paletteID = palette.id } label: {
-                        VStack(spacing: 8) {
-                            RoundedRectangle(cornerRadius: 12).fill(palette.color.opacity(0.23))
-                                .overlay { NoiseMark().foregroundStyle(palette.color).padding(14) }
-                                .overlay(alignment: .topTrailing) { if model.paletteID == palette.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.color).padding(6) } }
-                                .frame(height: 73)
-                            Text(palette.label).font(.caption)
-                        }.padding(7).overlay(RoundedRectangle(cornerRadius: 12).stroke(model.paletteID == palette.id ? palette.color : .clear, lineWidth: 2))
-                    }.buttonStyle(.plain)
+        VStack(alignment:.leading,spacing:17) {
+            Picker("Apariencia",selection:$appearanceSection) {
+                Text("General").tag("General")
+                Text("Diseño").tag("Diseño")
+                Text("Animaciones").tag("Animaciones")
+                Text("Reproducción").tag("Reproducción")
+            }.pickerStyle(.segmented).labelsHidden()
+            if appearanceSection=="General" {
+                Text("Modo de apariencia").font(.headline)
+                Picker("Tema",selection:$model.theme){ForEach(ThemeMode.allCases){theme in Text(LocalizedStringKey(theme.label)).tag(theme)}}.pickerStyle(.segmented)
+                Picker("Idioma",selection:$language){Text("Español").tag("es");Text("English").tag("en")}.pickerStyle(.segmented)
+                Text("Color de acento").font(.headline)
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:105),spacing:12)],spacing:12){
+                    ForEach(Palette.all){palette in
+                        Button{model.paletteID=palette.id}label:{
+                            VStack(spacing:8){
+                                RoundedRectangle(cornerRadius:12).fill(palette.color.opacity(0.23))
+                                    .overlay{NoiseMark().foregroundStyle(palette.color).padding(14)}
+                                    .overlay(alignment:.topTrailing){if model.paletteID==palette.id{Image(systemName:"checkmark.circle.fill").foregroundStyle(palette.color).padding(6)}}
+                                    .frame(height:73)
+                                Text(LocalizedStringKey(palette.label)).font(.caption)
+                            }.padding(7).overlay(RoundedRectangle(cornerRadius:12).stroke(model.paletteID==palette.id ? palette.color:.clear,lineWidth:2))
+                        }.buttonStyle(NoiseCardSurface())
+                    }
                 }
+            }else if appearanceSection=="Diseño"{
+                HomeSettings(model:model)
+            }else if appearanceSection=="Animaciones"{
+                Toggle("Portadas animadas",isOn:$model.animatedArtworkEnabled)
+                PlayerAppearance(section:"Animaciones")
+            }else{
+                PlayerAppearance(section:"Reproducción")
+                MomentPreviewSettings()
             }
         }
     }
@@ -134,7 +150,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.64.1 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.65.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             ReleaseStrip(permanent:true)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

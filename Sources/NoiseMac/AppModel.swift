@@ -8,9 +8,10 @@ import NoiseCore
 
 enum Route: Hashable {
     case storeCollection(StoreItem), notifications
-    case telegram, catalogManagement, imports, home, search, albums, artists, recent, songs, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
+    case bookmarks, telegram, catalogManagement, imports, home, search, albums, artists, recent, songs, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
     var title: String {
         switch self {
+        case .bookmarks:return "Marcadores musicales"
         case .telegram:return "Telegram"
         case .catalogManagement:return "Administrar catálogo"
         case .imports:return "Añadir música"
@@ -106,6 +107,7 @@ final class AppModel: ObservableObject {
         return result
     }
     @Published var shareTarget:MusicShareTarget?
+    @Published var bookmarkTrack:Track?
     func playShared(_ list:SharedPlaylist,at selected:String?=nil){
         let rows=list.trackIDs.compactMap{track($0)}.filter{!$0.isLocal && $0.visible != false && (!isOffline || availableLocally($0.id))}
         guard let first=selected.flatMap({id in rows.first{$0.id==id}}) ?? rows.first else{return}
@@ -717,7 +719,7 @@ final class AppModel: ObservableObject {
         selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[];searchIndex=MusicSearchIndex([]);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
         homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
         cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
-        approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil;linked=[];linkedBusy=false;linkedAt = .distantPast
+        approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil;bookmarkTrack=nil;linked=[];linkedBusy=false;linkedAt = .distantPast
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false;spotify=nil;spotifyID="";provider = .automatic
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
@@ -960,6 +962,33 @@ final class AppModel: ObservableObject {
         let id=UUID().uuidString.lowercased()
         edit(LibraryOperation(.createCapsule,target:id,text:summary.capsuleName,trackIDs:ids))
         if playlist(id) != nil{navigate(.playlist(id))}
+    }
+    var bookmarks:[MusicBookmark]{library.bookmarks}
+    func openBookmarks(_ song:Track){bookmarkTrack=song}
+    func addBookmark(_ song:Track,time:Double,label:String) {
+        let duration=player.track?.id==song.id && player.duration>0 ? player.duration:song.duration
+        guard (account==nil)==song.isLocal,time.isFinite,time>=0,duration<=0 || time<duration else{notification="Selecciona una posición válida.";return}
+        guard !bookmarks.contains(where:{$0.track==song.id && abs($0.time-time)<0.5}) else{notification="Ya existe un marcador en esa posición.";return}
+        guard bookmarks.count<500 else{notification="Límite de 500 marcadores.";return}
+        let row=MusicBookmark(track:song.id,time:time,label:label)
+        guard row.valid else{return}
+        edit(LibraryOperation(.addBookmark,target:row.id,bookmark:row))
+        if bookmarks.contains(where:{$0.id==row.id}) {notification="Marcador guardado"}
+    }
+    func playBookmark(_ bookmark:MusicBookmark) {
+        guard let song=track(bookmark.track) else{notification="Canción no disponible.";return}
+        guard !share.active else{notification="Finaliza Nøise Share para reproducir un marcador.";return}
+        guard !isOffline || song.isLocal || availableLocally(song.id) else{notification="Esta canción no está descargada.";return}
+        let duration=player.track?.id==song.id && player.duration>0 ? player.duration:song.duration
+        let position=max(0,min(bookmark.time,duration>0 ? max(0,duration-0.05):bookmark.time))
+        bookmarkTrack=nil
+        if player.track?.id==song.id {
+            player.seek(position)
+            player.playCommand()
+        }else{
+            cancelRecommendations();cancelDJWork();if dj.active{dj.active=false;persistDJ()}
+            player.start([song],at:song.id,offset:position)
+        }
     }
     func createPlaylist(_ name: String) {
         let text = name.trimmingCharacters(in: .whitespacesAndNewlines)

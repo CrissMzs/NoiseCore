@@ -17,9 +17,9 @@ struct NoiseColors {
     var text: Color { Color(hex: palette?.text ?? (dark ? 0xf9f7ff : 0x171521)) }
     var muted: Color { Color(hex: palette?.muted ?? (dark ? 0xb6b0c2 : 0x696576)) }
     var selected: Color { Color(hex: palette?.selected ?? (oled ? 0x251c3b : dark ? 0x3b315c : 0xece7ff)) }
-    init(model: AppModel, scheme: ColorScheme) {
+    init(model: AppModel, scheme: ColorScheme,forceDark:Bool=false) {
         oled = model.theme == .oled
-        dark = oled || model.theme == .dark || (model.theme == .system && scheme == .dark)
+        dark = forceDark || oled || model.theme == .dark || (model.theme == .system && scheme == .dark)
         palette=model.appearance(dark:dark)
         accent=Color(hex:palette?.accent ?? (dark ? 0xb5a3ff:0x7761cc))
     }
@@ -40,7 +40,9 @@ struct NoiseMark: View {
 @MainActor
 struct PlayingNoiseMark: View {
     let playing: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     var body: some View {
         if playing && !reduceMotion {
             TimelineView(.animation(minimumInterval: 1.0/24.0)) { context in
@@ -92,7 +94,9 @@ struct SongArt: View {
     var personalCover:String?=nil
     @State private var image: NSImage?
     @State private var loadedKey: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     private var artworkKey:String{
         let account=model.account?.id ?? "local"
         let trackID=track?.id ?? ""
@@ -138,7 +142,7 @@ struct IconButton: View {
 @MainActor
 struct SectionTitle: View {
     var title: String
-    var body: some View { Text(title).font(.system(size: 20, weight: .bold)).frame(maxWidth: .infinity, alignment: .leading) }
+    var body: some View { Text(LocalizedStringKey(title)).font(.system(size: 20, weight: .bold)).frame(maxWidth: .infinity, alignment: .leading) }
 }
 @MainActor
 struct EmptyMessage: View {
@@ -148,10 +152,16 @@ struct EmptyMessage: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
-            Text(title).font(.title3.bold())
-            Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(LocalizedStringKey(title)).font(.title3.bold())
+            Text(LocalizedStringKey(detail)).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }.frame(maxWidth: .infinity).padding(36)
     }
+}
+func accentInk(_ accent:Color)->Color {
+    guard let color=NSColor(accent).usingColorSpace(.sRGB) else{return .white}
+    func channel(_ x:CGFloat)->Double{let v=Double(x);return v<=0.04045 ? v/12.92:pow((v+0.055)/1.055,2.4)}
+    let luminance=0.2126*channel(color.redComponent)+0.7152*channel(color.greenComponent)+0.0722*channel(color.blueComponent)
+    return luminance>0.179 ? .black:.white
 }
 func durationLabel(_ time: Double) -> String {
     guard time.isFinite && time >= 0 && time < Double(Int.max / 2) else { return "0:00" }
@@ -168,7 +178,9 @@ struct TrackRow: View {
     var removableFrom: String? = nil
     @State private var hover = false
     @State private var playbackState=0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     var body: some View {
         HStack(spacing: 11) {
             Button {
@@ -204,6 +216,7 @@ struct TrackRow: View {
             if !song.isLocal,model.account != nil{DownloadStatusButton(model:model,track:song)}
             Menu {
                 if model.share.party != nil,!song.isLocal{Button("Proponer en Nøise Party"){model.share.propose(song)}}
+                Button("Marcadores musicales"){model.openBookmarks(song)}
                 Button("Reproducir a continuación") { player.addNext(song) }
                 Button("Añadir a la cola") { player.enqueue(song) }
                 Button("Ver álbum") { model.navigate(.album(song.albumKey)) }

@@ -1,4 +1,4 @@
-# NøiseCore · 0.64.1
+# NøiseCore · 0.65.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.65.0
+
+Marcadores musicales con CAS, enlaces temporales por posición y página nativa, atmósfera Moments continua con constelaciones, ondas PCM Flow y DJ, tarjeta panorámica integral, árbol Song DNA, Connections por sectores y ajustes ES/EN con diccionario original. Quedan validación real de servicios, traducciones dinámicas y comparación en Mac.
 
 ## Novedades 0.64.1
 

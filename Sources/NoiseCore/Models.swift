@@ -132,12 +132,29 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     public init(raw: JSONValue = .object(["playlists": .array([]), "favorites": .array([])])) { self.raw = raw }
     public var favorites: [String] { raw["favorites"].array?.compactMap(\.string) ?? [] }
     public var playlists: [Playlist] { (raw["playlists"].array ?? []).map(Playlist.init).filter { !$0.id.isEmpty } }
-    /// This client changes only playlists and favorites. Do not send legacy
-    /// wrapped statistics or bookmarks that this checkpoint does not edit.
-    public var payload: JSONValue { .object(["playlists": .array(playlists.map(\.raw)), "favorites": .array(favorites.map(JSONValue.string))]) }
+    public var bookmarks:[MusicBookmark] {MusicBookmark.normalize(raw["bookmarks"].array ?? [])}
+    /// Bookmark writes use the optional field of the existing CAS RPC. Other
+    /// changes leave bookmarks and legacy statistics untouched on the server.
+    public var payload: JSONValue { payload(includingBookmarks:false) }
+    public func payload(includingBookmarks:Bool)->JSONValue {
+        var value:[String:JSONValue]=["playlists":.array(playlists.map(\.raw)),"favorites":.array(favorites.map(JSONValue.string))]
+        if includingBookmarks {value["bookmarks"] = .array(bookmarks.filter{!$0.track.hasPrefix("local-")}.map(\.raw))}
+        return .object(value)
+    }
     public mutating func apply(_ operation: LibraryOperation) {
         var object = raw.object ?? [:]
         switch operation.action {
+        case .addBookmark,.renameBookmark,.removeBookmark:
+            var rows=bookmarks
+            switch operation.action {
+            case .addBookmark:
+                if let item=operation.bookmark,item.id==operation.target,item.valid,rows.count<5000,!rows.contains(where:{$0.id==item.id || ($0.track==item.track && abs($0.time-item.time)<0.5)}){rows.append(item)}
+            case .renameBookmark:
+                if let index=rows.firstIndex(where:{$0.id==operation.target}),let label=operation.text{rows[index].label=String(label.trimmingCharacters(in:.whitespacesAndNewlines).prefix(80))}
+            case .removeBookmark:rows.removeAll{$0.id==operation.target}
+            default:break
+            }
+            object["bookmarks"] = .array(rows.sorted{a,b in a.created==b.created ? a.id<b.id:a.created>b.created}.map(\.raw))
         case .favorite:
             var list = favorites
             if operation.flag == true { if !list.contains(operation.target) { list.append(operation.target) } }
@@ -239,7 +256,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     }
 }
 public struct LibraryOperation: Codable, Equatable, Identifiable, Sendable {
-    public enum Action: String, Codable, Sendable { case favorite, createImport, createPlaylist, createBlend, createCapsule, createSelection, renamePlaylist, playlistCover, deletePlaylist, addTrack, removeTrack, reorderTracks, visibility, pin, played, mixEnabled, mixPair, removeMixPair }
+    public enum Action: String, Codable, Sendable { case favorite, addBookmark, renameBookmark, removeBookmark, createImport, createPlaylist, createBlend, createCapsule, createSelection, renamePlaylist, playlistCover, deletePlaylist, addTrack, removeTrack, reorderTracks, visibility, pin, played, mixEnabled, mixPair, removeMixPair }
     public var id = UUID()
     public var action: Action; public var target: String
     public var text: String?; public var flag: Bool?
@@ -247,9 +264,10 @@ public struct LibraryOperation: Codable, Equatable, Identifiable, Sendable {
     public var mixPlan: MixPlan?
     public var cover:String?
     public var description:String?
+    public var bookmark:MusicBookmark?
     public var created: Double
-    public init(_ action: Action, target: String, text: String? = nil, flag: Bool? = nil, trackIDs: [String]? = nil, mixPlan: MixPlan? = nil, cover:String?=nil,description:String?=nil, created: Double = Date().timeIntervalSince1970 * 1000) {
-        self.action = action; self.target = target; self.text = text; self.flag = flag; self.trackIDs = trackIDs; self.mixPlan = mixPlan; self.cover=cover;self.description=description; self.created = created
+    public init(_ action: Action, target: String, text: String? = nil, flag: Bool? = nil, trackIDs: [String]? = nil, mixPlan: MixPlan? = nil, cover:String?=nil,description:String?=nil,bookmark:MusicBookmark?=nil, created: Double = Date().timeIntervalSince1970 * 1000) {
+        self.action = action; self.target = target; self.text = text; self.flag = flag; self.trackIDs = trackIDs; self.mixPlan = mixPlan; self.cover=cover;self.description=description;self.bookmark=bookmark; self.created = created
     }
 }
 public struct VersionedLibrary: Sendable {

@@ -6,7 +6,9 @@ import NoiseCore
 struct MainView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     @State private var paletteTrack:String?
     @State private var playlistName = ""
     @State private var editingPlaylist: String?
@@ -76,6 +78,7 @@ struct MainView: View {
         .background(colors.background)
         .sheet(isPresented: $model.settings) { SettingsView(model: model) }
         .sheet(item:$model.shareTarget){target in MusicSharePanel(model:model,target:target)}
+        .sheet(item:$model.bookmarkTrack){song in BookmarkEditor(model:model,song:song).id(song.id)}
         .sheet(item:$reorderPlaylist){playlist in PlaylistOrderEditor(model:model,playlist:playlist)}
         .sheet(isPresented: $playlistEditor) {
             VStack(alignment: .leading, spacing: 17) {
@@ -165,7 +168,7 @@ struct MainView: View {
         Button { model.navigate(route, topLevel: true) } label: {
             HStack(spacing: 11) {
                 Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 23)
-                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(LocalizedStringKey(title)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 0)
             }.padding(.horizontal, 10).frame(height: 40).contentShape(Rectangle())
                 .foregroundStyle(model.route == route ? colors.accent : colors.muted)
@@ -193,6 +196,7 @@ struct MainView: View {
             TrackList(model:model,tracks:model.searchableTracks)
         case .search: searchPage
         case .library: libraryPage
+        case .bookmarks: BookmarkPage(model:model)
         case .favorites: heading("Favoritas", "\(model.favorites.count) canciones"); collectionActions(model.favorites); TrackList(model: model, tracks: model.favorites)
         case .downloads: heading("Descargadas", "\(model.downloaded.count) canciones disponibles sin internet"); DownloadQueuePanel(model:model); collectionActions(model.downloaded,showDownload:false); TrackList(model: model, tracks: model.downloaded)
         case .storage: storagePage
@@ -445,6 +449,7 @@ struct MainView: View {
             }.buttonStyle(.plain)
             HStack {
                 shortcut("Descargadas", "\(model.downloaded.count) canciones", "arrow.down.circle", .downloads)
+                shortcut("Marcadores", "\(model.bookmarks.count) momentos", "bookmark", .bookmarks)
                 if model.account == nil { shortcut("Almacenamiento", model.folderName.isEmpty ? "Elegir carpeta" : model.folderName, "externaldrive", .storage) }
             }
             HStack {
@@ -568,7 +573,9 @@ struct HomeHero: View {
     @ObservedObject var activity: FriendActivityCoordinator
     @State private var picks: HomePicks?
     @State private var page = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     private var refreshKey:String {
         model.graphVersion.uuidString + ListeningDay.key(Date()) + String(model.isOffline) + String(model.downloadIDs.count) + String(model.listening.rows.count)
     }

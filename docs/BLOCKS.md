@@ -143,3 +143,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.64.0 · Telegram mediante TDLib con API ID y hash en llavero, autenticación nativa y cola recuperable desde Spotify/Deezer. Intercambio temporal Nøise K opt-in, siete ramas de Connections, aprendizaje local de Moments/ADN, continuidad Flow y DJ offline, respuestas Data persistentes. Validación funcional de servicios reales y refinamiento visual pendientes.
 
 - 0.64.1 · Búsqueda directa de Telegram con paginación, selección autorizada y recuperación de solicitudes; conteo de audios esperados. Pendiente validación con una sesión real.
+
+- 0.65.0 · Marcadores musicales con CAS, enlaces temporales por posición y página nativa, atmósfera Moments continua con constelaciones, ondas PCM Flow y DJ, tarjeta panorámica integral, árbol Song DNA, Connections por sectores y ajustes ES/EN con diccionario original. Quedan validación real de servicios, traducciones dinámicas y comparación en Mac.

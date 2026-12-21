@@ -4,7 +4,9 @@ import NoiseCore
 
 /// Subtle feedback for cards, with hover state confined to each visible card.
 struct NoiseCardSurface:ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    private var reduce:Bool{systemReduce || disableMotion}
     func makeBody(configuration:Configuration)->some View {
         Feedback(configuration:configuration,reduce:reduce)
     }
@@ -29,7 +31,9 @@ struct HeroAtmosphere:View {
     let track:Track
     @State private var artwork:NSImage?
     @State private var tones:[UInt32]=[]
-    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    private var reduce:Bool{systemReduce || disableMotion}
     var body:some View {
         GeometryReader { proxy in
             ZStack {
@@ -80,7 +84,9 @@ struct FocusedNavSurface:ViewModifier {
     var tint:Color
     var selection:Color
     @State private var hover=false
-    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    private var reduce:Bool{systemReduce || disableMotion}
     func body(content:Content)->some View {
         content.background {
             RoundedRectangle(cornerRadius:10).fill(selected ? selection : hover ? tint.opacity(0.055) : .clear)

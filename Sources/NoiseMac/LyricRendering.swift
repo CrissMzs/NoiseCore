@@ -72,6 +72,8 @@ struct SyncedLyricsView:View{
     @ObservedObject var model:AppModel
     @ObservedObject var player:NativePlayer
     var colors:NoiseColors
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
     var body:some View{
         let rows=model.lyricsDisplay
         let active=LyricPresentation.active(rows,position:player.position)
@@ -98,7 +100,7 @@ struct SyncedLyricsView:View{
                 Rectangle().fill(.black)
                 LinearGradient(colors:[.black,.clear],startPoint:.top,endPoint:.bottom).frame(height:28)
             }}
-            .onChange(of:active){_,new in if let new{withAnimation(.easeInOut(duration:0.35)){proxy.scrollTo(new,anchor:.center)}}}
+            .onChange(of:active){_,new in if let new{withAnimation(systemReduceMotion || disableMotion ? nil:.easeInOut(duration:0.35)){proxy.scrollTo(new,anchor:.center)}}}
             .onChange(of:model.lyrics){_,_ in if let active{proxy.scrollTo(active,anchor:.center)}}
             .onAppear{if let active{proxy.scrollTo(active,anchor:.center)}}
         }

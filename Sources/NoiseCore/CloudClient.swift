@@ -432,12 +432,22 @@ public actor CloudClient {
             guard generation==epoch,session?.user.id==uid else{throw NoiseError.changedAccount}
             let result = try await authorized(path: "/rest/v1/rpc/noise_library_sync", worker: false, method: "POST",
                 body: .object(["p_version": remote.version.map(JSONValue.string) ?? .null,
-                               "p_stats": .array([]), "p_library": merged.payload]))
+                               "p_stats": .array([]), "p_library": merged.payload(includingBookmarks:operations.contains{[.addBookmark,.renameBookmark,.removeBookmark].contains($0.action)})]))
             guard let object = result.object, object.keys.contains("version") else { throw NoiseError.invalidResponse }
             if let snapshot = object["snapshot"] {
                 guard snapshot.object != nil else { throw NoiseError.invalidResponse }
                 remote = VersionedLibrary(snapshot: LibrarySnapshot(raw: snapshot), version: result["version"].string)
                 continue
+            }
+            if operations.contains(where:{[.addBookmark,.renameBookmark,.removeBookmark].contains($0.action)}) {
+                // A deployment without the PWA bookmark migration can accept
+                // the old CAS shape while ignoring the optional bookmark field.
+                // Do not acknowledge the durable journal in that situation.
+                let verified=try await readLibrary()
+                guard generation==epoch,session?.user.id==uid else{throw NoiseError.changedAccount}
+                guard verified.snapshot.raw["bookmarks"].array != nil else{throw NoiseError.invalidConfiguration("El servidor no confirmó los marcadores. Se conservan sin sincronizar.")}
+                if verified.version==result["version"].string,verified.snapshot.bookmarks != merged.bookmarks.filter({!$0.track.hasPrefix("local-")}) {throw NoiseError.conflict}
+                return verified.snapshot
             }
             return merged
         }

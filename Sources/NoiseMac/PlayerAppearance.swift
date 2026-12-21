@@ -12,13 +12,20 @@ struct PlayerAppearance:View {
     @AppStorage("liquidGlass") private var level=0.0
     @AppStorage("liquidGlassBlur") private var blur=30.0
     @AppStorage("dynamicPlayerColor") private var dynamic=false
+    var section="Reproducción"
     @State private var expanded=false
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    @AppStorage("noiseDisableWaves") private var disableWaves=false
     var body:some View{
         VStack(alignment:.leading,spacing:14){
-            Toggle("Color del reproductor según la portada",isOn:$dynamic)
-            Toggle("Reloj de 24 horas en modo carro",isOn:$clock24)
-            HStack{Text("Animación de portada");Spacer();Text("\(Int(duration)) ms").monospacedDigit()}
-            Slider(value:$duration,in:480...2000,step:20)
+            if section=="Animaciones"{
+                Toggle("Reducir animaciones generales",isOn:$disableMotion)
+                Toggle("Desactivar ondas de audio",isOn:$disableWaves)
+                HStack{Text("Animación de portada");Spacer();Text("\(Int(duration)) ms").monospacedDigit()}
+                Slider(value:$duration,in:360...2000,step:20)
+            }else{
+                Toggle("Color del reproductor según la portada",isOn:$dynamic)
+                Toggle("Reloj de 24 horas en modo carro",isOn:$clock24)
             DisclosureGroup(isExpanded:$expanded){
                 VStack(alignment:.leading,spacing:10){
                     Toggle("Activar en el reproductor",isOn:$glass)
@@ -31,6 +38,7 @@ struct PlayerAppearance:View {
                 }.padding(.top,8)
             }label:{
                 HStack{Text("Liquid Glass").font(.headline);Text("BETA").font(.caption2.bold()).padding(.horizontal,6).padding(.vertical,2).background(Color.accentColor.opacity(0.2),in:Capsule())}
+            }
             }
         }
     }
@@ -45,11 +53,11 @@ struct PlayerGlass:ViewModifier {
     func body(content:Content)->some View {
         let glass=enabled && level>0
         let shape=RoundedRectangle(cornerRadius:22,style:.continuous)
-        content.padding(glass || moments ? 14:0)
+        content.padding(14)
             .background{
-                if glass || moments {
-                    if reduce {shape.fill(.black.opacity(0.94))}
-                    else if glass {
+                if reduce {shape.fill(.black.opacity(0.94))}
+                else if glass || moments {
+                    if glass {
                         #if compiler(>=6.2)
                         if #available(macOS 26.0, *) {
                             Color.clear.glassEffect(.regular,in:shape).opacity(blur/100)
@@ -61,7 +69,15 @@ struct PlayerGlass:ViewModifier {
                         #endif
                         shape.fill(.white.opacity(level/950))
                         shape.strokeBorder(LinearGradient(colors:[.white.opacity(level/180),.white.opacity(0.03),.white.opacity(level/300)],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:1)
-                    }else{shape.fill(.ultraThinMaterial)}
+                    }else{
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(.black.opacity(0.18))
+                        shape.strokeBorder(.white.opacity(0.16),lineWidth:1)
+                    }
+                }else{
+                    shape.fill(.ultraThinMaterial).opacity(0.48)
+                    shape.fill(.black.opacity(0.16))
+                    shape.strokeBorder(.white.opacity(0.10),lineWidth:1)
                 }
             }
     }
@@ -91,6 +107,7 @@ struct TransportCover:View {
     var motion=false
     @AppStorage("coverDuration") private var duration=800.0
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
     var body:some View{
         ZStack {
             if !reduce, let blend = player.coverBlend, player.queue.indices.contains(blend.index) {
@@ -114,9 +131,9 @@ struct TransportCover:View {
                 else {SongArt(model:model,track:track,radius:radius)}
             }
             .id(track?.id)
-            .transition(reduce ? .identity:.asymmetric(insertion:.modifier(active:CoverTurn(angle:78),identity:CoverTurn(angle:0)),removal:.modifier(active:CoverTurn(angle:-78),identity:CoverTurn(angle:0))))
+            .transition(reduce || disableMotion ? .identity:.asymmetric(insertion:.modifier(active:CoverTurn(angle:78),identity:CoverTurn(angle:0)),removal:.modifier(active:CoverTurn(angle:-78),identity:CoverTurn(angle:0))))
         }
-        .animation(reduce ? nil:.easeInOut(duration:min(2,max(0.48,duration/1000))),value:track?.id)
+        .animation(reduce || disableMotion ? nil:.easeInOut(duration:min(2,max(0.36,duration/1000))),value:track?.id)
     }
 }
 private struct CoverTurn:ViewModifier {

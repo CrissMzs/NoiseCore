@@ -7,6 +7,7 @@ struct PlayerTransport: View {
     @ObservedObject var player: NativePlayer
     var accent: Color
     var large = false
+    var onAccent:Color = .white
     var expandAction:(()->Void)? = nil
     var body: some View {
         HStack(spacing: large ? 12 : 3) {
@@ -15,8 +16,8 @@ struct PlayerTransport: View {
             Button { player.toggle() } label: {
                 ZStack {
                     Circle().fill(accent)
-                    if player.loading { ProgressView().controlSize(.small).tint(.white) }
-                    else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: large ? 24 : 16, weight: .semibold)).foregroundStyle(.white) }
+                    if player.loading { ProgressView().controlSize(.small).tint(onAccent) }
+                    else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: large ? 24 : 16, weight: .semibold)).foregroundStyle(onAccent) }
                 }.frame(width: large ? 56 : 34, height: large ? 56 : 34)
             }.buttonStyle(.plain).help(player.playing ? "Pausar" : "Reproducir")
             IconButton(symbol: "forward.end.fill", label: "Siguiente", color: .primary, size: large ? 24 : 17) { player.next() }
@@ -60,6 +61,20 @@ struct PlayerTimeline: View {
             }).tint(accent).disabled(player.track == nil || player.duration <= 0)
             if !compact {Text(durationLabel(player.duration)).frame(width:39,alignment:.leading)}
         }.font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
+        if !compact,let id=player.track?.id,player.duration>0 {
+            let bookmarks=model.bookmarks.filter{$0.track==id && $0.time<player.duration}
+            if !bookmarks.isEmpty {
+                GeometryReader {geo in
+                    ZStack(alignment:.leading){
+                        ForEach(bookmarks){bookmark in
+                            Button{player.seek(bookmark.time)}label:{Capsule().fill(accent.opacity(0.92)).frame(width:3,height:9).padding(.horizontal,4)}
+                                .buttonStyle(.plain).help((bookmark.label.isEmpty ? "Marcador":bookmark.label)+" · "+durationLabel(bookmark.time))
+                                .position(x:max(5,min(geo.size.width-5,geo.size.width*bookmark.time/player.duration)),y:5)
+                        }
+                    }
+                }.padding(.horizontal,47).frame(height:10)
+            }
+        }
         }
         .overlay(alignment:.top){
             if dragging {
@@ -84,7 +99,7 @@ struct DesktopPlayerBar: View {
     @State private var volumePopover=false
     var body:some View{
         HStack(spacing:12){
-            PlayerTransport(player:player,accent:colors.accent,expandAction:{model.openExpandedPlayer()})
+            PlayerTransport(player:player,accent:colors.accent,onAccent:accentInk(colors.accent),expandAction:{model.openExpandedPlayer()})
                 .fixedSize(horizontal:true,vertical:false)
             HStack(spacing:9){
                 // The artwork is deliberately not an expansion target.
@@ -154,20 +169,23 @@ struct FullPlayer: View {
     @State private var showCredits=false
     @State private var backgroundArt:NSImage?
     @State private var extracted:Color?
+    @State private var artTones:[UInt32]=[]
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    @AppStorage("noiseDisableWaves") private var disableWaves=false
     @AppStorage("clock24") private var clock24=true
     @AppStorage("dynamicPlayerColor") private var dynamic=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var colors:NoiseColors{
-        var value=NoiseColors(model:model,scheme:scheme)
-        value.dark=true
+        var value=NoiseColors(model:model,scheme:scheme,forceDark:true)
         if let p=model.appearance(dark:true){value.accent=Color(hex:p.accent)}
         if dynamic,let extracted{value.accent=extracted}
         return value
     }
     var body:some View{
         GeometryReader{g in
-            let panelWidth=max(220,min(460,g.size.width*(showLyrics ? 0.43:0.62)-38))
-            let coverSize=max(112,min(panelWidth-28,g.size.height-316))
+            let panelWidth=max(220,min(460,g.size.width*(showLyrics ? 0.43:0.62)-53))
+            let extra:CGFloat=(player.momentsMode ? 48:0)+(model.share.party != nil && !carMode ? 50:0)
+            let coverSize=max(90,min(panelWidth-25,g.size.height-320-extra))
             VStack(spacing:8){
                 HStack{
                     IconButton(symbol:"arrow.down.right.and.arrow.up.left",label:"Cerrar pantalla completa",color:.white,size:20){model.closeExpandedPlayer()}
@@ -178,7 +196,7 @@ struct FullPlayer: View {
                             let c=Calendar.current.dateComponents([.hour,.minute],from:context.date)
                             Text(clock24 ? String(format:"%02d:%02d",c.hour ?? 0,c.minute ?? 0):String(format:"%d:%02d %@",((c.hour ?? 0)+11)%12+1,c.minute ?? 0,(c.hour ?? 0)<12 ? "AM":"PM")).font(.title2.monospacedDigit().bold())
                         }
-                    }else if model.share.active{Text(model.share.party == nil ? "Nøise Share":"Nøise Party").font(.headline)}else{NoiseMark().frame(width:25,height:24).foregroundStyle(.white.opacity(0.75))}
+                    }else if model.share.active{Text(model.share.party == nil ? "Nøise Share":"Nøise Party").font(.headline)}else{ExpandedSessionTitle(model:model,player:player,accent:colors.accent)}
                     Spacer()
                     if model.account != nil{ShareControlButton(model:model,share:model.share,color:.white)}
                     IconButton(symbol:"car",label:carMode ? "Salir de modo carro":"Modo carro",color:carMode ? colors.accent:.white,size:19){carMode.toggle();if carMode{showLyrics=true}}
@@ -193,6 +211,17 @@ struct FullPlayer: View {
                         TransportCover(model:model,player:player,radius:18,motion:true)
                             .frame(width:coverSize,height:coverSize).frame(maxWidth:.infinity)
                             .shadow(color:.black.opacity(0.25),radius:22,y:12)
+                            .background {
+                                if player.flowMode || player.djMode {
+                                    ModeCoverAura(player:player,first:artTones.first.map{Color(hex:$0)} ?? colors.accent,second:artTones.dropFirst().first.map{Color(hex:$0)} ?? colors.accent,active:!disableWaves && !disableMotion && !reduceMotion)
+                                        .frame(width:coverSize+54,height:coverSize+54)
+                                }
+                            }
+                            .overlay(alignment:.bottomLeading) {
+                                if player.audioPreferences.equalizer.enabled{
+                                    Text("Nøise EQ").font(.caption2.bold()).padding(7).background(.ultraThinMaterial,in:Capsule()).padding(8)
+                                }
+                            }
                             .overlay(alignment:.bottomTrailing) {
                                 KaraokeButton(model:model,player:player,service:model.karaoke).padding(8)
                             }
@@ -210,12 +239,14 @@ struct FullPlayer: View {
                             Spacer(minLength:0)
                             if let song=player.track {
                                 IconButton(symbol:"globe.americas",label:"Nøise Connections",color:.white,size:18){model.closeExpandedPlayer();model.navigate(.connections)}
+                                IconButton(symbol:"bookmark",label:"Marcadores musicales",color:.white,size:18){model.openBookmarks(song)}
                                 if model.account != nil,!song.isLocal{DownloadStatusButton(model:model,track:song)}
                                 QuickLibraryButton(model:model,song:song,accent:colors.accent,inactive:.white,size:20)
                                 Menu{
                                     Button("Ver álbum"){model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}
                                     Button("Ver artista"){model.closeExpandedPlayer();model.navigate(.artist(song.artist.folded))}
                                     Button("Ver cola"){model.closeExpandedPlayer();model.navigate(.queue)}
+                                    Button("Marcadores musicales"){model.openBookmarks(song)}
                                     Button("Song DNA") { showCredits=true }
                                     if model.account != nil,!song.isLocal{Button("Compartir canción"){model.shareSong(song)}}
                                 }label:{Image(systemName:"ellipsis.circle").font(.system(size:20))}
@@ -224,14 +255,14 @@ struct FullPlayer: View {
                             }
                         }
                         PlayerTimeline(model:model,player:player,accent:colors.accent)
-                        PlayerTransport(player:player,accent:colors.accent,large:true).frame(maxWidth:.infinity)
+                        PlayerTransport(player:player,accent:colors.accent,large:true,onAccent:accentInk(colors.accent)).frame(maxWidth:.infinity)
                         HStack(spacing:7){
                             Image(systemName:"speaker.fill").font(.caption2)
                             Slider(value:$player.volume,in:0...1).tint(.white.opacity(0.7))
                             Image(systemName:"speaker.wave.2.fill").font(.caption2)
                         }.foregroundStyle(.white.opacity(0.8))
                         if let error=player.error{Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)}
-                    }.modifier(PlayerGlass(moments:player.momentsMode)).frame(width:panelWidth)
+                    }.frame(width:panelWidth)
                     if showLyrics{
                         VStack(spacing:8){
                             LyricsPanel(model:model,player:player,colors:colors)
@@ -243,7 +274,10 @@ struct FullPlayer: View {
 
                     }
                     Spacer(minLength:0)
-                }.padding(.horizontal,showLyrics ? 30:12).padding(.bottom,19).frame(maxWidth:.infinity,maxHeight:.infinity)
+                }.modifier(PlayerGlass(moments:player.momentsMode))
+                    .padding(.horizontal,showLyrics ? 23: max(12,(g.size.width-panelWidth-60)/2))
+                    .padding(.top,player.momentsMode ? 24:0)
+                    .padding(.bottom,14).frame(maxWidth:.infinity,maxHeight:.infinity)
             }.padding(.top,9)
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
             .foregroundStyle(.white).environment(\.colorScheme,.dark)
@@ -254,30 +288,49 @@ struct FullPlayer: View {
                         if player.momentsMode{
                             TimelineView(.periodic(from:Date(),by:60)){context in
                                 let c=Calendar.current.dateComponents([.hour,.minute],from:context.date)
-                                MomentBackdrop(minute:(c.hour ?? 0)*60+(c.minute ?? 0),date:context.date)
+                                let minute=(c.hour ?? 0)*60+(c.minute ?? 0)
+                                MomentBackdrop(minute:minute,date:context.date)
+                                if !disableWaves && !disableMotion && !reduceMotion {
+                                    MomentAudioGlow(player:player,sky:MomentAtmosphere(minute:minute,date:context.date))
+                                }
                             }
                         }else if let backgroundArt{
                             Image(nsImage:backgroundArt).resizable().scaledToFill()
                                 .frame(width:g.size.width,height:g.size.height).clipped()
                                 .blur(radius:90).scaleEffect(1.36).opacity(colors.oled ? 0.40:0.82)
                         }
-                        if !player.momentsMode{LinearGradient(colors:[colors.accent.opacity(0.19),.black.opacity(0.72)],startPoint:.topLeading,endPoint:.bottomTrailing)}
+                        if !player.momentsMode{
+                            LinearGradient(colors:[colors.accent.opacity(0.14),.black.opacity(0.72)],startPoint:.topLeading,endPoint:.bottomTrailing)
+                            if player.flowMode || player.djMode {
+                                RadialGradient(colors:[artTones.first.map{Color(hex:$0).opacity(0.26)} ?? colors.accent.opacity(0.20),.clear],center:.leading,startRadius:0,endRadius:g.size.width*0.57)
+                                RadialGradient(colors:[artTones.dropFirst().first.map{Color(hex:$0).opacity(0.21)} ?? colors.accent.opacity(0.12),.clear],center:.trailing,startRadius:0,endRadius:g.size.width*0.47)
+                            }
+                        }
                     }.clipped()
                 }.allowsHitTesting(false)
             }
-            .task(id:player.track?.id){
+            .task(id:[player.track?.id ?? "",model.account?.id ?? "",String(model.isOffline),String(dynamic)].joined(separator:"|")){
                 model.loadLyrics(for:player.track)
                 if let song=player.track{
                     let art=await model.artwork(song)
                     guard !Task.isCancelled else{return}
-                    withAnimation(reduceMotion ? nil:.easeInOut(duration:0.35)){backgroundArt=art;extracted=nil}
-                    if dynamic,let cg=art?.cgImage(forProposedRect:nil,context:nil,hints:nil){
-                        let color=await ArtworkAccent.extract(cg)
-                        if !Task.isCancelled{withAnimation(reduceMotion ? nil:.easeOut(duration:0.25)){extracted=color}}
+                    withAnimation(reduceMotion || disableMotion ? nil:.easeInOut(duration:0.35)){backgroundArt=art;extracted=nil;artTones=[]}
+                    if let cg=art?.cgImage(forProposedRect:nil,context:nil,hints:nil){
+                        let tones=await CoverColors.dominant(cg)
+                        guard !Task.isCancelled else{return}
+                        withAnimation(reduceMotion || disableMotion ? nil:.easeOut(duration:0.25)){artTones=tones}
+                        if dynamic {
+                            let color=await ArtworkAccent.extract(cg)
+                            if !Task.isCancelled{withAnimation(reduceMotion || disableMotion ? nil:.easeOut(duration:0.25)){extracted=color}}
+                        }
                     }
-                }else{backgroundArt=nil}
+                }else{backgroundArt=nil;artTones=[]}
             }
+            .onAppear {player.useVisualMeter(visualMeterActive,owner:"expanded")}
+            .onDisappear {player.useVisualMeter(false,owner:"expanded")}
+            .onChange(of:visualMeterActive){_,value in player.useVisualMeter(value,owner:"expanded")}
     }
+    private var visualMeterActive:Bool{!disableWaves && !disableMotion && !reduceMotion && (player.flowMode || player.djMode || player.momentsMode)}
 }
 @MainActor
 struct LyricsPanel: View {

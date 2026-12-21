@@ -9,10 +9,11 @@ struct ConnectionsView:View{
     @State private var universe=false
     @State private var focus:Track?
     @State private var visibleLevel=0
-    @State private var floating=false
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    @AppStorage("noiseDisableWaves") private var disableWaves=false
     @AppStorage("connectionsMotion") private var motion=true
     @AppStorage("connectionsSpace") private var spacing=1.0
-    private var animate:Bool{motion && !reduceMotion}
+    private var animate:Bool{motion && !reduceMotion && !disableMotion}
     private var queryKey:String{
         let id=focus?.id ?? player.track?.id ?? ""
         return [id,String(universe),String(model.isOffline),model.graphVersion.uuidString].joined(separator:"|")
@@ -38,7 +39,8 @@ struct ConnectionsView:View{
                                 var line=Path();line.move(to:a)
                                 let mid=CGPoint(x:(a.x+b.x)/2+(b.y-a.y)*0.10,y:(a.y+b.y)/2-(b.x-a.x)*0.10)
                                 line.addQuadCurve(to:b,control:mid)
-                                context.stroke(line,with:.color(.white.opacity(node.level==1 ? 0.28:0.13)),lineWidth:node.level==1 ? 1.3:0.7)
+                                let opacity=[0.0,0.44,0.22,0.10][min(3,max(0,node.level))]
+                                context.stroke(line,with:.color(Color(hex:0xc3d9fb).opacity(opacity)),lineWidth:node.level==1 ? 1.25:0.8)
                             }
                         }.allowsHitTesting(false)
                         if let center=points[tree.rootID]{
@@ -54,8 +56,6 @@ struct ConnectionsView:View{
                                         planet(track:node.connection.track,label:node.connection.label,size:node.level==1 ? 59:node.level==2 ? 43:32,root:false,level:node.level)
                                     }
                                 }.buttonStyle(.plain)
-                                    .offset(y:animate && floating ? CGFloat(2+node.level):0)
-                                    .animation(animate ? .easeInOut(duration:2.0+Double(node.level)*0.35).repeatForever(autoreverses:true):nil,value:floating)
                                     .position(point)
                                     .transition(.opacity.combined(with:.scale(scale:0.82)))
                                     .accessibilityLabel(node.connection.label)
@@ -98,10 +98,11 @@ struct ConnectionsView:View{
                 }
             }.padding(16)
         }.foregroundStyle(.white).background(.black)
-            .onAppear { player.useVisualMeter(animate && !model.expandedPlayer) }
+            .onAppear { player.useVisualMeter(animate && !disableWaves && !model.expandedPlayer) }
             .onDisappear { player.useVisualMeter(false) }
-            .onChange(of:animate) { _,active in player.useVisualMeter(active && !model.expandedPlayer) }
-            .onChange(of:model.expandedPlayer) { _,expanded in player.useVisualMeter(animate && !expanded) }
+            .onChange(of:animate) { _,active in player.useVisualMeter(active && !disableWaves && !model.expandedPlayer) }
+            .onChange(of:model.expandedPlayer) { _,expanded in player.useVisualMeter(animate && !disableWaves && !expanded) }
+            .onChange(of:disableWaves) { _,value in player.useVisualMeter(animate && !value && !model.expandedPlayer) }
             .onChange(of:player.track?.id){_,_ in focus=nil}
             .onChange(of:model.isOffline){_,_ in focus=nil}
             .task(id:queryKey){
@@ -111,23 +112,24 @@ struct ConnectionsView:View{
                 let next=await model.connectionTree(anchor:track,universe:universe)
                 guard !Task.isCancelled else{return}
                 let levels=universe ? 3:2
+                tree=next;visibleLevel=animate ? 0:levels
                 withAnimation(animate ? .easeInOut(duration:0.5):nil){
-                    tree=next;visibleLevel=animate ? 1:levels;pan = .zero
+                    pan = .zero
                     let outer=next?.nodes.filter{$0.level==levels}.count ?? 0
                     zoom=universe ? max(0.08,min(1,13/CGFloat(max(1,outer)))):max(0.3,min(1,23/CGFloat(max(1,outer))))
                 }
                 if animate {
-                    for level in 2...levels {
-                        do{try await Task.sleep(for:.milliseconds(240))}catch{return}
-                        withAnimation(.easeOut(duration:0.52)){visibleLevel=level}
+                    for level in 1...levels {
+                        do{try await Task.sleep(for:.milliseconds(level==1 ? 220:360))}catch{return}
+                        withAnimation(.easeOut(duration:0.55)){visibleLevel=level}
                     }
                 }
-                loading=false;floating.toggle()
+                loading=false
             }
     }
     private var space:some View{
         ZStack{
-            LinearGradient(colors:[Color(red:0.025,green:0.04,blue:0.10),.black,Color(red:0.07,green:0.025,blue:0.12)],startPoint:.topLeading,endPoint:.bottomTrailing)
+            LinearGradient(colors:[Color(hex:0x09050e),.black,Color(hex:0x12081b)],startPoint:.topLeading,endPoint:.bottomTrailing)
             NebulaField()
             Canvas{context,size in
                 for i in 0..<230{
@@ -141,16 +143,26 @@ struct ConnectionsView:View{
     }
     private func positions(_ tree:ConnectionTree,size:CGSize)->[String:CGPoint]{
         let center=CGPoint(x:size.width/2,y:size.height/2),radius=max(80,min(size.width,size.height)*0.37)
+        let groups=Dictionary(grouping:tree.nodes,by:\.parent)
+        let counts=Dictionary(grouping:tree.nodes,by:\.level).mapValues(\.count)
         var result=[tree.rootID:center]
-        for level in 1...3{
-            let ring=tree.nodes.filter{$0.level==level}
-            for (index,node) in ring.enumerated(){
-                let angle=2*Double.pi*Double(index)/Double(max(1,ring.count))-Double.pi/2+(level==2 ? 0.2:0)
-                let base=radius*(level==1 ? 0.64:level==2 ? 1.25:2.1)
-                let distance=max(base,CGFloat(ring.count)*(level==1 ? 120:level==2 ? 95:65)/(2*CGFloat.pi))*CGFloat(spacing)
-                result[node.id]=CGPoint(x:center.x+CGFloat(cos(angle))*distance,y:center.y+CGFloat(sin(angle))*distance)
+        // Reserve a contiguous angular sector for each parent so descendants
+        // stay beside their real branch rather than crossing unrelated artists.
+        func layout(parent:String,start:Double,end:Double,level:Int){
+            guard level<=3,let children=groups[parent],!children.isEmpty else{return}
+            let sector=(end-start)/Double(children.count)
+            let count=counts[level] ?? 0
+            let base=radius*(level==1 ? 0.64:level==2 ? 1.31:2.18)
+            let separation:CGFloat=level==1 ? 105:level==2 ? 74:51
+            let distance=max(base,CGFloat(count)*separation/(2*CGFloat.pi))*CGFloat(spacing)
+            for (index,node) in children.enumerated(){
+                let left=start+Double(index)*sector,right=left+sector,angle=(left+right)/2
+                result[node.id]=CGPoint(x:center.x+cos(angle)*distance,y:center.y+sin(angle)*distance)
+                layout(parent:node.id,start:left,end:right,level:level+1)
             }
-        };return result
+        }
+        layout(parent:tree.rootID,start:-Double.pi/2,end:3*Double.pi/2,level:1)
+        return result
     }
     private func isVisible(_ point:CGPoint,size:CGSize)->Bool {
         let center=CGPoint(x:size.width/2,y:size.height/2)
@@ -161,13 +173,13 @@ struct ConnectionsView:View{
         VStack(spacing:4){
             ZStack{
                 if root{
-                    AudioOrbit(player:player,animate:animate && !model.expandedPlayer)
+                    AudioOrbit(player:player,animate:animate && !disableWaves && !model.expandedPlayer)
                         .frame(width:size+40,height:size+40).allowsHitTesting(false)
                 }
                 ArtistPortrait(model:model,name:label,fallback:track,radius:size/2).frame(width:size,height:size)
                     .clipShape(Circle()).overlay(Circle().stroke(.white.opacity(0.18),lineWidth:1))
                     .shadow(color:root ? .cyan.opacity(0.35):.white.opacity(0.14),radius:root ? 17:7)
-                    .opacity(root ? 1 : level==1 ? 0.94 : level==2 ? 0.76 : 0.58)
+                    .opacity(root ? 1 : level==1 ? 0.90 : level==2 ? 0.50 : 0.20)
             }
             Text(label).font(.system(size:root ? 14:level==1 ? 11:9,weight:root ? .bold:.medium))
                 .foregroundStyle(.white.opacity(level>=2 ? 0.65:0.95)).lineLimit(1).frame(maxWidth:root ? 150:100)

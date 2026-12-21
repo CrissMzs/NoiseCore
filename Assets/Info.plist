@@ -5,12 +5,14 @@
   <key>CFBundleExecutable</key><string>NoiseMac</string>
   <key>CFBundleIdentifier</key><string>com.crissmzs.noisecore</string>
   <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>com.crissmzs.noisecore</string></array></dict></array>
+  <key>CFBundleDevelopmentRegion</key><string>es</string>
+  <key>CFBundleLocalizations</key><array><string>es</string><string>en</string></array>
   <key>CFBundleName</key><string>Nøise</string>
   <key>CFBundleDisplayName</key><string>Nøise</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleShortVersionString</key><string>0.64.1</string>
-  <key>CFBundleVersion</key><string>71</string>
+  <key>CFBundleShortVersionString</key><string>0.65.0</string>
+  <key>CFBundleVersion</key><string>72</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>

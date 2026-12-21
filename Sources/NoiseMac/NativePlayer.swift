@@ -134,7 +134,11 @@ final class NativePlayer: ObservableObject {
     private var lastSnapshot = Date.distantPast
     private let player = AVPlayer()
     private let pcm=LocalPCMTransport()
-    func useVisualMeter(_ active:Bool) { pcm.setVisualMeter(active) }
+    private var visualOwners=Set<String>()
+    func useVisualMeter(_ active:Bool,owner:String="connections") {
+        if active{visualOwners.insert(owner)}else{visualOwners.remove(owner)}
+        pcm.setVisualMeter(!visualOwners.isEmpty)
+    }
     var visualAmplitude:Double { playing && usingPCM ? pcm.visualAmplitude : 0 }
     var vocals: ((URL)->(URL,Double)?)? { didSet { pcm.vocals = vocals } }
     private var audibleSegment:UUID?

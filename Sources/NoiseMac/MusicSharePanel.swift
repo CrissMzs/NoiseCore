@@ -18,6 +18,8 @@ struct MusicSharePanel:View{
     @State private var busy=false
     @State private var error=""
     @State private var copied=false
+    @AppStorage("noiseReferenceBase") private var referenceBase="https://crissmzs.github.io/sonora/"
+    private var incoming:MusicReference?{URL(string:referenceBase).flatMap{MusicReference(input,base:$0)}}
     var body:some View{
         VStack(alignment:.leading,spacing:16){
             HStack{Text(title).font(.title2.bold());Spacer();IconButton(symbol:"xmark",label:"Cerrar"){dismiss()}}
@@ -34,8 +36,8 @@ struct MusicSharePanel:View{
                 if !code.isEmpty{output(code);ShareLink(item:code)}
                 else{Button("Generar código"){run{code=try await model.playlistCode(list)}}.buttonStyle(.borderedProminent).disabled(busy)}
             case .resolve,.fromChat:
-                TextField("Código SNR-XXXX-XXXX-XXXX-XXXX",text:$input).textFieldStyle(.roundedBorder)
-                Button("Abrir playlist"){run{playlist=try await model.sharedPlaylist(input)}}.buttonStyle(.borderedProminent).disabled(busy || PlaylistShareCode.normalize(input)==nil)
+                TextField("Código o enlace Nøise",text:$input).textFieldStyle(.roundedBorder)
+                Button("Abrir referencia"){openReference()}.buttonStyle(.borderedProminent).disabled(busy || incoming==nil)
                 if let playlist{
                     Text(playlist.name).font(.title3.bold())
                     if let name=playlist.owner{
@@ -57,6 +59,19 @@ struct MusicSharePanel:View{
         }.padding(24).frame(width:450).task{
             if case .fromChat(let code)=target{input=code;run{playlist=try await model.sharedPlaylist(code)}}
             await model.refreshLinked()
+        }
+    }
+    private func openReference(){
+        guard let incoming else{return}
+        switch incoming.reference {
+        case .playlist(let code):run{playlist=try await model.sharedPlaylist(code)}
+        case .profile(let id):
+            guard model.account != nil,!model.isOffline else{error="Inicia sesión y conéctate para abrir este perfil.";return}
+            dismiss();model.navigate(.person(id))
+        case .song(let id):
+            guard let song=model.track(id),!song.isLocal,song.visible != false else {error="Canción no disponible en tu biblioteca.";return}
+            guard !model.share.active else{error="Finaliza Nøise Share antes de abrir una canción.";return}
+            dismiss();model.playBookmark(MusicBookmark(track:id,time:incoming.position ?? 0))
         }
     }
     private var title:String{switch target{case .song:"Compartir canción";case .playlist:"Compartir playlist";case .resolve,.fromChat:"Abrir código Nøise"}}

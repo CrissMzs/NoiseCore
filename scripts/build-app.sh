@@ -34,6 +34,7 @@ python3 -c 'import sys,ctypes; assert ctypes.CDLL(sys.argv[1]).OrtGetApiBase' "$
 cp "$bin/NoiseMac" "$app/Contents/MacOS/NoiseMac"
 lipo "$app/Contents/MacOS/NoiseMac" -verify_arch arm64
 cp Assets/Info.plist "$app/Contents/Info.plist"
+cp -R Assets/Localizations/*.lproj "$app/Contents/Resources/"
 iconset="$(mktemp -d)/Noise.iconset"
 mkdir -p "$iconset"
 for size in 16 32 128 256 512; do

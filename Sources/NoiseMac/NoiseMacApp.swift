@@ -6,12 +6,14 @@ import NoiseCore
 @MainActor
 struct NoiseMacApp: App {
     @StateObject private var model = AppModel()
+    @AppStorage("noiseLanguage") private var language="es"
     var body: some Scene {
         WindowGroup("Nøise") {
             MainView(model: model)
                 .frame(minWidth: 820, minHeight: 530)
                 .preferredColorScheme(model.theme == .light ? .light : model.theme == .system ? nil : .dark)
                 .tint(model.color)
+                .environment(\.locale,Locale(identifier:language=="en" ? "en":"es"))
                 .task { await model.startup() }
                 .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in model.share.rememberAbandon();model.flushListening()}
         }

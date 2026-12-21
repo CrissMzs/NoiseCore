@@ -69,7 +69,9 @@ struct BlendArtwork:View {
     let peer:String
     let tracks:[String]
     let ready:Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     @State private var merged=false
     @State private var reveal=false
     var body:some View {
