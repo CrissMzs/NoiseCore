@@ -277,6 +277,15 @@ final class AppModel: ObservableObject {
     @Published private(set) var downloadProgress:[String:Double]=[:]
     @Published private(set) var offlinePrefs=OfflinePreferences()
     private let networkMonitor=NWPathMonitor()
+    private let pressure=DispatchSource.makeMemoryPressureSource(eventMask:[.normal,.warning,.critical],queue:.main)
+    private var resourceChanges:AnyCancellable?
+    @Published private var constrainedMemory=false
+    var downloadLimit:Int {
+        let process=ProcessInfo.processInfo
+        return offlinePrefs.capacity(memoryPressure:constrainedMemory,
+            thermalPressure:process.thermalState == .serious || process.thermalState == .critical,
+            lowPower:process.isLowPowerModeEnabled)
+    }
     @Published private var missingNetwork=false
     var isOffline:Bool{offlinePrefs.offlineOnly || missingNetwork}
     private func updateNetwork(_ missing:Bool){
@@ -409,6 +418,23 @@ final class AppModel: ObservableObject {
         store = OfflineStore(root: root.appendingPathComponent("guest"))
         theme = ThemeMode(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "light") ?? .light
         paletteID = UserDefaults.standard.string(forKey: "palette") ?? "lavender"
+        pressure.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.constrainedMemory = !self.pressure.data.contains(.normal)
+            if self.constrainedMemory {
+                self.imageMemory.removeAllObjects()
+                self.cancelStage()
+            }
+            self.pumpDownloads()
+        }
+        pressure.resume()
+        resourceChanges=NotificationCenter.default.publisher(for:ProcessInfo.thermalStateDidChangeNotification)
+            .merge(with:NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange))
+            .receive(on:DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+                self?.pumpDownloads()
+            }
         networkMonitor.pathUpdateHandler={ [weak self] path in
             let missing=path.status == .unsatisfied
             Task { @MainActor in self?.updateNetwork(missing) }
@@ -1490,7 +1516,7 @@ final class AppModel: ObservableObject {
         stageTask?.cancel();stageKey=nil
     }
     private func prepareNextAudio(){
-        guard account != nil,!isOffline,preview.item==nil,downloadTasks.isEmpty,let client,
+        guard account != nil,!isOffline,!constrainedMemory,preview.item==nil,downloadTasks.isEmpty,let client,
               let track=player.speculativeNext,track.localPath==nil,
               let source=offlinePrefs.streamQuality.source(for:track),
               permanentAudio(track)==nil,stagedAudio(track)==nil else{if stageTask != nil{cancelStage()};return}
@@ -1618,7 +1644,7 @@ final class AppModel: ObservableObject {
         if q != downloadQueue{_ = saveQueue(q)}
     }
     private func reconcileAutomatic(){
-        guard account != nil else{return}
+        guard account != nil, automaticDownloads.enabled || downloadQueue.jobs.contains(where:{$0.automatic==true}) else{return}
         var q=downloadQueue
         let queued=downloadQueue.jobs
         let removed=automaticDownloads.reconcile(queue:&q,wanted:automaticWanted,have:downloadIDs,quality:offlinePrefs.downloadQuality,
@@ -1677,7 +1703,7 @@ final class AppModel: ObservableObject {
         downloadWakeTask?.cancel();downloadWakeTask=nil
         reconcileAutomatic()
         guard account != nil,let client,!isOffline,!downloadQueue.paused else{return}
-        let capacity=offlinePrefs.concurrency-downloadTasks.count
+        let capacity=downloadLimit-downloadTasks.count
         guard capacity>0 else{return}
         var q=downloadQueue
         let jobs=q.begin(capacity:capacity,excluding:Set(downloadTasks.keys))
@@ -1686,7 +1712,7 @@ final class AppModel: ObservableObject {
             guard saveQueue(q)else{return}
             for job in jobs{startDownload(job,client:client)}
         }
-        if let retry=downloadQueue.jobs.filter({$0.phase == .pending && downloadTasks[$0.id]==nil}).compactMap(\.retryAt).min(),downloadTasks.count<offlinePrefs.concurrency{
+        if let retry=downloadQueue.jobs.filter({$0.phase == .pending && downloadTasks[$0.id]==nil}).compactMap(\.retryAt).min(),downloadTasks.count<downloadLimit{
             let delay=max(0.5,retry.timeIntervalSinceNow)
             downloadWakeTask=Task{[weak self] in
                 try? await Task.sleep(for:.seconds(delay));guard !Task.isCancelled else{return}
@@ -1710,7 +1736,7 @@ final class AppModel: ObservableObject {
                 _=try await currentStore.resumeDownload(job.track,url:url,source:job.source,progress:{[weak self] value in
                     Task{@MainActor in
                         guard let self,self.generation==epoch,self.downloadJob(id)?.phase == .active else{return}
-                        self.downloadProgress[id]=value
+                        if value>=1 || abs((self.downloadProgress[id] ?? -1)-value)>=0.01 { self.downloadProgress[id]=value }
                     }
                 })
                 guard generation==epoch else{return}
@@ -1719,9 +1745,16 @@ final class AppModel: ObservableObject {
                     return
                 }
                 var manifest=downloadManifest;manifest.removeAll{$0.id==id};manifest.append(job.track)
-                try currentStore.write(manifest,name:"download-manifest");downloadManifest=manifest;rebuildIndex()
+                try currentStore.write(manifest,name:"download-manifest")
+                downloadManifest=manifest
+                if byID[id] != nil {
+                    manifestByID[id]=job.track
+                    downloadIDs.insert(id)
+                    groupedSearchCache=[:];rankedSearchCache=[:];featuredSearchCache=[:]
+                    if graphCacheOffline==true { graphCache=nil;graphCacheOffline=nil }
+                } else { rebuildIndex() }
                 var updated=downloadQueue;updated.cancel(id);_ = saveQueue(updated)
-                if updated.jobs.isEmpty { inbox.notify(.downloads,"Descargas completadas.") }
+                if updated.jobs.isEmpty, !automaticDownloads.enabled || automaticWanted.allSatisfy({downloadIDs.contains($0.id)}) { inbox.notify(.downloads,"Descargas completadas.") }
                 if player.track?.id==id,player.loading{player.preferAvailableFile()}
                 // Cover caching is independent, never holds a queue slot.
                 Task{[weak self] in if let self,self.generation==epoch{_ = await self.artwork(job.track)}}

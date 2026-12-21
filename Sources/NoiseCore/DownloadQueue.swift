@@ -10,6 +10,12 @@ public struct OfflinePreferences:Codable,Equatable,Sendable {
     public var downloadQuality:AudioQuality = .standard
     public var streamQuality:AudioQuality = .high
     public var lowConsumption=true
+    public var adaptive:Bool?
+    public func capacity(memoryPressure:Bool,thermalPressure:Bool,lowPower:Bool) -> Int {
+        guard adaptive != false else { return concurrency }
+        if memoryPressure || thermalPressure { return 1 }
+        return lowPower ? min(concurrency,2) : concurrency
+    }
     public var offlineOnly=false
     public init(){}
     public var concurrency:Int{lowConsumption ? 2:3}

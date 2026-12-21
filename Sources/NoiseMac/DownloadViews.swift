@@ -103,7 +103,15 @@ struct OfflineSettingsPanel:View{
                 ForEach(AudioQuality.allCases){Text($0.label).tag($0)}
             }
             Toggle("Procesos de bajo consumo",isOn:binding(\.lowConsumption))
-            Text("Máximo de \(model.offlinePrefs.concurrency) descargas simultáneas. Los archivos locales siempre tienen prioridad.").font(.caption).foregroundStyle(.secondary)
+            Toggle("Ajuste inteligente",isOn:Binding(get:{model.offlinePrefs.adaptive != false},set:{ value in
+                var prefs=model.offlinePrefs
+                prefs.adaptive=value
+                model.setOfflinePreferences(prefs)
+            }))
+            if model.offlinePrefs.adaptive != false {
+                Text("Reduce las descargas nuevas si hay presión de memoria, exceso de temperatura o ahorro de energía.").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Máximo de \(model.downloadLimit) descargas simultáneas. Los archivos locales siempre tienen prioridad.").font(.caption).foregroundStyle(.secondary)
             Toggle("Modo sin conexión",isOn:binding(\.offlineOnly))
             Divider()
             if model.isOffline && !model.offlinePrefs.offlineOnly{Text("Sin red. La sincronización volverá automáticamente cuando haya conexión.").font(.caption).foregroundStyle(.secondary)}
