@@ -280,7 +280,7 @@ struct MainView: View {
                 ScrollView(.horizontal,showsIndicators:false){
                     HStack(alignment:.top,spacing:13){
                         ForEach(model.recentCards){card in
-                            CoverCard(model:model,song:card.track,title:card.title,subtitle:card.subtitle,personalCover:card.kind == .playlist ? model.playlist(String(card.id.dropFirst(9)))?.cover:nil){
+                            CoverCard(model:model,song:card.track,title:card.title,subtitle:card.subtitle,personalCover:card.kind == .playlist ? model.playlist(String(card.id.dropFirst(9)))?.cover:nil,collection:card.kind == .playlist ? model.playlist(String(card.id.dropFirst(9))).map{model.items($0)}:nil){
                                 switch card.kind{
                                 case .song:model.play(card.track,in:[card.track])
                                 case .album:model.navigate(.album(String(card.id.dropFirst(6))))
@@ -309,7 +309,7 @@ struct MainView: View {
     private func playlistCards(_ rows: [Playlist]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 13) {
-                ForEach(rows) { p in CoverCard(model: model, song: model.items(p).first, title: p.name, subtitle: "\(p.trackIDs.count) canciones",personalCover:p.cover) { model.navigate(.playlist(p.id)) } }
+                ForEach(rows) { p in CoverCard(model: model, song: model.items(p).first, title: p.name, subtitle: "\(p.trackIDs.count) canciones",personalCover:p.cover,collection:model.items(p)) { model.navigate(.playlist(p.id)) } }
             }
         }
     }
@@ -394,7 +394,7 @@ struct MainView: View {
                     HStack {
                         Button { model.navigate(.playlist(playlist.id)) } label: {
                             HStack(spacing: 12) {
-                                SongArt(model: model, track: model.items(playlist).first,personalCover:playlist.cover).frame(width: 52)
+                                CollectionCover(model:model,tracks:model.items(playlist),cover:playlist.cover).frame(width: 52)
                                 VStack(alignment: .leading, spacing: 4) { Text(playlist.name).font(.headline); Text("\(playlist.trackIDs.count) canciones").font(.caption).foregroundStyle(colors.muted) }
                                 Spacer()
                             }.contentShape(Rectangle())
@@ -433,7 +433,7 @@ struct MainView: View {
                 Text("Los audios se leen directamente desde tu carpeta. No se suben ni se copian.").foregroundStyle(colors.muted)
                 HStack {
                     Button(model.folderName.isEmpty ? "Elegir carpeta" : "Cambiar carpeta") { model.chooseFolder() }.buttonStyle(.borderedProminent)
-                    if !model.folderName.isEmpty { Button("Desvincular") { model.clearFolder() }.buttonStyle(.bordered) }
+                    if !model.folderName.isEmpty { Button("Actualizar"){model.rescanFolder()}.disabled(model.scanningFolder); Button("Desvincular") { model.clearFolder() }.buttonStyle(.bordered) }
                     if model.scanningFolder { ProgressView().controlSize(.small) }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(22).background(colors.panel, in: RoundedRectangle(cornerRadius: 16))
@@ -444,7 +444,7 @@ struct MainView: View {
         HStack(alignment: .bottom, spacing: 24) {
             if let artistName{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:17,profile:true).frame(width:180,height:180)}
             else if animated{MotionCover(model:model,track:rows.first,radius:17,visible:!model.expandedPlayer).frame(width:180,height:180)}
-            else{SongArt(model:model,track:rows.first,radius:17,personalCover:personalCover).frame(width:180,height:180)}
+            else{CollectionCover(model:model,tracks:rows,cover:personalCover,radius:17).frame(width:180,height:180)}
             VStack(alignment: .leading, spacing: 9) {
                 heading(title, subtitle)
                 Text("\(rows.count) canciones · " + durationLabel(rows.reduce(0) { $0 + $1.duration })).foregroundStyle(colors.muted)

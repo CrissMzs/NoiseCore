@@ -46,7 +46,7 @@ struct MusicSharePanel:View{
                         Button(model.isLinked(playlist) ? "Quitar de biblioteca":"Guardar en biblioteca"){run{try await model.followPlaylist(playlist)}}.disabled(busy || model.linkedBusy)
                     }
                     let rows=playlist.trackIDs.compactMap{model.track($0)}.filter{!$0.isLocal && $0.visible != false}
-                    SongArt(model:model,track:rows.first,personalCover:playlist.cover).frame(width:108)
+                    CollectionCover(model:model,tracks:rows,cover:playlist.cover).frame(width:108)
                     Text("\(rows.count) de \(playlist.trackIDs.count) canciones disponibles").font(.caption)
                     if !rows.isEmpty{Button{model.playShared(playlist);dismiss()}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent)}
                     ScrollView{VStack(alignment:.leading){ForEach(rows){song in HStack{SongArt(model:model,track:song).frame(width:38);Text(song.title);Spacer();Text(song.artistLabel).foregroundStyle(.secondary)}.font(.callout)}}}.frame(maxHeight:250)

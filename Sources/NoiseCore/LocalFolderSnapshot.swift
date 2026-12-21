@@ -13,7 +13,7 @@ public struct LocalFolderSnapshot: Codable, Sendable {
         let directory = URL(fileURLWithPath: path).standardizedFileURL.path
         let prefix = directory.hasSuffix("/") ? directory : directory + "/"
         return tracks.filter { track in
-            guard let localPath = track.localPath else { return false }
+            guard !Task.isCancelled, let localPath = track.localPath else { return false }
             let url = URL(fileURLWithPath: localPath).standardizedFileURL
             guard url.path.hasPrefix(prefix),
                   let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),

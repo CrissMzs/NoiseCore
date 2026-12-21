@@ -640,9 +640,21 @@ final class AppModel: ObservableObject {
                 downloadQueue.removeCompleted(store.downloadedIDs(downloadManifest))
                 try store.write(downloadQueue,name:"download-queue")
             }
+            if account == nil {offlinePrefs=(try? store.read(OfflinePreferences.self,name:"offline-preferences")) ?? OfflinePreferences()}
             if account == nil,let saved=try? store.read(LocalFolderSnapshot.self,name:"local-folder") {
                 folderName=URL(fileURLWithPath:saved.path).lastPathComponent
-                local=saved.availableTracks()
+                let epoch=generation
+                folderTask?.cancel()
+                scanningFolder=true
+                folderTask=Task { [weak self] in
+                    let job=Task.detached(priority:.userInitiated){saved.availableTracks()}
+                    let tracks=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
+                    guard let self,!Task.isCancelled,self.generation==epoch,self.account==nil else{return}
+                    self.local=tracks;self.rebuildIndex();self.scanningFolder=false
+                    if self.player.track==nil,let snapshot=try? self.store.read(PlaybackSnapshot.self,name:"playback"){
+                        self.restorePlayback(snapshot)
+                    }
+                }
             }
             lyricPrefs=try store.read(LyricPreferences.self,name:"lyric-preferences") ?? LyricPreferences()
             djPreferences=try store.read(DJPreferences.self,name:"dj-preferences") ?? DJPreferences()
@@ -987,11 +999,23 @@ final class AppModel: ObservableObject {
     }
     func chooseFolder() {
         guard account == nil, let folder = LocalMusic.chooseFolder() else { return }
+        scanFolder(folder)
+    }
+    func rescanFolder(){
+        guard account==nil,let saved=try? store.read(LocalFolderSnapshot.self,name:"local-folder") else{return}
+        let folder=URL(fileURLWithPath:saved.path)
+        guard FileManager.default.isReadableFile(atPath:folder.path) else{notification="La carpeta no está disponible. Conecta el disco o vuelve a elegirla.";return}
+        scanFolder(folder)
+    }
+    private func scanFolder(_ folder:URL){
         let epoch = generation, currentStore=store
         folderTask?.cancel(); scanningFolder = true
         folderTask = Task { [weak self] in
             let result = await LocalMusic.scan(folder,store:currentStore)
             guard let self, generation == epoch, !Task.isCancelled, account == nil else { return }
+            guard FileManager.default.isReadableFile(atPath:folder.path) else{
+                scanningFolder=false;notification="Se perdió el acceso a la carpeta. Se conserva la biblioteca anterior.";return
+            }
             do{
                 try currentStore.write(LocalFolderSnapshot(path:folder.path,tracks:result),name:"local-folder")
             }catch{

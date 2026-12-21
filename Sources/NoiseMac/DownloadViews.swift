@@ -105,6 +105,8 @@ struct OfflineSettingsPanel:View{
             Toggle("Procesos de bajo consumo",isOn:binding(\.lowConsumption))
             Text("Máximo de \(model.offlinePrefs.concurrency) descargas simultáneas. Los archivos locales siempre tienen prioridad.").font(.caption).foregroundStyle(.secondary)
             Toggle("Modo sin conexión",isOn:binding(\.offlineOnly))
+            Divider()
+            StorageUsageView(model:model)
         }
     }
     private func binding<Value>(_ key:WritableKeyPath<OfflinePreferences,Value>)->Binding<Value>{

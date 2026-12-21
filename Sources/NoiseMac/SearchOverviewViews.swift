@@ -102,7 +102,7 @@ struct SearchResultsPage:View{
             else{
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:14)],alignment:.leading,spacing:18){
                     ForEach(Array(playlists.prefix(limit))){p in
-                        CoverCard(model:model,song:model.items(p).first,title:p.name,subtitle:"\(p.trackIDs.count) canciones",personalCover:p.cover){model.navigate(.playlist(p.id))}
+                        CoverCard(model:model,song:model.items(p).first,title:p.name,subtitle:"\(p.trackIDs.count) canciones",personalCover:p.cover,collection:model.items(p)){model.navigate(.playlist(p.id))}
                     }
                 }
             }

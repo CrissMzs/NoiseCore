@@ -24,9 +24,7 @@ struct BlendPanel: View {
     @ObservedObject var conversation: Conversation
     let peerName: String
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var consent: BlendAction?
-    @State private var animate = false
     var body: some View {
         VStack(spacing:20) {
             HStack {
@@ -34,15 +32,7 @@ struct BlendPanel: View {
                 Spacer()
                 Button{dismiss()} label:{Image(systemName:"xmark.circle.fill").font(.title2)}.buttonStyle(.plain)
             }
-            ZStack {
-                Circle().fill(model.color.gradient).frame(width:112,height:112)
-                    .offset(x:animate ? -25 : -58)
-                Circle().fill(Color.indigo.gradient).frame(width:112,height:112)
-                    .offset(x:animate ? 25 : 58).blendMode(.screen)
-                Image(systemName:"waveform").font(.system(size:35,weight:.medium)).foregroundStyle(.white.opacity(0.9))
-            }.frame(height:150)
-                .animation(reduceMotion ? nil : .easeInOut(duration:1.3),value:animate)
-                .onAppear{animate=true}
+            BlendArtwork(model:model,peer:conversation.peer,tracks:conversation.blendState?.tracks ?? [],ready:conversation.blendState?.status == .ready)
             if let state=conversation.blendState {
                 switch state.status {
                 case .new,.cancelled,.rejected:

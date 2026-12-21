@@ -37,7 +37,7 @@ struct PublicProfileView:View{
                 }
                 if let profile{
                     if let list=profile.detail{
-                        SongArt(model:model,track:list.trackIDs.compactMap{model.track($0)}.first,personalCover:list.cover).frame(width:144)
+                        CollectionCover(model:model,tracks:list.trackIDs.compactMap{model.track($0)},cover:list.cover).frame(width:144)
                         Text(list.name).font(.title.bold())
                         Button(profile.person.name){model.navigate(.person(owner))}.buttonStyle(.plain)
                         let tracks=list.trackIDs.compactMap{model.track($0)}.filter{!$0.isLocal && $0.visible != false}

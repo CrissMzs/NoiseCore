@@ -251,11 +251,12 @@ struct CoverCard: View {
     var title: String
     var subtitle: String
     var personalCover:String?=nil
+    var collection:[Track]?=nil
     var action: () -> Void
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 7) {
-                SongArt(model: model, track: song, radius: 13,personalCover:personalCover)
+                if let collection{CollectionCover(model:model,tracks:collection,cover:personalCover,radius:13)}else{SongArt(model: model, track: song, radius: 13,personalCover:personalCover)}
                 Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }.frame(width: 140, alignment: .leading).contentShape(Rectangle())

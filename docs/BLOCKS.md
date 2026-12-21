@@ -79,3 +79,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.36.0: carpeta local persistente con índice y portadas, control de sincronización en offline explícito, indicador Nøise activo y refinamiento de animaciones de navegación y portadas. QA de hardware pendiente.
 
 - 0.37.0 · Forma de onda local, letra al arrastrar la barra, selección de fragmentos para compartir, archivos LRC junto al audio y cola recuperable sin conexión. Pendiente comparación en hardware.
+
+- 0.38.0 · Collage de cuatro portadas, animación de Blend tras aceptación, almacenamiento por categoría y recuperación de carpeta en segundo plano con actualización manual. Pendiente validación visual.
