@@ -133,7 +133,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.50.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.50.1 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             Text("Base inicial de la migración desde Nøise 4.2.12.").font(.callout)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

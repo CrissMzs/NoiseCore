@@ -73,3 +73,5 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 - 0.49.0 · ADN en Usuarios para el propietario, con filtro, conteos, afinidades y desglose de hasta cien decisiones. Usa GET /admin-adn sin persistir el historial consultado. Falta validar permisos y datos con cuentas reales.
 
 - 0.50.0 · Motor de Nøise K por bloques estéreo a 44,1 kHz con Accelerate y ONNX Runtime, verificación SHA-256 del modelo de la PWA y almacenamiento local. Pruebas de reconstrucción sintética. Pendiente integración de los controles y validación con el modelo real.
+
+- 0.50.1 · El paquete Swift externo devolvió 404. La compilación de la app usa el runtime de Microsoft para Apple Silicon, verifica el resumen de la distribución y comprueba la carga de la biblioteca. Las pruebas de DSP no requieren descargar el runtime.

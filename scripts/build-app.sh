@@ -4,11 +4,19 @@ cd "$(dirname "$0")/.."
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "NøiseCore debe compilarse en macOS con Xcode." >&2; exit 1
 fi
-swift build -c release --arch arm64
+ort="$(bash scripts/prepare-ort.sh)"
+swift build -c release --arch arm64 -Xcc -DNOISE_BUNDLED_ORT -Xcc "-I$ort/include"
 bin="$(swift build -c release --arch arm64 --show-bin-path)"
 out="$(pwd)/dist"
 app="$out/Nøise.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/Frameworks"
+runtime="$app/Contents/Frameworks/libonnxruntime.dylib"
+cp -L "$ort/lib/libonnxruntime.dylib" "$runtime"
+cp "$ort/LICENSE" "$app/Contents/Resources/ONNXRuntime-LICENSE"
+if [[ -f "$ort/ThirdPartyNotices.txt" ]]; then cp "$ort/ThirdPartyNotices.txt" "$app/Contents/Resources/ONNXRuntime-ThirdPartyNotices.txt"; fi
+codesign --force --sign - "$runtime"
+python3 -c 'import sys,ctypes; assert ctypes.CDLL(sys.argv[1]).OrtGetApiBase' "$runtime"
 cp "$bin/NoiseMac" "$app/Contents/MacOS/NoiseMac"
 lipo "$app/Contents/MacOS/NoiseMac" -verify_arch arm64
 cp Assets/Info.plist "$app/Contents/Info.plist"

@@ -1,7 +1,7 @@
 import Accelerate
 import AVFoundation
 import CryptoKit
-import OnnxRuntimeBindings
+import NoiseORT
 
 public enum KaraokeDSP {
     static let size = 4096, hop = 1024, bins = 2048, frames = 256
@@ -102,11 +102,9 @@ public enum KaraokeEngine {
         _ = try verified(model)
         let reader = try PCMFileReader(url:source)
         guard reader.duration <= 360 else { throw NoiseError.invalidFile }
-        let env = try ORTEnv(loggingLevel:.warning)
-        let options = try ORTSessionOptions()
-        try options.setIntraOpNumThreads(2)
-        let session = try ORTSession(env:env,modelPath:model.path,sessionOptions:options)
-        guard let inputName = try session.inputNames().first, let outputName = try session.outputNames().first else { throw NoiseError.invalidFile }
+        guard let library = Bundle.main.privateFrameworksURL?.appendingPathComponent("libonnxruntime.dylib"),
+              let session = noise_ort_open(library.path,model.path) else { throw NoiseError.invalidFile }
+        defer { noise_ort_close(session) }
         let folder = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         let temp = folder.appendingPathComponent(UUID().uuidString+".caf")
@@ -129,13 +127,12 @@ public enum KaraokeEngine {
             }
             try autoreleasepool {
                 let separated = try KaraokeDSP.separate(stereo) { features in
-                    let data = features.withUnsafeBytes { NSMutableData(bytes:$0.baseAddress,length:$0.count) }
-                    let tensor = try ORTValue(tensorData:data,elementType:.float,shape:[1,4,2048,256])
-                    let result = try session.run(withInputs:[inputName:tensor],outputNames:[outputName],runOptions:nil)
-                    guard let value = result[outputName] else { throw NoiseError.invalidResponse }
-                    let bytes = try value.tensorData()
-                    guard bytes.length == data.length else { throw NoiseError.invalidResponse }
-                    return Array(UnsafeBufferPointer(start:bytes.bytes.assumingMemoryBound(to:Float.self),count:features.count))
+                    var prediction = [Float](repeating:0,count:features.count)
+                    let success = features.withUnsafeBufferPointer { buffer in
+                        noise_ort_run(session,UnsafeMutablePointer(mutating:buffer.baseAddress),&prediction)
+                    }
+                    guard success == 1 else { throw NoiseError.invalidResponse }
+                    return prediction
                 }
                 guard let out = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(n)),
                       let channels = out.floatChannelData else { throw NoiseError.invalidFile }
