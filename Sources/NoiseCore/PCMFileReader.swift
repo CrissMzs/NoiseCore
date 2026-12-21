@@ -93,3 +93,31 @@ public struct PCMClockSpan: Sendable {
         }
     }
 }
+
+/// Reads both sources at the same transport position. If the derived file is
+/// absent, corrupt or short, the original block remains available.
+public actor VocalMixer {
+    private var current:URL?
+    private var reader:PCMFileReader?
+    private var lastDry:Float = 1
+    public init() {}
+    public func block(_ original: PCMBlock, backing:URL?, voice:Double, at seconds:Double, rate:Double) async -> PCMBlock {
+        guard let backing else { current=nil; reader=nil; lastDry=1; return original }
+        if current != backing {
+            current = backing
+            reader = try? PCMFileReader(url:backing)
+            lastDry = 1
+        }
+        guard let reader, let instrumental = try? await reader.read(at:seconds,maxFrames:original.frames,outputRate:rate),
+              let music = instrumental.buffer.floatChannelData, let dry = original.buffer.floatChannelData else { return original }
+        let level = Float(min(1,max(0,voice)))
+        let ramp = max(1,Int(rate*0.015))
+        for i in 0..<min(original.frames,instrumental.frames) {
+            let t = min(1,Float(i+1)/Float(ramp))
+            let amount = lastDry+(level-lastDry)*t
+            for channel in 0..<2 { dry[channel][i] = amount*dry[channel][i] + (1-amount)*music[channel][i] }
+        }
+        lastDry = level
+        return original
+    }
+}

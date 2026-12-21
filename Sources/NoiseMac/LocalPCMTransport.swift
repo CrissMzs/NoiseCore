@@ -21,6 +21,9 @@ final class LocalPCMTransport {
         let frames:TransitionFrames?
     }
     let rate:Double=48000
+    private let mixer = VocalMixer()
+    var vocals: ((URL)->(URL,Double)?)?
+    private var bufferLimit:Int64 { Int64(rate * (source.flatMap { vocals?($0.url) } == nil ? 2.0 : 0.40)) }
     private var engine:AVAudioEngine?
     private var node:AVAudioPlayerNode?
     private var eq:AVAudioUnitEQ?
@@ -199,13 +202,13 @@ final class LocalPCMTransport {
         pump()
     }
     private func pump(){
-        guard active,!finishing,!failed,pumpTask==nil,scheduled-rendered<Int64(rate*2) else{return}
+        guard active,!finishing,!failed,pumpTask==nil,scheduled-rendered<bufferLimit else{return}
         let generation=epoch
         pumpTask=Task { [weak self] in
             guard let self else{return}
             defer{if self.epoch==generation {self.pumpTask=nil}}
             do{
-                while self.epoch==generation,!Task.isCancelled,!self.finishing,self.scheduled-self.rendered<Int64(self.rate*2),var current=self.source {
+                while self.epoch==generation,!Task.isCancelled,!self.finishing,self.scheduled-self.rendered<self.bufferLimit,var current=self.source {
                     var next=self.candidate
                     if let frames=next?.frames,let prepared=next?.prepared {
                         let remaining=(frames.window.outStart-current.position)*self.rate
@@ -238,7 +241,10 @@ final class LocalPCMTransport {
                     let decoded=try await current.reader.read(at:oldPosition,maxFrames:frames,outputRate:self.rate)
                     guard self.epoch==generation,!Task.isCancelled else{return}
                     guard let block=decoded else{current.position=current.duration;self.source=current;continue}
-                    self.schedule(block,mapping:.straight(index:current.index,segment:current.segment,start:oldPosition,duration:current.duration))
+                    let mix = self.vocals?(current.url)
+                    let renderedBlock = await self.mixer.block(block,backing:mix?.0,voice:mix?.1 ?? 1,at:oldPosition,rate:self.rate)
+                    guard self.epoch == generation, !Task.isCancelled else { return }
+                    self.schedule(renderedBlock,mapping:.straight(index:current.index,segment:current.segment,start:oldPosition,duration:current.duration))
                     current.position=min(current.duration,oldPosition+Double(block.frames)/self.rate);self.source=current
                 }
                 if self.epoch==generation,!self.ready,self.scheduled>0 {

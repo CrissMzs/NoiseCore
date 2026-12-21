@@ -211,6 +211,7 @@ final class AppModel: ObservableObject {
         }
     }
     let player = NativePlayer()
+    let karaoke = KaraokeCoordinator()
     let share=ShareCoordinator()
     let friendActivity=FriendActivityCoordinator()
     private var activityChanges:AnyCancellable?
@@ -406,6 +407,7 @@ final class AppModel: ObservableObject {
         networkMonitor.start(queue:DispatchQueue(label:"noise.connectivity",qos:.utility))
         imageMemory.countLimit = 120
         imageMemory.totalCostLimit = 64 * 1024 * 1024
+        player.vocals = { [weak self] url in self?.karaoke.mix(for:url) }
         player.resolve = { [weak self] song in
             guard let self else { throw NoiseError.changedAccount }
             return try await self.resolveAudio(song)
@@ -685,6 +687,7 @@ final class AppModel: ObservableObject {
         loadDisk(); syncStatus = isOffline ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !isOffline{startDeviceLoop();friendActivity.start();share.start();scheduleSocialRefresh()}
     }
     private func loadDisk() {
+        karaoke.configure(root:root,store:store)
         let layout = (try? store.read(HomeLayout.self,name:"home-layout")) ?? HomeLayout()
         homeLayout = HomeLayout(order:layout.order,hidden:layout.hidden)
         artistPhotos=ArtistPhotoService(store:store)
@@ -1536,6 +1539,7 @@ final class AppModel: ObservableObject {
     }
     private func applyConnectivity(changedOffline:Bool){
         if isOffline{
+            if karaoke.installing { karaoke.cancel() }
             if account != nil { updateStagedIDs(stageStore.downloadedIDs(tracks)) }
             cancelStage()
             var updated=downloadQueue;updated.restored()

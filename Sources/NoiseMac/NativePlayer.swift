@@ -134,6 +134,7 @@ final class NativePlayer: ObservableObject {
     private var lastSnapshot = Date.distantPast
     private let player = AVPlayer()
     private let pcm=LocalPCMTransport()
+    var vocals: ((URL)->(URL,Double)?)? { didSet { pcm.vocals = vocals } }
     private var audibleSegment:UUID?
     private var resolvedLocal:URL?
     private var timer: Any?

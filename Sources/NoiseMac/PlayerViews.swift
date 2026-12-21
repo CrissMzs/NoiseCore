@@ -192,6 +192,9 @@ struct FullPlayer: View {
                         TransportCover(model:model,player:player,radius:18,motion:true)
                             .frame(width:coverSize,height:coverSize).frame(maxWidth:.infinity)
                             .shadow(color:.black.opacity(0.25),radius:22,y:12)
+                            .overlay(alignment:.bottomTrailing) {
+                                KaraokeButton(model:model,player:player,service:model.karaoke).padding(8)
+                            }
                         HStack(spacing:10){
                             VStack(alignment:.leading,spacing:4){
                                 if let song=player.track{
