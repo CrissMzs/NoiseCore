@@ -1103,6 +1103,7 @@ final class AppModel: ObservableObject {
         selections[key]?.saved=id
         if route == .selection(name){navigate(.playlist(id))}
     }
+    var graphVersion:UUID{discoveryRevision}
     func connectionTree(anchor:Track,universe:Bool)async->ConnectionTree?{
         let offline=offlinePrefs.offlineOnly,revision=discoveryRevision,epoch=generation,pool=discoveryPool
         let cached=graphCacheOffline==offline ? graphCache:nil

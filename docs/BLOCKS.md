@@ -81,3 +81,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.37.0 · Forma de onda local, letra al arrastrar la barra, selección de fragmentos para compartir, archivos LRC junto al audio y cola recuperable sin conexión. Pendiente comparación en hardware.
 
 - 0.38.0 · Collage de cuatro portadas, animación de Blend tras aceptación, almacenamiento por categoría y recuperación de carpeta en segundo plano con actualización manual. Pendiente validación visual.
+
+- 0.39.0 · Acento por carátula, giro configurable, reloj del modo carro, Liquid Glass parcial con material nativo, foco y aparición por niveles en Connections. Faltan refracción óptica y comparación visual.

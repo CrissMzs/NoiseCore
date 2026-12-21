@@ -88,7 +88,7 @@ struct DesktopPlayerBar: View {
                 .fixedSize(horizontal:true,vertical:false)
             HStack(spacing:9){
                 // The artwork is deliberately not an expansion target.
-                SongArt(model:model,track:player.track,radius:8).frame(width:46,height:46)
+                TransportCover(model:model,track:player.track,radius:8).frame(width:46,height:46)
                 VStack(alignment:.leading,spacing:3){
                     if let song=player.track {
                         Button{model.navigate(.album(song.albumKey))}label:{
@@ -152,15 +152,20 @@ struct FullPlayer: View {
     @State private var showLyrics=true
     @State private var carMode=false
     @State private var backgroundArt:NSImage?
+    @State private var extracted:Color?
+    @AppStorage("clock24") private var clock24=true
+    @AppStorage("dynamicPlayerColor") private var dynamic=false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var colors:NoiseColors{
         var value=NoiseColors(model:model,scheme:scheme)
         value.dark=true
+        if dynamic,let extracted{value.accent=extracted}
         return value
     }
     var body:some View{
         GeometryReader{g in
             let panelWidth=max(220,min(460,g.size.width*(showLyrics ? 0.43:0.62)-38))
-            let coverSize=max(130,min(panelWidth,g.size.height-260))
+            let coverSize=max(112,min(panelWidth-28,g.size.height-316))
             VStack(spacing:8){
                 HStack{
                     IconButton(symbol:"arrow.down.right.and.arrow.up.left",label:"Cerrar pantalla completa",color:.white,size:20){model.closeExpandedPlayer()}
@@ -169,21 +174,21 @@ struct FullPlayer: View {
                     if carMode{
                         TimelineView(.periodic(from:Date(),by:60)){context in
                             let c=Calendar.current.dateComponents([.hour,.minute],from:context.date)
-                            Text(String(format:"%02d:%02d",c.hour ?? 0,c.minute ?? 0)).font(.title2.monospacedDigit().bold())
+                            Text(clock24 ? String(format:"%02d:%02d",c.hour ?? 0,c.minute ?? 0):String(format:"%d:%02d %@",((c.hour ?? 0)+11)%12+1,c.minute ?? 0,(c.hour ?? 0)<12 ? "AM":"PM")).font(.title2.monospacedDigit().bold())
                         }
                     }else if model.share.active{Text(model.share.party == nil ? "Nøise Share":"Nøise Party").font(.headline)}else{NoiseMark().frame(width:25,height:24).foregroundStyle(.white.opacity(0.75))}
                     Spacer()
                     if model.account != nil{ShareControlButton(model:model,share:model.share,color:.white)}
                     IconButton(symbol:"car",label:carMode ? "Salir de modo carro":"Modo carro",color:carMode ? colors.accent:.white,size:19){carMode.toggle();if carMode{showLyrics=true}}
                     IconButton(symbol:"quote.bubble",label:showLyrics ? "Ocultar letras":"Mostrar letras",color:showLyrics ? colors.accent:.white.opacity(0.65),size:19){
-                        withAnimation(.easeInOut(duration:0.20)){showLyrics.toggle()}
+                        withAnimation(reduceMotion ? nil:.easeInOut(duration:0.20)){showLyrics.toggle()}
                     }
                 }.padding(.horizontal,15)
                 if model.share.party != nil,!carMode{PartyRibbon(model:model,share:model.share)}
                 HStack(alignment:.center,spacing:showLyrics ? 34:0){
                     Spacer(minLength:0)
                     VStack(alignment:.leading,spacing:12){
-                        MotionCover(model:model,track:player.track,radius:18)
+                        TransportCover(model:model,track:player.track,radius:18,motion:true)
                             .frame(width:coverSize,height:coverSize).frame(maxWidth:.infinity)
                             .shadow(color:.black.opacity(0.25),radius:22,y:12)
                         HStack(spacing:10){
@@ -218,7 +223,7 @@ struct FullPlayer: View {
                             Image(systemName:"speaker.wave.2.fill").font(.caption2)
                         }.foregroundStyle(.white.opacity(0.8))
                         if let error=player.error{Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)}
-                    }.padding(player.momentsMode ? 14:0).background{if player.momentsMode{RoundedRectangle(cornerRadius:22).fill(.ultraThinMaterial)}}.frame(width:panelWidth)
+                    }.modifier(PlayerGlass(moments:player.momentsMode)).frame(width:panelWidth)
                     if showLyrics{
                         VStack(spacing:8){
                             LyricsPanel(model:model,player:player,colors:colors)
@@ -256,7 +261,12 @@ struct FullPlayer: View {
                 model.loadLyrics(for:player.track)
                 if let song=player.track{
                     let art=await model.artwork(song)
-                    if !Task.isCancelled{withAnimation(.easeInOut(duration:0.35)){backgroundArt=art}}
+                    guard !Task.isCancelled else{return}
+                    withAnimation(reduceMotion ? nil:.easeInOut(duration:0.35)){backgroundArt=art;extracted=nil}
+                    if dynamic,let cg=art?.cgImage(forProposedRect:nil,context:nil,hints:nil){
+                        let color=await ArtworkAccent.extract(cg)
+                        if !Task.isCancelled{withAnimation(reduceMotion ? nil:.easeOut(duration:0.25)){extracted=color}}
+                    }
                 }else{backgroundArt=nil}
             }
     }

@@ -7,6 +7,17 @@ struct ConnectionsView:View{
     @ObservedObject var player:NativePlayer
     @State private var tree:ConnectionTree?
     @State private var universe=false
+    @State private var focus:Track?
+    @State private var visibleLevel=0
+    @State private var floating=false
+    @State private var pulse=false
+    @AppStorage("connectionsMotion") private var motion=true
+    @AppStorage("connectionsSpace") private var spacing=1.0
+    private var animate:Bool{motion && !reduceMotion}
+    private var queryKey:String{
+        let id=focus?.id ?? player.track?.id ?? ""
+        return [id,String(universe),String(model.offlinePrefs.offlineOnly),model.graphVersion.uuidString].joined(separator:"|")
+    }
     @State private var loading=false
     @State private var selected:ConnectionTree.Node?
     @State private var zoom:CGFloat=1
@@ -23,7 +34,7 @@ struct ConnectionsView:View{
                     let points=positions(tree,size:g.size)
                     ZStack{
                         Canvas{context,_ in
-                            for node in tree.nodes{
+                            for node in tree.nodes where node.level<=visibleLevel{
                                 guard let a=points[node.parent],let b=points[node.id]else{continue}
                                 var line=Path();line.move(to:a)
                                 let mid=CGPoint(x:(a.x+b.x)/2+(b.y-a.y)*0.10,y:(a.y+b.y)/2-(b.x-a.x)*0.10)
@@ -36,10 +47,14 @@ struct ConnectionsView:View{
                                 .position(center).accessibilityLabel("Artista actual: "+tree.root.artist)
                         }
                         ForEach(tree.nodes){node in
-                            if let point=points[node.id]{
+                            if node.level<=visibleLevel,let point=points[node.id]{
                                 Button{selected=node}label:{
                                     planet(track:node.connection.track,label:node.connection.label,size:node.level==1 ? 59:node.level==2 ? 43:32,root:false,level:node.level)
-                                }.buttonStyle(.plain).position(point)
+                                }.buttonStyle(.plain)
+                                    .offset(y:animate && floating ? CGFloat(2+node.level):0)
+                                    .animation(animate ? .easeInOut(duration:2.0+Double(node.level)*0.35).repeatForever(autoreverses:true):nil,value:floating)
+                                    .position(point)
+                                    .transition(.opacity.combined(with:.scale(scale:0.82)))
                                     .accessibilityLabel(node.connection.label)
                             }
                         }
@@ -57,6 +72,13 @@ struct ConnectionsView:View{
                         if let song=player.track{Text(song.artistLabel).font(.callout).foregroundStyle(.white.opacity(0.65))}
                     }
                     Spacer()
+                    if focus != nil{Button("Volver a la canción"){focus=nil;selected=nil}}
+                    Menu {
+                        Toggle("Movimiento",isOn:$motion)
+                        Button("Separar artistas"){spacing=min(2,spacing+0.15)}
+                        Button("Acercar artistas"){spacing=max(0.75,spacing-0.15)}
+                        Button("Restablecer"){spacing=1;zoom=1;pan = .zero}
+                    }label:{Image(systemName:"slider.horizontal.3")}.menuStyle(.borderlessButton).fixedSize().help("Ajustar mapa")
                     Toggle("Universe",isOn:$universe).toggleStyle(.switch).controlSize(.small)
                     IconButton(symbol:"minus.magnifyingglass",label:"Alejar",color:.white){zoom=max(0.35,zoom/1.2)}
                     IconButton(symbol:"plus.magnifyingglass",label:"Acercar",color:.white){zoom=min(4,zoom*1.2)}
@@ -73,13 +95,25 @@ struct ConnectionsView:View{
                 }
             }.padding(16)
         }.foregroundStyle(.white).background(.black)
-            .task(id:(player.track?.id ?? "")+"|"+String(universe)){
+            .onChange(of:player.track?.id){_,_ in focus=nil}
+            .onChange(of:model.offlinePrefs.offlineOnly){_,_ in focus=nil}
+            .task(id:queryKey){
                 selected=nil
-                guard let track=player.track else{tree=nil;loading=false;return}
+                guard let track=focus ?? player.track else{tree=nil;loading=false;return}
                 loading=true
                 let next=await model.connectionTree(anchor:track,universe:universe)
                 guard !Task.isCancelled else{return}
-                withAnimation(reduceMotion ? nil:.easeInOut(duration:0.35)){tree=next;loading=false}
+                let levels=universe ? 3:2
+                withAnimation(animate ? .easeInOut(duration:0.5):nil){
+                    tree=next;visibleLevel=animate ? 1:levels;pan = .zero;zoom=1
+                }
+                if animate {
+                    for level in 2...levels {
+                        do{try await Task.sleep(for:.milliseconds(240))}catch{return}
+                        withAnimation(.easeOut(duration:0.52)){visibleLevel=level}
+                    }
+                }
+                loading=false;floating.toggle();pulse.toggle()
             }
     }
     private var space:some View{
@@ -102,7 +136,7 @@ struct ConnectionsView:View{
             let ring=tree.nodes.filter{$0.level==level}
             for (index,node) in ring.enumerated(){
                 let angle=2*Double.pi*Double(index)/Double(max(1,ring.count))-Double.pi/2+(level==2 ? 0.2:0)
-                let distance=radius*(level==1 ? 0.64:level==2 ? 1.05:1.53)
+                let distance=radius*CGFloat(spacing)*(level==1 ? 0.64:level==2 ? 1.05:1.53)
                 result[node.id]=CGPoint(x:center.x+CGFloat(cos(angle))*distance,y:center.y+CGFloat(sin(angle))*distance)
             }
         };return result
@@ -112,6 +146,8 @@ struct ConnectionsView:View{
             ZStack{
                 if root{
                     Circle().stroke(.cyan.opacity(0.23),lineWidth:2).frame(width:size+17,height:size+17)
+                        .scaleEffect(animate && pulse && player.playing ? 1.15:1)
+                        .animation(animate && player.playing ? .easeInOut(duration:1.2).repeatForever(autoreverses:true):nil,value:pulse)
                     Circle().stroke(.white.opacity(0.13),lineWidth:1).frame(width:size+29,height:size+29)
                 }
                 ArtistPortrait(model:model,name:label,fallback:track,radius:size/2).frame(width:size,height:size)
@@ -133,10 +169,11 @@ struct ConnectionsView:View{
             if node.connection.shared>0{Text("\(node.connection.shared) colaboraciones en el catálogo").font(.caption)}
             if !node.connection.genres.isEmpty{Text(node.connection.genres.joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)}
             HStack{
+                Button("Explorar"){focus=node.connection.track;selected=nil}.buttonStyle(.bordered)
                 Button{model.navigate(.artist(node.connection.track.artist.folded));selected=nil}label:{Label("Ver artista",systemImage:"person.crop.circle")}.buttonStyle(.bordered)
                 Spacer()
                 Button{let song=node.connection.track;selected=nil;model.play(song,in:[song])}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent).tint(.indigo)
             }
-        }.padding(13).frame(maxWidth:360).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:14)).environment(\.colorScheme,.dark)
+        }.padding(13).frame(maxWidth:425).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:14)).environment(\.colorScheme,.dark)
     }
 }
