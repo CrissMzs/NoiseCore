@@ -1,4 +1,4 @@
-# NøiseCore · 0.69.0
+# NøiseCore · 0.70.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.70.0
+
+Índice de géneros y ADN reanudable con Spotify y Deezer, sincronización al importar y preparación de audio Nøise K sin descargar permanentemente. La revisión externa queda fuera del avance de implementación.
 
 ## Novedades 0.69.0
 

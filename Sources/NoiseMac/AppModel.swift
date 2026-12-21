@@ -224,6 +224,7 @@ final class AppModel: ObservableObject {
     }
     let player = NativePlayer()
     let importer = NativeImporter()
+    let importGenres=ImportGenreCoordinator()
     let telegram = TelegramStoreCoordinator()
     let inbox = MacInbox()
     @Published var unreadChats:[String:String]=[:]
@@ -419,6 +420,12 @@ final class AppModel: ObservableObject {
     private var stageEpoch=UUID()
     private var stageRetry:[String:Date]=[:]
     private var stageStore:OfflineStore{OfflineStore(root:store.root.appendingPathComponent("playback-cache"))}
+    private var karaokeSourceStore:OfflineStore{OfflineStore(root:store.root.appendingPathComponent("karaoke-source"))}
+    @Published private(set) var karaokeSourceRevision=UUID()
+    private var karaokeSourceIDs=Set<String>()
+    private var karaokeSourceTask:Task<Void,Never>?
+    private var karaokeSourceID:String?
+    private var karaokeSourceEpoch=UUID()
     private var autoSync: Task<Void, Never>?
     private var history: [Route] = []
 
@@ -455,15 +462,10 @@ final class AppModel: ObservableObject {
             guard let self, let song=self.track(id) else { return nil }
             return self.karaokeSource(song)
         }
-        karaoke.requestSource = { [weak self] id in
-            guard let self,let song=self.track(id),!song.isLocal,self.account != nil,song.visible != false,song.source != nil else{return false}
-            if self.isOffline{return true}
-            if let job=self.downloadJob(id){return job.phase != .failed}
-            self.enqueueDownloads([song]);return self.downloadJob(id) != nil || self.karaokeSource(song) != nil
-        }
-        karaoke.retrySource = { [weak self] id in
-            if let self,self.downloadJob(id)?.phase == .failed {self.retryDownload(id)}
-        }
+        karaoke.requestSource = { [weak self] id in self?.requestKaraokeSource(id) ?? false }
+        karaoke.retrySource = { [weak self] id in if let self,self.downloadJob(id)?.phase == .failed{self.retryDownload(id)} }
+        karaoke.cancelSource = { [weak self] id in if self?.karaokeSourceID==id{self?.cancelKaraokeSource()} }
+        karaoke.discardSource = { [weak self] url in self?.discardKaraokeSource(url) }
         player.vocals = { [weak self] url in self?.karaoke.mix(for:url) }
         player.resolve = { [weak self] song in
             guard let self else { throw NoiseError.changedAccount }
@@ -612,7 +614,7 @@ final class AppModel: ObservableObject {
     var library: LibrarySnapshot { journal.view }
     private(set) var tracks: [Track] = []
     private(set) var stagedIDs = Set<String>()
-    func availableLocally(_ id:String) -> Bool { downloadIDs.contains(id) || stagedIDs.contains(id) }
+    func availableLocally(_ id:String) -> Bool { downloadIDs.contains(id) || stagedIDs.contains(id) || karaokeSourceIDs.contains(id) }
     private func updateStagedIDs(_ ids:Set<String>) {
         guard ids != stagedIDs else { return }
         stagedIDs = ids
@@ -722,13 +724,13 @@ final class AppModel: ObservableObject {
     }
     private func resetWork() {
         flushListening();listenTracker=ListeningTracker()
-        share.stop(markHost:true);friendActivity.stop();inbox.stop();importer.stop();telegram.suspend();karaokeRelay.stop()
+        share.stop(markHost:true);friendActivity.stop();inbox.stop();importer.stop();importGenres.stop();telegram.suspend();karaokeRelay.stop()
         socialRefreshTask?.cancel();socialRefreshTask=nil;socialDirectory=nil;socialBusy=false;socialError=nil;socialFetched = .distantPast;socialPending=false
         generation = UUID()
         deltaTask?.cancel();deltaTask=nil;approvedIDs=[];catalogNeedsFullRefresh=false;catalogMutation=false
         selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[];searchIndex=MusicSearchIndex([]);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
         homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
-        cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
+        cancelStage();cancelKaraokeSource();karaokeSourceIDs=[];stageTask=nil;stageEpoch=UUID();stageRetry=[:]
         approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil;bookmarkTrack=nil;linked=[];linkedBusy=false;linkedAt = .distantPast
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false;spotify=nil;spotifyID="";provider = .automatic
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
@@ -743,10 +745,10 @@ final class AppModel: ObservableObject {
         local = []; folderName = ""
         catalog = []; journal = LibraryJournal(); recentIDs = []; downloadIDs = []
         store = OfflineStore.scoped(root: root, deployment: config, userID: member.id)
-        loadDisk(); syncStatus = isOffline ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !isOffline{startDeviceLoop();friendActivity.start();share.start();inbox.start();importer.check();telegram.reconnectIfNeeded();karaokeRelay.start();scheduleSocialRefresh()}
+        loadDisk(); syncStatus = isOffline ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !isOffline{startDeviceLoop();friendActivity.start();share.start();inbox.start();importer.check();importGenres.pump();telegram.reconnectIfNeeded();karaokeRelay.start();scheduleSocialRefresh()}
     }
     private func loadDisk() {
-        importer.configure(self)
+        importer.configure(self);importGenres.configure(self)
         telegram.configure(self)
         inbox.configure(self)
         karaoke.configure(root:root,store:store)
@@ -834,6 +836,7 @@ final class AppModel: ObservableObject {
         manifestByID=Dictionary(downloadManifest.map{($0.id,$0)},uniquingKeysWith:{_,new in new})
         byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
         downloadIDs=store.downloadedIDs(tracks+downloadManifest)
+        karaokeSourceIDs=karaokeSourceStore.downloadedIDs(tracks)
         if account != nil, isOffline { updateStagedIDs(stageStore.downloadedIDs(tracks)) }
         if !tracks.isEmpty { karaoke.pump() }
     }
@@ -860,13 +863,13 @@ final class AppModel: ObservableObject {
     }
     private func startCatalogMaintenance()throws->(CloudClient,String,UUID){
         guard let client,let uid=account?.id,!isOffline,!catalogMutation,loadTask==nil,deltaTask==nil,
-              downloadTasks.isEmpty,importer.progress==nil,!importer.adding else{throw NoiseError.conflict}
-        catalogMutation=true;cancelStage()
+              downloadTasks.isEmpty,importer.progress==nil,!importer.adding,!importGenres.active else{throw NoiseError.conflict}
+        catalogMutation=true;cancelStage();cancelKaraokeSource()
         return (client,uid,generation)
     }
     private func endCatalogMaintenance(_ epoch:UUID){
         guard generation==epoch else{return}
-        catalogMutation=false;applyCatalogApprovals();pumpDownloads();importer.pump()
+        catalogMutation=false;applyCatalogApprovals();pumpDownloads();importer.pump();importGenres.pump();karaoke.pump()
     }
     private func commitCatalogChanges(_ rows:[Track]) throws{
         guard !rows.isEmpty else{return}
@@ -888,6 +891,72 @@ final class AppModel: ObservableObject {
         try store.write(manifest,name:"download-manifest")
         catalog=next;downloadManifest=manifest;rebuildIndex()
         player.updateCatalogMetadata(updates)
+    }
+    func savedGenreSync()->GenreSyncJob?{try? store.read(GenreSyncJob.self,name:"genre-sync")}
+    func discardGenreSync(){try? store.removeState(name:"genre-sync")}
+    func continueGenreSync(_ saved:GenreSyncJob?,update:(GenreSyncJob,String)->Void)async throws->GenreSyncJob{
+        let (client,uid,epoch)=try startCatalogMaintenance();defer{endCatalogMaintenance(epoch)}
+        var job:GenreSyncJob
+        if let saved{job=saved}
+        else{
+            let fresh=try await client.ownerCatalog(expectedUID:uid)
+            guard generation==epoch else{throw NoiseError.changedAccount}
+            job=GenreSyncJob(groups:GenreGroup.groups(fresh.filter{$0.genreIndexed != true && ($0.genres ?? []).isEmpty}))
+            try store.write(job,name:"genre-sync")
+        }
+        let currentStore=store
+        defer{if generation==epoch{try? currentStore.write(job,name:"genre-sync")}}
+        let spotifyService=spotify
+        var trySpotify=spotifyService != nil
+        while job.cursor<job.groups.count{
+            try Task.checkCancellation()
+            guard generation==epoch,!isOffline else{throw NoiseError.changedAccount}
+            let group=job.groups[job.cursor]
+            update(job,group.album)
+            var found:[String:JSONValue]=[:]
+            if trySpotify,let spotifyService{
+                do{found=try await spotifyService.verifiedGenreRows(group)}
+                catch{trySpotify=false}
+            }
+            let missing=group.tracks.filter{found[$0.id]==nil}
+            if !missing.isEmpty{
+                do{
+                    let rest=GenreGroup(id:group.id,album:group.album,artist:group.artist,single:group.single,tracks:missing)
+                    found.merge(try await client.deezerGenre(rest,expectedUID:uid)){first,_ in first}
+                }catch{
+                    try Task.checkCancellation()
+                    guard generation==epoch else{throw NoiseError.changedAccount}
+                    job.failures.append(group.album+": "+error.localizedDescription)
+                    if job.failures.count>30{job.failures.removeFirst()}
+                    try store.write(job,name:"genre-sync");update(job,"Consulta pausada; reanuda cuando el proveedor esté disponible.")
+                    return job
+                }
+            }
+            guard generation==epoch,!Task.isCancelled else{throw NoiseError.changedAccount}
+            job.rows.merge(found){_,new in new}
+            job.missing+=max(0,group.tracks.count-found.count);job.cursor+=1
+            if job.cursor%8==0 || job.finished{try store.write(job,name:"genre-sync")};update(job,group.album)
+            if !job.finished{try await Task.sleep(for:.milliseconds(1250))}
+        }
+        return job
+    }
+    func publishGenreSync(_ job:GenreSyncJob)async throws->Int{
+        guard job.finished else{throw NoiseError.conflict}
+        let (client,uid,epoch)=try startCatalogMaintenance();defer{endCatalogMaintenance(epoch)}
+        let fresh=try await client.ownerCatalog(expectedUID:uid)
+        let previous=Dictionary(job.groups.flatMap(\.tracks).map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
+        let available=Set(fresh.filter{t in
+            guard t.genreIndexed != true,(t.genres ?? []).isEmpty,let old=previous[t.id] else{return false}
+            return CatalogMaintenancePlan.matchesOriginal(old,t)
+        }.map(\.id))
+        let rows=job.rows.filter{available.contains($0.key)}
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        let count:Int
+        if rows.isEmpty{count=0}
+        else{count=try await client.publishGenreRows(rows,upload:false,expectedUID:uid)}
+        guard generation==epoch else{throw NoiseError.changedAccount}
+        discardGenreSync();catalogNeedsFullRefresh=true
+        return count
     }
     func prepareLegacyMetadata(progress:(Int,Int)->Void)async throws->[MetadataChange]{
         let (client,uid,epoch)=try startCatalogMaintenance();defer{endCatalogMaintenance(epoch)}
@@ -1874,11 +1943,51 @@ final class AppModel: ObservableObject {
     }
     func localAudio(_ track:Track)->URL? {
         if let path=track.localPath,FileManager.default.fileExists(atPath:path){return URL(fileURLWithPath:path)}
-        return permanentAudio(track) ?? stagedAudio(track)
+        let retained=karaokeSourceStore.audio(track),permanent=permanentAudio(track)
+        if let active=karaoke.active,active==retained || active==permanent{return active}
+        return permanent ?? retained ?? stagedAudio(track)
     }
     func karaokeSource(_ track:Track)->URL?{
         if track.isLocal{return localAudio(track)}
-        return permanentAudio(track)
+        let permanent=permanentAudio(track),retained=karaokeSourceStore.audio(track)
+        if let retained,karaoke.ready(retained){return retained}
+        if let permanent,karaoke.ready(permanent){return permanent}
+        return permanent ?? retained
+    }
+    private func cancelKaraokeSource(){
+        karaokeSourceEpoch=UUID();karaokeSourceTask?.cancel();karaokeSourceTask=nil;karaokeSourceID=nil
+    }
+    private func discardKaraokeSource(_ url:URL){
+        let root=karaokeSourceStore.root.appendingPathComponent("audio").standardizedFileURL.path+"/"
+        guard url.standardizedFileURL.path.hasPrefix(root),player.track.flatMap({localAudio($0)}) != url else{return}
+        try? FileManager.default.removeItem(at:url)
+        karaokeSourceIDs=karaokeSourceStore.downloadedIDs(tracks);karaokeSourceRevision=UUID()
+    }
+    private func requestKaraokeSource(_ id:String)->Bool{
+        guard let song=track(id),!song.isLocal,account != nil,song.visible != false,song.duration<=360,let source=song.source else{return false}
+        if karaokeSource(song) != nil{return true}
+        if isOffline || catalogMutation || karaokeSourceTask != nil{return true}
+        if downloadTasks[id] != nil{return true}
+        guard let client else{return false}
+        let disk=karaokeSourceStore,epoch=generation,request=UUID()
+        karaokeSourceEpoch=request;karaokeSourceID=id
+        let protected=Set(tracks.filter{karaokeSourceIDs.contains($0.id)}.compactMap{t->URL? in
+            guard let file=disk.audio(t),karaoke.ready(file) || t.id==player.track?.id || karaoke.queue.jobs.contains(where:{$0.id==t.id}) else{return nil}
+            return file
+        })
+        karaokeSourceTask=Task(priority:.utility){
+            var failed=false
+            do{
+                guard try disk.trimAudioCache(to:192*1024*1024,protect:protected) else{throw NoiseError.invalidConfiguration("El espacio de Nøise K está lleno. Elimina una preparación.")}
+                let signed=try await client.sign(source)
+                _=try await disk.download(song,url:signed,source:source,maxBytes:64*1024*1024)
+            }catch{failed=true;if generation==epoch,karaokeSourceEpoch==request,!Task.isCancelled{karaoke.reportSourceError(error.localizedDescription)}}
+            guard generation==epoch,karaokeSourceEpoch==request,!Task.isCancelled else{return}
+            karaokeSourceTask=nil;karaokeSourceID=nil
+            karaokeSourceIDs=disk.downloadedIDs(tracks);karaokeSourceRevision=UUID()
+            if failed{karaoke.sourceCancelled(id)}else{player.refreshPreparedAudio();karaoke.pump()}
+        }
+        return true
     }
     private func permanentAudio(_ track:Track)->URL?{
         store.audio(track) ?? manifestByID[track.id].flatMap{store.audio($0)}
@@ -1977,15 +2086,15 @@ final class AppModel: ObservableObject {
                 imageJobs.values.forEach{$0.cancel()}
                 online=false;syncStatus=journal.pending.isEmpty ? "Modo sin conexión":"Cambios pendientes · sin conexión"
                 statsStatus="Estadísticas locales"
-                share.stop(markHost:true);friendActivity.stop();inbox.stop();importer.suspend();telegram.suspend();karaokeRelay.stop();stopDeviceLoop();preview.stop(resume:false)
+                share.stop(markHost:true);friendActivity.stop();inbox.stop();importer.suspend();importGenres.suspend();telegram.suspend();karaokeRelay.stop();stopDeviceLoop();preview.stop(resume:false)
             } else {
                 if account != nil {
-                    startDeviceLoop();friendActivity.start();share.start();inbox.start();importer.check();telegram.reconnectIfNeeded();karaokeRelay.start();scheduleSocialRefresh()
+                    startDeviceLoop();friendActivity.start();share.start();inbox.start();importer.check();importGenres.pump();telegram.reconnectIfNeeded();karaokeRelay.start();scheduleSocialRefresh()
                     refresh();sync();syncStats()
                 }else{syncStatus="Modo local"}
             }
             if lyricsTrackID != nil { loadLyrics(for:player.track) }
-            if isOffline {player.preferAvailableFile()}
+            if isOffline {cancelKaraokeSource();player.preferAvailableFile()}
             cancelRecommendations();cancelDJWork();refillRecommendations()
             player.refreshPreparedAudio()
             karaoke.pump()

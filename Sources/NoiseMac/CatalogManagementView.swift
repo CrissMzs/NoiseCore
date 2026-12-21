@@ -12,6 +12,7 @@ struct CatalogManagementView:View {
     @State private var limit=60
     @State private var showStorage=false
     @State private var showBulk=false
+    @State private var showGenres=false
     @State private var optimize:Track?
     private var rows:[Track] {
         let clean=query.folded
@@ -27,7 +28,8 @@ struct CatalogManagementView:View {
                     if access.owner{
                         HStack{
                             Button{showStorage=true}label:{Label("Almacenamiento y simulador",systemImage:"chart.bar.xaxis")}
-                            Button{showBulk=true}label:{Label("Mantenimiento de metadatos",systemImage:"gearshape.2")}
+                            Button{showBulk=true}label:{Label("Metadatos",systemImage:"gearshape.2")}
+                            Button{showGenres=true}label:{Label("Géneros",systemImage:"music.note.list")}
                         }.buttonStyle(.bordered).disabled(model.catalogMutation)
                     }
                     TextField("Buscar canción, artista o álbum",text:$query).textFieldStyle(.roundedBorder)
@@ -66,6 +68,7 @@ struct CatalogManagementView:View {
         .sheet(item:$editing) { song in CatalogMetadataEditor(model:model,song:song) }
         .sheet(isPresented:$showStorage){CloudStoragePanel(model:model)}
         .sheet(isPresented:$showBulk){CatalogBulkPanel(model:model)}
+        .sheet(isPresented:$showGenres){GenreMaintenancePanel(model:model)}
         .sheet(item:$optimize){track in OptimizeTrackPanel(model:model,track:track)}
         .alert("Eliminar del catálogo compartido",isPresented:Binding(get:{deleting != nil},set:{if !$0 {deleting=nil}}),presenting:deleting) { song in
             Button("Cancelar",role:.cancel){}

@@ -793,7 +793,7 @@ public extension CloudClient {
         guard generation==epoch,session?.user.id==expectedUID else { throw NoiseError.changedAccount }
         guard var updated=Track(remote:value),updated.id==track.id else { throw NoiseError.invalidResponse }
         // The mutation result does not include the separate published genre index.
-        updated.genres=track.genres;updated.year=track.year;updated.explicit_lyrics=track.explicit_lyrics;updated.audioMetadata=track.audioMetadata
+        updated.genres=track.genres;updated.genreIndexed=track.genreIndexed;updated.year=track.year;updated.explicit_lyrics=track.explicit_lyrics;updated.audioMetadata=track.audioMetadata
         return updated
     }
     func deleteCatalogTrack(_ track:Track,expectedUID:String) async throws {
@@ -956,7 +956,7 @@ public extension CloudClient{
         guard var updated=Track(remote:value),updated.id==track.id else{throw NoiseError.invalidResponse}
         if let name,updated.albumLabel.folded != name.folded{throw NoiseError.invalidResponse}
         if let coverKey,updated.coverKey != coverKey{throw NoiseError.invalidResponse}
-        updated.genres=track.genres;updated.year=track.year;updated.explicit_lyrics=track.explicit_lyrics;updated.audioMetadata=track.audioMetadata
+        updated.genres=track.genres;updated.genreIndexed=track.genreIndexed;updated.year=track.year;updated.explicit_lyrics=track.explicit_lyrics;updated.audioMetadata=track.audioMetadata
         return updated
     }
     func optimizeOriginal(_ track:Track,originalFile:URL,encoded:URL,expectedUID:String,progress:@escaping @Sendable(Double)->Void)async throws->Track{
@@ -985,7 +985,7 @@ public extension CloudClient{
             guard let h=response as? HTTPURLResponse else{throw NoiseError.invalidResponse}
             guard (200..<300).contains(h.statusCode)else{throw NoiseError.remote(h.statusCode)}
             guard var updated=Track(remote:try JSONDecoder().decode(JSONValue.self,from:data)),updated.id==track.id,updated.quality=="128" else{throw NoiseError.invalidResponse}
-            updated.genres=track.genres;updated.year=track.year;updated.explicit_lyrics=track.explicit_lyrics;updated.audioMetadata=track.audioMetadata
+            updated.genres=track.genres;updated.genreIndexed=track.genreIndexed;updated.year=track.year;updated.explicit_lyrics=track.explicit_lyrics;updated.audioMetadata=track.audioMetadata
             return updated
         }catch{
             try Task.checkCancellation()
@@ -1032,5 +1032,34 @@ public extension CloudClient{
             guard n>0 else{throw NoiseError.invalidResponse}
         }
         throw NoiseError.invalidResponse
+    }
+}
+
+public extension CloudClient{
+    func deezerGenreAlbum(_ group:GenreGroup,expectedUID:String)async throws->JSONValue{
+        let epoch=generation
+        guard session?.user.id==expectedUID,!group.album.isEmpty,group.album.count<=300,!group.artist.isEmpty,group.artist.count<=200 else{throw NoiseError.invalidFile}
+        var q=[URLQueryItem(name:"title",value:group.album),.init(name:"artist",value:group.artist)]
+        if group.single{q.append(.init(name:"single",value:"1"))}
+        let raw=try await authorized(path:"/genre-deezer",worker:true,query:q)
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        return raw["album"]
+    }
+    func deezerGenre(_ group:GenreGroup,expectedUID:String)async throws->[String:JSONValue]{
+        GenreMatch.deezer(group,album:try await deezerGenreAlbum(group,expectedUID:expectedUID))
+    }
+    func publishGenreRows(_ rows:[String:JSONValue],upload:Bool,expectedUID:String)async throws->Int{
+        let epoch=generation
+        guard session?.user.id==expectedUID,!rows.isEmpty,rows.count<=(upload ? 10:50000),
+              rows.allSatisfy({GenreMatch.valid($0.key,$0.value) && (!upload || $0.value["source"].string=="deezer-album")})else{throw NoiseError.invalidFile}
+        var body:[String:JSONValue]=["schema":.number(1),"tracks":.object(rows)]
+        if upload{body["mode"] = .string("upload")}
+        else{guard try await catalogPrivileges().owner,generation==epoch else{throw NoiseError.unauthorized}}
+        let value=JSONValue.object(body)
+        guard (try JSONEncoder().encode(value)).count<=8*1024*1024 else{throw NoiseError.invalidFile}
+        let answer=try await authorized(path:"/genre-index",worker:true,method:"PUT",body:value)
+        guard generation==epoch,session?.user.id==expectedUID,let value=answer["affected"].number,value.isFinite,value>=0,value<=50000 else{throw NoiseError.invalidResponse}
+        if upload,let skipped=answer["skipped"].array,!skipped.isEmpty{throw NoiseError.conflict}
+        return Int(value)
     }
 }

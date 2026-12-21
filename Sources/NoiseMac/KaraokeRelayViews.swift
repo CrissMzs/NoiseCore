@@ -60,7 +60,7 @@ final class KaraokeRelayCoordinator:ObservableObject {
         guard enabled,let model else{return [:]}
         var result:[String:URL]=[:]
         for song in model.downloaded where UUID(uuidString:song.id) != nil && !song.isLocal {
-            if let source=model.localAudio(song),let prepared=model.karaoke.preparedURL(source){result[song.id]=prepared}
+            if let source=model.karaokeSource(song),let prepared=model.karaoke.preparedURL(source){result[song.id]=prepared}
         }
         return result
     }
@@ -127,7 +127,7 @@ final class KaraokeRelayCoordinator:ObservableObject {
     }
     func receive(_ song:Track){
         guard receiveTask==nil,!song.isLocal,let model,let uid=model.account?.id,!model.isOffline,let client=model.socialClient,
-              let source=model.localAudio(song),let disk,!model.karaoke.ready(source) else{return}
+              let source=model.karaokeSource(song),let disk,!model.karaoke.ready(source) else{return}
         let generation=epoch,device=self.device
         receiving=true;status="Buscando copias compartidas…"
         receiveTask=Task { [weak self] in
@@ -159,7 +159,7 @@ final class KaraokeRelayCoordinator:ObservableObject {
                         try await client.karaokeDownload(device:device,ticket:ticket,expectedUID:uid,to:temporary)
                         let original=try PCMFileReader(url:source),incoming=try PCMFileReader(url:temporary)
                         guard abs(original.duration-incoming.duration)<1.1,original.duration<=361,generation==self.epoch,
-                              model.localAudio(song)==source,!Task.isCancelled else{throw NoiseError.invalidFile}
+                              model.karaokeSource(song)==source,!Task.isCancelled else{throw NoiseError.invalidFile}
                         try model.karaoke.saveReceived(temporary,source:source)
                         self.pending.append(ticket);try? disk.write(self.pending,name:"karaoke-acks")
                         self.status="Instrumental disponible sin conexión."

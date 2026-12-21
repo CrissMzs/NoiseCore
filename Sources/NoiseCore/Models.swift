@@ -37,6 +37,7 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
     public var sources: [String: String]
     public var quality: String?
     public var metadataVersion:Int?
+    public var genreIndexed:Bool?
     public var createdAt: String?
     public var genres: [String]?
     public var tags:[String]?
@@ -102,7 +103,7 @@ public struct CatalogAccumulator {
         if let index = response["genreIndex"].object { genres.merge(index) { _, new in new } }
         if let index = response["metadataIndex"].object { metadata.merge(index) { _, new in new } }
         for var track in page.tracks {
-            if let gs = genres[track.id]?.array?.compactMap(\.string), !gs.isEmpty { track.genres = Array(gs.prefix(8)) }
+            if let gs = genres[track.id]?.array?.compactMap(\.string) { track.genreIndexed=true;if !gs.isEmpty{track.genres = Array(gs.prefix(8))} }
             if let m = metadata[track.id]?["metadata"] {
                 if let y = m["year"].number, y.isFinite, y >= 0, y < 10000 { track.year = Int(y) }
                 track.explicit_lyrics = m["explicit_lyrics"].bool ?? m["explicit_content_lyrics"].bool ?? track.explicit_lyrics

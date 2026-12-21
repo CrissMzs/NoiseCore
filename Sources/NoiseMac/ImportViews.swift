@@ -239,6 +239,7 @@ final class NativeImporter:ObservableObject {
                     }
                 }
                 outcome=visible ? .published:.review
+                model.importGenres.add(job)
                 if visible { model.receiveCatalogApproval([job.id]) }
             } catch {
                 if Task.isCancelled { outcome = .pending }
@@ -286,6 +287,7 @@ struct NativeImportView:View {
                 EmptyMessage(icon:"lock.shield",title:"Añadir música",detail:"Comprueba si tu cuenta tiene permiso de subida manual.")
                 Button("Comprobar permiso") { service.check() }.disabled(model.isOffline)
             }
+            ImportGenreStatus(service:model.importGenres)
             if let progress=service.progress {
                 HStack {
                     ProgressView(value:progress).tint(model.color)

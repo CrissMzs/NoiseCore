@@ -56,6 +56,7 @@ public actor SpotifyCatalog {
     private var access = ""
     private var expiry = Date.distantPast
     private var renewal: Task<JSONValue, Error>?
+    private var genreArtistCache:[String:[String]]=[:]
     private var revoked = false
     public init(scope: String, client: String) {
         self.client = client
@@ -65,6 +66,7 @@ public actor SpotifyCatalog {
         revoked = true
         renewal?.cancel()
         access = ""
+        genreArtistCache=[:]
         try vault.remove()
     }
     private static func response(_ request: URLRequest) async throws -> JSONValue {
@@ -161,5 +163,70 @@ public enum ImportBatch {
         var seen = Set<String>()
         let distinct = ids.filter { !$0.isEmpty && seen.insert($0).inserted }
         return stride(from:0,to:distinct.count,by:999).map { Array(distinct[$0..<min($0+999,distinct.count)]) }
+    }
+}
+
+public extension SpotifyCatalog{
+    private func genreRequest(_ path:String,query:[URLQueryItem]=[])async throws->JSONValue{
+        guard path.range(of:"^(search|albums/[A-Za-z0-9]{22}(/tracks)?|artists/[A-Za-z0-9]{22})$",options:.regularExpression) != nil,
+              var url=URLComponents(string:"https://api.spotify.com/v1/"+path)else{throw NoiseError.invalidFile}
+        url.queryItems=query.isEmpty ? nil:query
+        for attempt in 0...1{
+            let auth=try await token()
+            var request=URLRequest(url:url.url!,timeoutInterval:18);request.setValue("Bearer "+auth,forHTTPHeaderField:"Authorization")
+            do{return try await Self.response(request)}
+            catch SpotifyFailure.login where attempt==0{if access==auth{expiry = .distantPast}}
+        }
+        throw SpotifyFailure.login
+    }
+    func verifiedGenreRows(_ group:GenreGroup)async throws->[String:JSONValue]{
+        let name=group.album.replacingOccurrences(of:"\"",with:""),artist=group.artist.replacingOccurrences(of:"\"",with:"")
+        let type=group.single ? "track":"album",term=(group.single ? "track:":"album:")+"\""+name+"\" artist:\""+artist+"\""
+        let page=try await genreRequest("search",query:[.init(name:"type",value:type),.init(name:"q",value:String(term.prefix(250))),.init(name:"limit",value:"10")])
+        var items=page[type+"s"]["items"].array ?? []
+        if !group.single{
+            let albums=items.filter{raw in GenreMatch.title(raw["name"].string ?? "")==GenreMatch.title(group.album) && raw["artists"].array?.contains(where:{$0["name"].string?.folded==group.artist.folded})==true}
+            let count=Double(group.tracks.count)
+            let chosenAlbum=albums.min{left,right in
+                let lhs=abs((left["total_tracks"].number ?? 0)-count)
+                let rhs=abs((right["total_tracks"].number ?? 0)-count)
+                return lhs<rhs
+            }
+            guard let chosen=chosenAlbum,
+                  let id=chosen["id"].string,GenreMatch.spotifyID(id)else{return [:]}
+            let detail=try await genreRequest("albums/"+id)
+            guard detail["id"].string==id else{return [:]}
+            var tracks=detail["tracks"];items=tracks["items"].array ?? []
+            while tracks["next"].string?.isEmpty==false && items.count<1000{
+                try Task.checkCancellation()
+                tracks=try await genreRequest("albums/"+id+"/tracks",query:[.init(name:"limit",value:"50"),.init(name:"offset",value:String(items.count))])
+                guard let more=tracks["items"].array,!more.isEmpty else{break}
+                items+=more
+            }
+        }
+        var result:[String:JSONValue]=[:]
+        for track in group.tracks{
+            try Task.checkCancellation()
+            let primary=(track.artists?.first ?? track.artist).folded
+            let candidates=items.filter{raw in
+                guard GenreMatch.title(raw["name"].string ?? "")==GenreMatch.title(track.title),
+                      raw["artists"].array?.first?["name"].string?.folded==primary,
+                      let id=raw["id"].string,GenreMatch.spotifyID(id),
+                      let duration=raw["duration_ms"].number,duration.isFinite,track.duration>0 else{return false}
+                return abs(duration/1000-track.duration)<=max(5,track.duration*0.025)
+            }
+            guard candidates.count==1,let match=candidates.first,let id=match["id"].string else{continue}
+            var genres=GenreMatch.clean(match["genres"].array?.compactMap(\.string) ?? []),source="spotify-track"
+            if genres.isEmpty,let person=match["artists"].array?.first?["id"].string,GenreMatch.spotifyID(person){
+                source="spotify-artist"
+                if let existing=genreArtistCache[person]{genres=existing}
+                else{
+                    do{let raw=try await genreRequest("artists/"+person);genres=GenreMatch.clean(raw["genres"].array?.compactMap(\.string) ?? []);if genreArtistCache.count>=512,let key=genreArtistCache.keys.first{genreArtistCache.removeValue(forKey:key)};genreArtistCache[person]=genres}
+                    catch SpotifyFailure.unavailable{genreArtistCache[person]=[]}
+                }
+            }
+            if !genres.isEmpty{result[track.id] = .object(["genres":.array(genres.map(JSONValue.string)),"source":.string(source),"spotifyId":.string(id)])}
+        }
+        return result
     }
 }
