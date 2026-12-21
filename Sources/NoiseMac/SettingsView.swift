@@ -136,6 +136,7 @@ struct SettingsView: View {
                     }
                 }
             }else if appearanceSection=="Diseño"{
+                CollectionDesignSettings()
                 HomeSettings(model:model)
             }else if appearanceSection=="Animaciones"{
                 Toggle("Portadas animadas",isOn:$model.animatedArtworkEnabled)
@@ -150,7 +151,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.66.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.67.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             ReleaseStrip(permanent:true)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

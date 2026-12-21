@@ -20,6 +20,7 @@ struct PublicProfileView:View{
     @ObservedObject var model:AppModel
     let owner:String
     var playlistID:String?
+    @AppStorage("noiseLegacyPlaylistDesign") private var legacyPlaylist=false
     @State private var profile:PublicProfile?
     @State private var summaries:[PublicPlaylistSummary]=[]
     @State private var loading=false
@@ -37,11 +38,22 @@ struct PublicProfileView:View{
                 }
                 if let profile{
                     if let list=profile.detail{
-                        CollectionCover(model:model,tracks:list.trackIDs.compactMap{model.track($0)},cover:list.cover).frame(width:144)
-                        Text(list.name).font(.title.bold())
-                        Button(profile.person.name){model.navigate(.person(owner))}.buttonStyle(.plain)
                         let tracks=list.trackIDs.compactMap{model.track($0)}.filter{!$0.isLocal && $0.visible != false}
-                        Text("\(tracks.count) canciones disponibles").foregroundStyle(.secondary)
+                        if legacyPlaylist{
+                            HStack(alignment:.bottom,spacing:20){
+                                CollectionCover(model:model,tracks:tracks,cover:list.cover).frame(width:160)
+                                VStack(alignment:.leading,spacing:5){
+                                    Text(list.name).font(.largeTitle.bold())
+                                    Button(profile.person.name){model.navigate(.person(owner))}.buttonStyle(.plain)
+                                    Text("\(tracks.count) canciones disponibles").foregroundStyle(.secondary)
+                                }
+                            }
+                        }else{
+                            ImmersiveCollectionHero(model:model,kind:"PLAYLIST",title:list.name,subtitle:profile.person.name,metadata:"\(tracks.count) canciones disponibles"){
+                                CollectionMosaic(model:model,tracks:tracks,cover:list.cover)
+                            }
+                            Button{model.navigate(.person(owner))}label:{Label(profile.person.name,systemImage:"person.circle")}.buttonStyle(.plain)
+                        }
                         HStack{
                             if !tracks.isEmpty{Button{model.playShared(list)}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent)}
                             if owner != model.account?.id{Button(model.isLinked(list) ? "Quitar de biblioteca":"Guardar en biblioteca"){Task{do{try await model.followPlaylist(list)}catch{self.error=error.localizedDescription}}}.disabled(model.linkedBusy)}

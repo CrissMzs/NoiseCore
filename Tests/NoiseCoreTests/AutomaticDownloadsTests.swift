@@ -5,6 +5,24 @@ final class AutomaticDownloadsTests:XCTestCase{
     private func song(_ id:String,artist:String="Artist",album:String="Album")->Track{
         Track(id:id,title:id,artist:artist,album:album,duration:180,sources:["96":"r2:\(id).mp3"])
     }
+    func testPlaylistAutomaticRuleUsesSharedBooleanAndDurableQueue(){
+        let a=song("a"),b=song("b")
+        var library=LibrarySnapshot()
+        library.apply(LibraryOperation(.createPlaylist,target:"list",text:"Offline"))
+        library.apply(LibraryOperation(.addTracks,target:"list",trackIDs:["a","a","b"]))
+        library.apply(LibraryOperation(.playlistAutomatic,target:"list",flag:true))
+        XCTAssertEqual(library.playlists.first?.trackIDs,["a","b"])
+        XCTAssertEqual(library.playlists.first?.raw["auto"].bool,true)
+        let rules=AutomaticDownloads()
+        let wanted=rules.wanted(catalog:[a,b],favorites:[],playlistTracks:Set(library.playlists.filter(\.automaticDownload).flatMap(\.trackIDs)))
+        var queue=DownloadQueue()
+        _=rules.reconcile(queue:&queue,wanted:wanted,have:[],quality:.standard,canFeed:true)
+        XCTAssertEqual(queue.jobs.map(\.id),["a","b"])
+        library.apply(LibraryOperation(.playlistAutomatic,target:"list",flag:false))
+        let removed=rules.reconcile(queue:&queue,wanted:[],have:[],quality:.standard,canFeed:true)
+        XCTAssertEqual(removed,Set(["a","b"]))
+        XCTAssertTrue(queue.jobs.isEmpty)
+    }
     func testRulesSelectVisibleRemoteCatalogWithoutDuplicates(){
         let a=song("a"),b=song("b",artist:"Other")
         var c=song("c",artist:"Guest",album:"Different");c.artists=["Guest","Ártist"]

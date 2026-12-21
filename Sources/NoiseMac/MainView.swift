@@ -14,6 +14,10 @@ struct MainView: View {
     @State private var editingPlaylist: String?
     @State private var playlistEditor = false
     @State private var reorderPlaylist:Playlist?
+    @State private var addToPlaylist:Playlist?
+    @AppStorage("noiseLegacyAlbumDesign") private var legacyAlbum=false
+    @AppStorage("noiseLegacyArtistDesign") private var legacyArtist=false
+    @AppStorage("noiseLegacyPlaylistDesign") private var legacyPlaylist=false
     @State private var deleteID: String?
     @State private var showDelete = false
     @State private var searchFilter = "Todo"
@@ -80,6 +84,7 @@ struct MainView: View {
         .sheet(item:$model.shareTarget){target in MusicSharePanel(model:model,target:target)}
         .sheet(item:$model.bookmarkTrack){song in BookmarkEditor(model:model,song:song).id(song.id)}
         .sheet(item:$reorderPlaylist){playlist in PlaylistOrderEditor(model:model,playlist:playlist)}
+        .sheet(item:$addToPlaylist){playlist in PlaylistTrackPicker(model:model,playlist:playlist)}
         .sheet(isPresented: $playlistEditor) {
             VStack(alignment: .leading, spacing: 17) {
                 Text(editingPlaylist == nil ? "Nueva playlist" : "Editar playlist").font(.title2.bold())
@@ -232,9 +237,8 @@ struct MainView: View {
         case .playlist(let id):
             if let playlist = model.playlist(id) {
                 let rows = model.items(playlist)
-                HStack(alignment: .top) {
-                    detailHeader(playlist.name, subtitle: "\(playlist.trackIDs.count) canciones · " + (playlist.isPublic ? "Pública" : "Privada"), rows: rows,personalCover:playlist.cover)
-                    Menu {
+                detailHeader(playlist.name, subtitle: (playlist.isPublic ? "Pública" : "Privada"), rows: rows,personalCover:playlist.cover,playlist:true)
+                    .overlay(alignment:.topTrailing){ Menu {
                         Button("Editar nombre") { openPlaylistEditor(playlist) }
                         Button("Reordenar canciones"){reorderPlaylist=playlist}.disabled(playlist.trackIDs.count<2)
                         Menu("Subir portada"){
@@ -245,15 +249,26 @@ struct MainView: View {
                         Button(playlist.pinned ? "Desfijar playlist" : "Fijar playlist") { model.edit(LibraryOperation(.pin, target: playlist.id, flag: !playlist.pinned)) }
                         Button(playlist.isPublic ? "Hacer privada" : "Hacer pública") { model.edit(LibraryOperation(.visibility, target: id, flag: !playlist.isPublic)) }
                         Button("Eliminar", role: .destructive) { deleteID = id; showDelete = true }
-                    } label: { Image(systemName: "ellipsis.circle").font(.title2) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    } label: { Image(systemName: "ellipsis.circle").font(.title2) }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(12)
                 }
                 HStack {
                     Button {
                         model.edit(LibraryOperation(.mixEnabled,target:id,flag:!playlist.mix.enabled))
                     } label: { Label("Mezclas",systemImage: "record.circle").foregroundStyle(playlist.mix.enabled ? model.color : .secondary) }
                         .buttonStyle(.bordered)
+                    Button{addToPlaylist=playlist}label:{Label("Agregar canciones",systemImage:"plus")}.buttonStyle(.bordered).disabled(playlist.trackIDs.count>=999)
+                    Button{reorderPlaylist=playlist}label:{Label("Reordenar",systemImage:"line.3.horizontal")}.buttonStyle(.bordered).disabled(playlist.trackIDs.count<2)
                     Spacer()
                 }
+                if model.account != nil{
+                    Toggle(isOn:Binding(get:{model.playlist(id)?.automaticDownload ?? false},set:{model.edit(LibraryOperation(.playlistAutomatic,target:id,flag:$0))})){
+                        VStack(alignment:.leading,spacing:4){
+                            Text("Descarga automática").font(.headline)
+                            Text("Guarda nuevas canciones al agregarlas.").font(.caption).foregroundStyle(colors.muted)
+                        }
+                    }.toggleStyle(.switch).padding(.vertical,6)
+                }
+                if playlist.trackIDs.count>rows.count{Text("\(playlist.trackIDs.count-rows.count) canciones no disponibles").font(.caption).foregroundStyle(colors.muted)}
                 if playlist.mix.enabled {MixTrackList(model:model,playlist:playlist,rows:rows)}
                 else{TrackList(model: model, tracks: rows, playlistID: id)}
             } else { EmptyMessage(icon: "music.note.list", title: "Playlist no disponible", detail: "Es posible que haya sido eliminada en otro dispositivo.") }
@@ -519,17 +534,44 @@ struct MainView: View {
             collectionActions(model.local); TrackList(model: model, tracks: model.local)
         }
     }
-    private func detailHeader(_ title: String, subtitle: String, rows: [Track],animated:Bool=false,artistName:String?=nil,personalCover:String?=nil) -> some View {
-        HStack(alignment: .bottom, spacing: 24) {
-            if let artistName{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:17,profile:true).frame(width:180,height:180)}
-            else if animated{MotionCover(model:model,track:rows.first,radius:17,visible:!model.expandedPlayer).frame(width:180,height:180)}
-            else{CollectionCover(model:model,tracks:rows,cover:personalCover,radius:17).frame(width:180,height:180)}
-            VStack(alignment: .leading, spacing: 9) {
-                heading(title, subtitle)
-                Text("\(rows.count) canciones · " + durationLabel(rows.reduce(0) { $0 + $1.duration })).foregroundStyle(colors.muted)
-                collectionActions(rows)
+    private func detailHeader(_ title: String, subtitle: String, rows: [Track],animated:Bool=false,artistName:String?=nil,personalCover:String?=nil,playlist:Bool=false) -> some View {
+        let legacy=playlist ? legacyPlaylist:(artistName != nil ? legacyArtist:legacyAlbum)
+        let kind=playlist ? "PLAYLIST":(artistName != nil ? "ARTISTA":"ÁLBUM")
+        let metadata=collectionMetadata(rows,album:animated)
+        return VStack(alignment:.leading,spacing:14){
+            if legacy{
+                HStack(alignment:.bottom,spacing:22){
+                    if let artistName{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:17,profile:true).frame(width:180,height:180)}
+                    else if animated{MotionCover(model:model,track:rows.first,radius:17,visible:!model.expandedPlayer).frame(width:180,height:180)}
+                    else{SongArt(model:model,track:rows.first,radius:17,personalCover:personalCover).frame(width:180,height:180)}
+                    VStack(alignment:.leading,spacing:8){
+                        Text(LocalizedStringKey(kind)).font(.caption.bold()).tracking(1.5).foregroundStyle(colors.muted)
+                        heading(title,subtitle)
+                        Text(metadata).font(.callout).foregroundStyle(colors.muted)
+                    }
+                    Spacer()
+                }
+            }else{
+                ImmersiveCollectionHero(model:model,kind:kind,title:title,subtitle:subtitle,metadata:metadata){
+                    if let artistName{
+                        HeroImageCrop{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:0,profile:true)}
+                    }else if animated{
+                        HeroImageCrop{MotionCover(model:model,track:rows.first,radius:0,visible:!model.expandedPlayer)}
+                    }else{
+                        CollectionMosaic(model:model,tracks:rows,cover:personalCover)
+                    }
+                }
             }
-        }.frame(maxWidth: .infinity, alignment: .leading)
+            collectionActions(rows)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private func collectionMetadata(_ rows:[Track],album:Bool)->String{
+        var fields=["\(rows.count) canciones",durationLabel(rows.reduce(0){$0+$1.duration})]
+        if album,let first=rows.first{
+            if let year=first.year,year>0{fields.append(String(year))}
+            if let genre=first.genres?.first,!genre.isEmpty{fields.append(genre)}
+        }
+        return fields.joined(separator:" · ")
     }
     private var automaticCollectionRule:String?{
         switch model.route{

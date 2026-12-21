@@ -121,6 +121,7 @@ public struct Playlist: Identifiable, Equatable, Sendable {
     public var name: String { raw["name"].string ?? "Playlist" }
     public var trackIDs: [String] { raw["tracks"].array?.compactMap(\.string) ?? [] }
     public var cover:String? { raw["cover"].string.flatMap{PersonalCover.valid($0) ? $0:nil} }
+    public var automaticDownload:Bool {raw["auto"].bool ?? false}
     public var isPublic: Bool { raw["isPublic"].bool ?? false }
     public var pinned: Bool { (raw["libraryOrder"]["pinAt"].number ?? 0) > 0 && (raw["libraryOrder"]["pinned"].bool ?? false) }
     public var lastPlayed: Double { raw["libraryOrder"]["playedAt"].number ?? 0 }
@@ -189,13 +190,22 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
                 list.append(.object(fields))
             }
             object["playlists"] = .array(list)
-        case .renamePlaylist, .playlistCover, .addTrack, .removeTrack, .reorderTracks, .visibility, .pin, .played, .mixEnabled, .mixPair, .removeMixPair:
+        case .renamePlaylist, .playlistCover, .playlistAutomatic, .addTracks, .addTrack, .removeTrack, .reorderTracks, .visibility, .pin, .played, .mixEnabled, .mixPair, .removeMixPair:
             object["playlists"] = .array(playlists.map { p in
                 guard p.id == operation.target else { return p.raw }
                 var fields = p.raw.object ?? [:]
                 if operation.action == .renamePlaylist, let text = operation.text { fields["name"] = .string(text) }
                 else if operation.action == .playlistCover {
                     if let cover=operation.text {if PersonalCover.valid(cover){fields["cover"] = .string(cover)}}else{fields.removeValue(forKey:"cover")}
+                }
+                else if operation.action == .playlistAutomatic {
+                    fields["auto"] = .bool(operation.flag == true)
+                }
+                else if operation.action == .addTracks {
+                    var ids=p.trackIDs
+                    var seen=Set(ids)
+                    for id in operation.trackIDs ?? [] where ids.count<999 && seen.insert(id).inserted {ids.append(id)}
+                    fields["tracks"] = .array(ids.map(JSONValue.string))
                 }
                 else if operation.action == .visibility {
                     let stamp = fields["visibilityUpdatedAt"]?.number ?? 0
@@ -256,7 +266,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
     }
 }
 public struct LibraryOperation: Codable, Equatable, Identifiable, Sendable {
-    public enum Action: String, Codable, Sendable { case favorite, addBookmark, renameBookmark, removeBookmark, createImport, createPlaylist, createBlend, createCapsule, createSelection, renamePlaylist, playlistCover, deletePlaylist, addTrack, removeTrack, reorderTracks, visibility, pin, played, mixEnabled, mixPair, removeMixPair }
+    public enum Action: String, Codable, Sendable { case favorite, addBookmark, renameBookmark, removeBookmark, createImport, createPlaylist, createBlend, createCapsule, createSelection, renamePlaylist, playlistCover, playlistAutomatic, deletePlaylist, addTrack, addTracks, removeTrack, reorderTracks, visibility, pin, played, mixEnabled, mixPair, removeMixPair }
     public var id = UUID()
     public var action: Action; public var target: String
     public var text: String?; public var flag: Bool?

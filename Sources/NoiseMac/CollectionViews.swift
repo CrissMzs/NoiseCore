@@ -8,22 +8,8 @@ struct CollectionCover: View {
     let cover:String?
     var radius:CGFloat=10
     var body:some View {
-        let tiles=cover == nil ? CollectionArtwork.tiles(tracks):[]
-        Group {
-            if tiles.count==4 {
-                VStack(spacing:0) {
-                    ForEach(0..<2,id:\.self){row in
-                        HStack(spacing:0) {
-                            ForEach(0..<2,id:\.self){col in
-                                SongArt(model:model,track:tiles[row*2+col],radius:0)
-                            }
-                        }
-                    }
-                }
-            }else{
-                SongArt(model:model,track:tiles.first ?? tracks.first,radius:radius,personalCover:cover)
-            }
-        }.aspectRatio(1,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:radius))
+        CollectionMosaic(model:model,tracks:tracks,cover:cover)
+            .aspectRatio(1,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:radius))
     }
 }
 

@@ -93,7 +93,7 @@ struct OfflineSettingsPanel:View{
             Text("Descargas y calidad").font(.headline)
             if model.account != nil{
                 Toggle("Descargar toda la música",isOn:Binding(get:{model.automaticDownloads.all},set:{model.setAutomaticAll($0)}))
-                if model.automaticDownloads.enabled{Text(model.automaticStatus).font(.caption).foregroundStyle(.secondary)}
+                if model.automaticEnabled{Text(model.automaticStatus).font(.caption).foregroundStyle(.secondary)}
                 Text("Incluye las nuevas canciones de las colecciones activadas.").font(.caption).foregroundStyle(.secondary)
             }
             Picker("Calidad de descarga",selection:binding(\.downloadQuality)){

@@ -12,9 +12,10 @@ struct MotionCover:View{
     var radius:CGFloat
     var visible=true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
     @State private var url:URL?
     @State private var mediaIdentity:String?
-    private var allowed:Bool{visible && !reduceMotion && model.animatedArtworkEnabled && track?.isLocal==false}
+    private var allowed:Bool{visible && !reduceMotion && !disableMotion && model.animatedArtworkEnabled && track?.isLocal==false}
     private var albumIdentity:String{"\(model.account?.id ?? "guest")|\(track?.albumKey ?? "")"}
     private var identity:String{"\(albumIdentity)|\(allowed)|\(model.isOffline)"}
     var body:some View{

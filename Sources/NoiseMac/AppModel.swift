@@ -1022,7 +1022,7 @@ final class AppModel: ObservableObject {
             try store.write(updated, name: "library")
             journal = updated
             if operation.target==player.originPlaylist,[.mixEnabled,.mixPair,.removeMixPair,.removeTrack,.deletePlaylist].contains(operation.action){player.refreshMix()}
-            if account != nil { syncStatus = isOffline ? "Cambios pendientes · sin conexión":"Cambios pendientes"; sync(); if operation.action == .favorite{pumpDownloads()} }
+            if account != nil { syncStatus = isOffline ? "Cambios pendientes · sin conexión":"Cambios pendientes"; sync(); if [.favorite,.playlistAutomatic,.addTrack,.addTracks,.removeTrack,.deletePlaylist].contains(operation.action){pumpDownloads()} }
         } catch { notification = "No se pudo guardar el cambio: " + error.localizedDescription }
     }
     func sync() {
@@ -1777,7 +1777,8 @@ final class AppModel: ObservableObject {
         }
         pumpDownloads()
     }
-    var automaticWanted:[Track]{automaticDownloads.wanted(catalog:catalog,favorites:Set(library.favorites))}
+    var automaticEnabled:Bool{automaticDownloads.enabled || library.playlists.contains{$0.automaticDownload}}
+    var automaticWanted:[Track]{automaticDownloads.wanted(catalog:catalog,favorites:Set(library.favorites),playlistTracks:Set(library.playlists.filter(\.automaticDownload).flatMap(\.trackIDs)))}
     var automaticStatus:String{
         let rows=automaticWanted,total=rows.count,done=rows.filter{downloadIDs.contains($0.id)}.count
         if downloadQueue.jobs.contains(where:{$0.automatic==true && $0.phase == .failed}){return "En pausa por un error. Reintenta en Descargas."}
@@ -1805,7 +1806,7 @@ final class AppModel: ObservableObject {
         if q != downloadQueue{_ = saveQueue(q)}
     }
     private func reconcileAutomatic(){
-        guard account != nil, automaticDownloads.enabled || downloadQueue.jobs.contains(where:{$0.automatic==true}) else{return}
+        guard account != nil, automaticEnabled || downloadQueue.jobs.contains(where:{$0.automatic==true}) else{return}
         var q=downloadQueue
         let queued=downloadQueue.jobs
         let removed=automaticDownloads.reconcile(queue:&q,wanted:automaticWanted,have:downloadIDs,quality:offlinePrefs.downloadQuality,
@@ -1917,7 +1918,7 @@ final class AppModel: ObservableObject {
                     if graphCacheOffline==true { graphCache=nil;graphCacheOffline=nil }
                 } else { rebuildIndex() }
                 var updated=downloadQueue;updated.cancel(id);_ = saveQueue(updated)
-                if updated.jobs.isEmpty, !automaticDownloads.enabled || automaticWanted.allSatisfy({downloadIDs.contains($0.id)}) { inbox.notify(.downloads,"Descargas completadas.") }
+                if updated.jobs.isEmpty, !automaticEnabled || automaticWanted.allSatisfy({downloadIDs.contains($0.id)}) { inbox.notify(.downloads,"Descargas completadas.") }
                 if player.track?.id==id,player.loading{player.preferAvailableFile()}
                 karaoke.pump()
                 // Cover caching is independent, never holds a queue slot.

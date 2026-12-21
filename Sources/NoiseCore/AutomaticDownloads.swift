@@ -19,15 +19,15 @@ public struct AutomaticDownloads:Codable,Equatable,Sendable{
     public mutating func skip(_ id:String){skipped.insert(id)}
     public mutating func allow(_ id:String){skipped.remove(id)}
     public mutating func reset(){skipped=[]}
-    public func wanted(catalog:[Track],favorites:Set<String>)->[Track]{
-        guard enabled else{return []}
+    public func wanted(catalog:[Track],favorites:Set<String>,playlistTracks:Set<String>=[])->[Track]{
+        guard enabled || !playlistTracks.isEmpty else{return []}
         let albums=Set(rules.filter{$0.hasPrefix("album:")}.map{String($0.dropFirst(6))})
         let artists=Set(rules.filter{$0.hasPrefix("artist:")}.map{String($0.dropFirst(7))})
         let likes=rules.contains("favorites")
         var seen=Set<String>()
         return catalog.filter{track in
             guard track.visible != false,!track.isLocal,track.source != nil,seen.insert(track.id).inserted else{return false}
-            return all || (likes && favorites.contains(track.id)) || albums.contains(track.albumKey) ||
+            return all || playlistTracks.contains(track.id) || (likes && favorites.contains(track.id)) || albums.contains(track.albumKey) ||
                 (!artists.isEmpty && ([track.artist]+(track.artists ?? [])).contains{artists.contains($0.folded)})
         }
     }
@@ -37,7 +37,7 @@ public struct AutomaticDownloads:Codable,Equatable,Sendable{
         let wantedIDs=Set(wanted.map(\.id)).subtracting(skipped)
         let removed=Set(queue.jobs.filter{$0.automatic==true && !wantedIDs.contains($0.id)}.map(\.id))
         for id in removed{queue.cancel(id)}
-        guard canFeed,enabled,!queue.paused,!queue.jobs.contains(where:{$0.automatic==true && $0.phase == .failed}) else{return removed}
+        guard canFeed,(enabled || !wantedIDs.isEmpty),!queue.paused,!queue.jobs.contains(where:{$0.automatic==true && $0.phase == .failed}) else{return removed}
         let existing=Set(queue.jobs.map(\.id)).union(have)
         let capacity=max(0,6-queue.jobs.filter{$0.phase != .failed}.count)
         let next=Array(wanted.lazy.filter{!existing.contains($0.id) && wantedIDs.contains($0.id)}.prefix(capacity))
