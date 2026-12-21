@@ -51,6 +51,9 @@ struct MainView: View {
                             .padding(.horizontal, 30).padding(.top, 25).padding(.bottom, 30)
                             .frame(maxWidth: .infinity, alignment: .center)
                     }.defaultScrollAnchor(.top)
+                     .id(model.route)
+                     .transition(reduceMotion ? .identity : .opacity)
+                     .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:model.route)
                     }
                 }.background(colors.background)
             }.opacity(model.expandedPlayer ? 0:1).allowsHitTesting(!model.expandedPlayer)
@@ -92,9 +95,7 @@ struct MainView: View {
                 if let id = deleteID { model.edit(LibraryOperation(.deletePlaylist, target: id)); model.navigate(.library, topLevel: true) }
             }
         } message: { Text("Se eliminará de tu biblioteca y, si iniciaste sesión, de los demás dispositivos sincronizados.") }
-        .alert("Nøise", isPresented: Binding(get: { model.notification != nil }, set: { if !$0 { model.notification = nil } })) {
-            Button("Aceptar", role: .cancel) { model.notification = nil }
-        } message: { Text(model.notification ?? "") }
+        .overlay(alignment:.bottom) { StatusBanner(model:model) }
         .onChange(of: model.route) { _, value in if value == .search { searchFocused = true } }
         .onChange(of:model.globalCatalogIdentity){_,value in if directScope != value{directScope=nil};requestedGlobal=nil;globalSearch.clear()}
         .onChange(of:model.globalCatalogScope){_,value in if value==nil{globalSearch.clear()}}
@@ -173,6 +174,18 @@ struct MainView: View {
     @ViewBuilder private var page: some View {
         switch model.route {
         case .home: home
+        case .albums:
+            heading("Álbumes")
+            SearchCollectionGrid(model:model,rows:model.searchCollections(.album))
+        case .artists:
+            heading("Artistas")
+            SearchCollectionGrid(model:model,rows:model.searchCollections(.artist))
+        case .recent:
+            heading("Recientes")
+            TrackList(model:model,tracks:model.recents.filter { !model.isOffline || $0.isLocal || model.availableLocally($0.id) })
+        case .songs:
+            heading("Música")
+            TrackList(model:model,tracks:model.searchableTracks)
         case .search: searchPage
         case .library: libraryPage
         case .favorites: heading("Favoritas", "\(model.favorites.count) canciones"); collectionActions(model.favorites); TrackList(model: model, tracks: model.favorites)
@@ -267,6 +280,7 @@ struct MainView: View {
     }
     @ViewBuilder private var home: some View {
         heading("Inicio")
+        ReleaseStrip()
         if model.tracks.isEmpty {
             VStack(spacing: 11) {
                 NoiseMark().frame(width: 76, height: 67).foregroundStyle(colors.accent)
@@ -294,6 +308,7 @@ struct MainView: View {
     @ViewBuilder private func homeModule(_ module:String) -> some View {
         switch module {
         case "recommendations":
+            MonthlyHighlight(model:model)
             HomeHero(model:model,player:model.player,colors:colors,activity:model.friendActivity)
         case "moments":
             MomentsLaunchCard(model:model,player:model.player)
@@ -308,11 +323,12 @@ struct MainView: View {
                 }.buttonStyle(.plain)
             }
         case "recent":
-            if !model.recentCards.isEmpty {
-                SectionTitle(title: "Recientes")
+            let cards = model.recentCards
+            if !cards.isEmpty {
+                Button { model.navigate(.recent) } label: { SectionTitle(title:"Recientes  ›") }.buttonStyle(.plain)
                 ScrollView(.horizontal,showsIndicators:false){
                     HStack(alignment:.top,spacing:13){
-                        ForEach(model.recentCards){card in
+                        ForEach(cards){card in
                             CoverCard(model:model,song:card.track,title:card.title,subtitle:card.subtitle,personalCover:card.kind == .playlist ? model.playlist(String(card.id.dropFirst(9)))?.cover:nil,collection:card.kind == .playlist ? model.playlist(String(card.id.dropFirst(9))).map{model.items($0)}:nil){
                                 switch card.kind{
                                 case .song:model.play(card.track,in:[card.track])
@@ -325,7 +341,7 @@ struct MainView: View {
                 }
             }
         case "added":
-            SectionTitle(title:"Añadido recientemente")
+            Button { model.navigate(.songs) } label: { SectionTitle(title:"Añadido recientemente  ›") }.buttonStyle(.plain)
             songCards(Array(model.searchableTracks.prefix(10)))
         case "playlists":
             if !model.playlists.isEmpty {
@@ -337,8 +353,8 @@ struct MainView: View {
             HStack {
                 Button("Favoritas"){model.navigate(.favorites)}
                 Button("Descargas"){model.navigate(.downloads)}
-                Button("Playlists"){model.navigate(.library)}
-                Button("Géneros"){model.navigate(.genres)}
+                Button("Álbumes"){model.navigate(.albums)}
+                Button("Artistas"){model.navigate(.artists)}
             }.buttonStyle(.bordered).controlSize(.large)
         default: EmptyView()
         }

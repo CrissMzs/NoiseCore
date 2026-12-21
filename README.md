@@ -1,4 +1,4 @@
-# NøiseCore · 0.54.0
+# NøiseCore · 0.55.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.55.0
+
+Inicio con tarjeta mensual, accesos a discos y artistas, Música y Recientes. Avisos no bloqueantes y novedades locales. Liquid Glass usa la API nativa con SDK y macOS 26 compatibles y material en sistemas anteriores. Se registra el resumen de la dependencia pública para estabilizar la descarga tras un HTTP 403.
 
 ## Novedades 0.54.0
 

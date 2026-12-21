@@ -117,3 +117,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.53.0 · Bandeja Realtime por cuenta, chats sin leer, historial local y avisos opcionales para mensajes, likes, descargas, Share y aprobaciones. Se detiene al pasar a sin conexión. Pendiente validar entrega con dos cuentas y permisos de macOS.
 
 - 0.54.0 · Song DNA desde el menú del reproductor, créditos locales y consulta Deezer con validación de canción, artista, álbum e ISRC. Caché por cuenta y cuatro grupos de créditos. Falta replicar el mapa animado completo.
+
+- 0.55.0 · Inicio con tarjeta mensual, accesos a discos y artistas, Música y Recientes. Avisos no bloqueantes y novedades locales. Liquid Glass usa la API nativa con SDK y macOS 26 compatibles y material en sistemas anteriores. Se registra el resumen de la dependencia pública para estabilizar la descarga tras un HTTP 403.

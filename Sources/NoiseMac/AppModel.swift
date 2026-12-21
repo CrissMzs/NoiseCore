@@ -8,10 +8,14 @@ import NoiseCore
 
 enum Route: Hashable {
     case storeCollection(StoreItem), notifications
-    case home, search, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
+    case home, search, albums, artists, recent, songs, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
     var title: String {
         switch self {
         case .home: return "Inicio"
+        case .albums:return "Álbumes"
+        case .artists:return "Artistas"
+        case .recent:return "Recientes"
+        case .songs:return "Música"
         case .search: return "Buscar"
         case .library: return "Biblioteca"
         case .favorites: return "Favoritas"

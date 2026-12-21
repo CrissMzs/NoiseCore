@@ -50,7 +50,15 @@ struct PlayerGlass:ViewModifier {
                 if glass || moments {
                     if reduce {shape.fill(.black.opacity(0.94))}
                     else if glass {
+                        #if compiler(>=6.2)
+                        if #available(macOS 26.0, *) {
+                            Color.clear.glassEffect(.regular,in:shape).opacity(blur/100)
+                        } else {
+                            shape.fill(.ultraThinMaterial).opacity(blur/100)
+                        }
+                        #else
                         shape.fill(.ultraThinMaterial).opacity(blur/100)
+                        #endif
                         shape.fill(.white.opacity(level/950))
                         shape.strokeBorder(LinearGradient(colors:[.white.opacity(level/180),.white.opacity(0.03),.white.opacity(level/300)],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:1)
                     }else{shape.fill(.ultraThinMaterial)}

@@ -127,7 +127,7 @@ struct SearchResultsPage:View{
     }
 }
 @MainActor
-private struct SearchCollectionGrid:View{
+struct SearchCollectionGrid:View{
     @ObservedObject var model:AppModel
     let rows:[SearchCollection]
     var body:some View{
