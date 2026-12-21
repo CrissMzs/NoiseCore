@@ -85,3 +85,5 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 - 0.54.0 · Song DNA desde el menú del reproductor, créditos locales y consulta Deezer con validación de canción, artista, álbum e ISRC. Caché por cuenta y cuatro grupos de créditos. Falta replicar el mapa animado completo.
 
 - 0.55.0 · Inicio con tarjeta mensual, accesos a discos y artistas, Música y Recientes. Avisos no bloqueantes y novedades locales. Liquid Glass usa la API nativa con SDK y macOS 26 compatibles y material en sistemas anteriores. Se registra el resumen de la dependencia pública para estabilizar la descarga tras un HTTP 403.
+
+- 0.56.0 · Tienda sin conexión con búsqueda local, cambio automático de Spotify a Deezer al fallar la consulta inicial, paginación con proveedor fijo y acciones de colección por coincidencias. Reproducción sin red desde la primera canción disponible. Se admite la página oficial de la distribución como fuente secundaria del checksum.

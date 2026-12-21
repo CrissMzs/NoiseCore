@@ -528,9 +528,10 @@ struct MainView: View {
         }
     }
     private func collectionActions(_ rows: [Track],showDownload:Bool=true) -> some View {
-        HStack(spacing: 10) {
-            Button { if let first = rows.first { model.player.shuffle = false; model.play(first, in: rows) } } label: { Label("Reproducir", systemImage: "play.fill") }.buttonStyle(.borderedProminent).controlSize(.large).disabled(rows.isEmpty)
-            Button { if let first = rows.randomElement() { model.player.shuffle = true; model.play(first, in: rows) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large).disabled(rows.isEmpty)
+        let playable = model.isOffline ? rows.filter { $0.isLocal || model.availableLocally($0.id) } : rows
+        return HStack(spacing: 10) {
+            Button { if let first = playable.first { model.player.shuffle = false; model.play(first, in: rows) } } label: { Label("Reproducir", systemImage: "play.fill") }.buttonStyle(.borderedProminent).controlSize(.large).disabled(playable.isEmpty)
+            Button { if let first = playable.randomElement() { model.player.shuffle = true; model.play(first, in: rows) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large).disabled(playable.isEmpty)
             if model.account != nil,showDownload,rows.contains(where:{!$0.isLocal}){
                 let complete=rows.allSatisfy{$0.isLocal || model.downloadIDs.contains($0.id)}
                 Button{if complete{model.navigate(.downloads)}else{model.enqueueDownloads(rows)}}label:{

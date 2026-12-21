@@ -16,6 +16,10 @@ struct StoreView:View{
     @State private var error=""
     @State private var offset=0
     @State private var task:Task<Void,Never>?
+    private var matchedTracks:[Track] {
+        var seen=Set<String>()
+        return items.compactMap { matches[$0.id] }.filter { seen.insert($0.id).inserted }
+    }
     var body:some View{
         VStack(alignment:.leading,spacing:17){
             Text("Tienda integrada").font(.largeTitle.bold())
@@ -23,7 +27,10 @@ struct StoreView:View{
                 EmptyMessage(icon:"music.note.list",title:"Tienda desactivada",detail:"Activa la búsqueda de catálogo.")
                 Button("Activar tienda"){model.setStoreEnabled(true)}.buttonStyle(.borderedProminent)
             }else if model.isOffline{
-                EmptyMessage(icon:"wifi.slash",title:"Sin conexión",detail:"Tu biblioteca y descargas siguen disponibles.")
+                Label("Sin conexión · Solo música disponible en este Mac",systemImage:"wifi.slash")
+                TextField("Buscar en tu música",text:$query).textFieldStyle(.roundedBorder)
+                let rows = query.isEmpty ? model.searchableTracks : model.rankedSearch(query)
+                TrackList(model:model,tracks:rows)
             }else{
                 if selected == nil, model.spotify != nil { SpotifyImport(model:model) }
                 if let selected{
@@ -40,16 +47,25 @@ struct StoreView:View{
                 }
                 if loading{ProgressView().controlSize(.small)}
                 if !error.isEmpty{Text(error).font(.callout).foregroundStyle(.secondary)}
-                ForEach(items){item in row(item)}
+                if let selected, selected.kind == .album || selected.kind == .playlist {
+                    StoreCollectionActions(model:model,item:selected,tracks:matchedTracks,total:items.count,partial:hasNext,loading:loading)
+                } else if selected == nil, let first=items.first {
+                    Text(first.id.hasPrefix("s") ? "Spotify" : "Deezer").font(.caption.bold()).foregroundStyle(.secondary)
+                }
+                LazyVStack(spacing:8) { ForEach(items){item in row(item)} }
                 if hasNext{Button("Cargar más"){search(more:true)}.buttonStyle(.bordered).disabled(loading)}
             }
         }.task(id:initialSelection){if let initialSelection{selected=initialSelection;search()}}.onDisappear{task?.cancel()}
+            .onChange(of:model.isOffline) { _,offline in
+                if offline { task?.cancel();loading=false }
+                else if selected != nil || !query.isEmpty { search() }
+            }
     }
     private func row(_ item:StoreItem)->some View{
         let local=matches[item.id]
         return HStack(spacing:10){
             Button{
-                if item.kind == .track{if let local{model.play(local,in:[local])}else{model.startPreview(item)}}
+                if item.kind == .track{if let local{model.play(local,in:selected == nil ? [local] : matchedTracks)}else{model.startPreview(item)}}
                 else if initialSelection != nil{model.navigate(.storeCollection(item))}else{selected=item;search()}
             }label:{
                 ZStack{StoreArt(url:item.cover,size:49)
@@ -60,8 +76,9 @@ struct StoreView:View{
             if item.explicit{Text("E").font(.caption2.bold()).padding(3).background(.secondary.opacity(0.13),in:RoundedRectangle(cornerRadius:3)).help("Contenido explícito")}
             Spacer()
             if let local{
+                DownloadStatusButton(model:model,track:local)
                 Label("En biblioteca",systemImage:"checkmark.circle.fill").font(.caption).foregroundStyle(.secondary)
-                IconButton(symbol:"play.fill",label:"Reproducir"){model.play(local,in:[local])}
+                IconButton(symbol:"play.fill",label:"Reproducir"){model.play(local,in:selected == nil ? [local] : matchedTracks)}
             }else if item.kind == .track, item.preview != nil{
                 IconButton(symbol:preview.item?.id==item.id ? "stop.circle":"play.circle",label:"Preview"){model.startPreview(item)}
             }else if item.kind != .track{
@@ -73,12 +90,13 @@ struct StoreView:View{
         task?.cancel();if !more{items=[];matches=[:];offset=0;hasNext=false}
         let text=query.trimmingCharacters(in:.whitespacesAndNewlines),selection=selected,kind=self.kind,index=offset
         guard selection != nil || !text.isEmpty else{loading=false;return}
+        let continuation=more ? items.first?.id:nil
         loading=true;error=""
         task=Task{
             do{
                 let page:StorePageResult
                 if let selection{page=try await model.storeCollection(selection,index:index)}
-                else{page=try await model.storeSearch(kind:kind,query:text,index:index)}
+                else{page=try await model.storeSearch(kind:kind,query:text,index:index,continuing:continuation)}
                 guard !Task.isCancelled else{return}
                 let catalog=model.tracks
                 let work=Task.detached(priority:.utility){()->[String:Track] in
@@ -119,5 +137,31 @@ struct PreviewToast:View{
                 }.frame(width:43,height:43)
             }.padding(8).padding(.leading,3).background(.regularMaterial,in:Capsule()).shadow(radius:10,y:5)
         }
+    }
+}
+
+@MainActor
+private struct StoreCollectionActions:View {
+    @ObservedObject var model:AppModel
+    let item:StoreItem
+    let tracks:[Track]
+    let total:Int
+    let partial:Bool
+    let loading:Bool
+    var body:some View {
+        VStack(alignment:.leading,spacing:9) {
+            Text("\(tracks.count) disponibles en Nøise de \(total) consultadas").font(.callout).foregroundStyle(.secondary)
+            if !tracks.isEmpty {
+                HStack {
+                    Button("Reproducir") { if let first=tracks.first { model.play(first,in:tracks) } }.buttonStyle(.borderedProminent)
+                    Button("Descargar disponibles") { model.enqueueDownloads(tracks) }
+                        .disabled(tracks.allSatisfy { model.downloadIDs.contains($0.id) })
+                    Button("Guardar playlist") {
+                        do { try model.saveImport(item.title,ids:tracks.map(\.id),download:false) }
+                        catch { model.notification=error.localizedDescription }
+                    }.disabled(partial || loading).help(partial ? "Carga todas las páginas antes de guardar." : "Guarda solo las canciones disponibles en Nøise.")
+                }
+            }
+        }.padding(.bottom,6)
     }
 }

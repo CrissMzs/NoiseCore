@@ -251,7 +251,7 @@ final class AppModel: ObservableObject {
     @Published var homeLayout = HomeLayout() {
         didSet { if homeLayout != oldValue { try? store.write(homeLayout,name:"home-layout") } }
     }
-    @Published var spotify: SpotifyCatalog?
+    @Published var spotify: SpotifyCatalog? { didSet { retrySpotifyAfter = .distantPast } }
     @Published var spotifyID = ""
     @Published var provider: CatalogProvider = .automatic
     var providerName: String { provider == .automatic ? (spotify == nil ? "Deezer" : "Spotify") : provider.rawValue }
@@ -966,15 +966,24 @@ final class AppModel: ObservableObject {
         guard let account,let config,storeEnabled else{return nil}
         return config.supabaseUrl+"|"+config.workerUrl+"|"+account.id+"|"+providerName+"|"+spotifyID
     }
+    private var retrySpotifyAfter = Date.distantPast
     var globalCatalogScope:String?{online && !isOffline ? globalCatalogIdentity:nil}
-    func storeSearch(kind:StoreKind,query:String,index:Int=0)async throws->StorePageResult{
+    func storeSearch(kind:StoreKind,query:String,index:Int=0,continuing:String?=nil)async throws->StorePageResult{
         guard let client,account != nil,storeEnabled,!isOffline else{throw NoiseError.noSession}
         let epoch=generation
-        if providerName == "Spotify" {
+        let useSpotify = continuing.map { $0.hasPrefix("s") } ?? (provider == .spotify || (provider == .automatic && spotify != nil && Date() >= retrySpotifyAfter))
+        if useSpotify {
             guard let spotify else { throw SpotifyFailure.login }
-            let page = try await spotify.page(kind:kind, query:query, index:index)
-            guard generation == epoch, self.spotify === spotify, storeEnabled, !isOffline else { throw NoiseError.changedAccount }
-            return page
+            do {
+                let page = try await spotify.page(kind:kind, query:query, index:index)
+                guard generation == epoch, self.spotify === spotify, storeEnabled, !isOffline else { throw NoiseError.changedAccount }
+                return page
+            } catch {
+                try Task.checkCancellation()
+                guard provider == .automatic, generation == epoch, self.spotify === spotify,
+                      index == 0, storeEnabled, !isOffline else { throw error }
+                retrySpotifyAfter = Date().addingTimeInterval(60)
+            }
         }
         let value=try await client.deezerCatalog(path:kind == .track ? "search":"search/"+kind.rawValue,query:query,index:index)
         guard generation==epoch,storeEnabled,!Task.isCancelled else{throw NoiseError.changedAccount}
