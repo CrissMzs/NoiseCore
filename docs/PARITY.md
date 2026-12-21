@@ -43,3 +43,5 @@ Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 5. Migrar motor avanzado y medir continuidad a distintos sample rates,
    cambios de dispositivo, seek, pausas, sleep/wake y red intermitente.
 6. Incorporar módulos restantes siguiendo sus contratos y pruebas originales.
+
+- 0.37.0 · Forma de onda local, letra al arrastrar la barra, selección de fragmentos para compartir, archivos LRC junto al audio y cola recuperable sin conexión. Pendiente comparación en hardware.

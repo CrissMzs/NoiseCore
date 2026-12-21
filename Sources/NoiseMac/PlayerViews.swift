@@ -32,23 +32,47 @@ struct PlayerTransport: View {
 }
 @MainActor
 struct PlayerTimeline: View {
+    @ObservedObject var model: AppModel
     @ObservedObject var player: NativePlayer
     var accent: Color
     var compact = false
     @State private var scrubbed: Double = 0
     @State private var dragging = false
+    @State private var file:URL?
+    @State private var editingID:String?
     var body: some View {
+        let current=dragging ? scrubbed:player.position
+        VStack(spacing:0){
+        if !compact {
+            PlaybackWaveform(file:file,progress:current/max(1,player.duration),accent:accent)
+                .task(id:(player.track?.id ?? "")+String(model.downloadIDs.contains(player.track?.id ?? ""))){
+                    file=player.track.flatMap{model.localAudio($0)}
+                }
+        }
         HStack(spacing: 8) {
             if !compact {Text(durationLabel(dragging ? scrubbed : player.position)).frame(width:39,alignment:.trailing)}
             Slider(value: Binding(get: { dragging ? scrubbed : min(player.position, max(1, player.duration)) }, set: {
                 scrubbed = $0
                 if !dragging { player.seek($0) }
             }), in: 0...max(1, player.duration), onEditingChanged: { editing in
-                if editing { scrubbed = player.position; dragging = true }
-                else { player.seek(scrubbed); dragging = false }
+                if editing { if model.lyricsTrackID != player.track?.id { model.loadLyrics(for:player.track) }; editingID=player.track?.id; scrubbed = player.position; dragging = true }
+                else { if dragging,editingID==player.track?.id {player.seek(scrubbed)}; dragging = false;editingID=nil }
             }).tint(accent).disabled(player.track == nil || player.duration <= 0)
             if !compact {Text(durationLabel(player.duration)).frame(width:39,alignment:.leading)}
         }.font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
+        }
+        .overlay(alignment:.top){
+            if dragging {
+                let rows=model.lyricsDisplay
+                let index=LyricPresentation.active(rows,position:scrubbed)
+                let line=index.flatMap{rows.indices.contains($0) ? rows[$0].text:nil}
+                Text([durationLabel(scrubbed),model.lyricsTrackID==editingID ? line:nil].compactMap{$0}.joined(separator:"  "))
+                    .font(.callout.weight(.medium)).lineLimit(2).padding(8)
+                    .background(.regularMaterial,in:RoundedRectangle(cornerRadius:9))
+                    .fixedSize(horizontal:false,vertical:true).offset(y:compact ? 18:-42).allowsHitTesting(false)
+            }
+        }
+        .onChange(of:player.track?.id){_,_ in dragging=false;editingID=nil}
     }
 }
 @MainActor
@@ -75,7 +99,7 @@ struct DesktopPlayerBar: View {
                         Text("Nøise").font(.system(size:13,weight:.semibold))
                         Text("Elige una canción").font(.caption2).foregroundStyle(colors.muted).lineLimit(1)
                     }
-                    PlayerTimeline(player:player,accent:colors.accent,compact:true)
+                    PlayerTimeline(model:model,player:player,accent:colors.accent,compact:true)
                         .frame(height:11)
                 }.frame(minWidth:74,maxWidth:.infinity,alignment:.leading)
                 if let song=player.track{
@@ -186,7 +210,7 @@ struct FullPlayer: View {
                                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                             }
                         }
-                        PlayerTimeline(player:player,accent:colors.accent)
+                        PlayerTimeline(model:model,player:player,accent:colors.accent)
                         PlayerTransport(player:player,accent:colors.accent,large:true).frame(maxWidth:.infinity)
                         HStack(spacing:7){
                             Image(systemName:"speaker.fill").font(.caption2)
@@ -243,12 +267,14 @@ struct LyricsPanel: View {
     @ObservedObject var player: NativePlayer
     var colors: NoiseColors
     @State private var confirmDownload=false
+    @State private var sharing=false
     var body:some View{
         VStack(alignment:.leading,spacing:8){
             if let doc=model.lyrics{
                 HStack{
                     if let source=doc.source{Text(source.label).font(.caption2).foregroundStyle(colors.muted)}
                     Spacer()
+                    IconButton(symbol:"square.and.arrow.up",label:"Compartir fragmento",color:colors.muted){sharing=true}.disabled(!doc.hasText)
                     IconButton(symbol:model.lyricsDownloaded ? "checkmark.circle.fill":"arrow.down.circle",label:model.lyricsDownloaded ? "Eliminar letra descargada":"Descargar letra",color:model.lyricsDownloaded ? colors.accent:colors.muted){
                         confirmDownload=true
                     }.disabled(!model.lyricsDownloaded && !doc.hasText)
@@ -260,6 +286,10 @@ struct LyricsPanel: View {
                 ProgressView("Buscando letra…").frame(maxWidth:.infinity,maxHeight:.infinity)
             }else{EmptyMessage(icon:"quote.bubble",title:"Sin letra disponible",detail:"")}
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            .sheet(isPresented:$sharing){
+                if let song=player.track,let doc=model.lyrics{LyricExcerpt(track:song,document:doc)}
+            }
+            .onChange(of:player.track?.id){_,_ in sharing=false;confirmDownload=false}
             .confirmationDialog(model.lyricsDownloaded ? "¿Eliminar letra descargada?":"¿Descargar letra?",isPresented:$confirmDownload,titleVisibility:.visible){
                 Button(model.lyricsDownloaded ? "Eliminar":"Descargar",role:model.lyricsDownloaded ? .destructive:nil){model.toggleDownloadedLyrics()}
                 Button("Cancelar",role:.cancel){}

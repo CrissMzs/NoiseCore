@@ -344,7 +344,7 @@ final class AppModel: ObservableObject {
     @Published var lyricsLoading = false
     private var lyricsSession:[String:LyricsDocument]=[:]
     private var lyricEpoch=UUID()
-    private var lyricsTrackID:String?
+    private(set) var lyricsTrackID:String?
     @Published var folderName = ""
     @Published var scanningFolder = false
     private let root: URL
@@ -379,6 +379,10 @@ final class AppModel: ObservableObject {
         player.resolve = { [weak self] song in
             guard let self else { throw NoiseError.changedAccount }
             return try await self.resolveAudio(song)
+        }
+        player.canPlayInQueue = { [weak self] song in
+            guard let self else { return false }
+            return !self.offlinePrefs.offlineOnly || song.isLocal || self.downloadIDs.contains(song.id)
         }
         player.localURL={[weak self] track in self?.localAudio(track)}
         player.mixPlanProvider={[weak self] id,rows,index,next in self?.mixPlan(id:id,rows:rows,index:index,next:next)}
@@ -659,9 +663,15 @@ final class AppModel: ObservableObject {
             player.audioPreferences=(try store.read(NativeAudioPreferences.self,name:"audio-preferences") ?? NativeAudioPreferences()).normalized
             rebuildIndex()
             if let saved = try store.read(PlaybackSnapshot.self, name: "playback") {
-                player.restore(saved, tracks: byID)
+                restorePlayback(saved)
             }
         } catch { notification = "No se pudo leer la copia local: " + error.localizedDescription }
+    }
+    private func restorePlayback(_ saved:PlaybackSnapshot) {
+        if offlinePrefs.offlineOnly || account == nil {
+            let ids = Set(byID.values.lazy.filter { $0.isLocal || self.downloadIDs.contains($0.id) }.map(\.id))
+            if let filtered=saved.available(in:ids) { player.restore(filtered,tracks:byID) }
+        } else { player.restore(saved,tracks:byID) }
     }
     private func rebuildIndex() {
         graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID()
@@ -690,7 +700,7 @@ final class AppModel: ObservableObject {
                 try currentStore.write(remote.map { $0.withoutEphemeralCover() }, name: "catalog")
                 catalog = remote; rebuildIndex(); online = true;pumpDownloads()
                 if player.track == nil, let saved = try? currentStore.read(PlaybackSnapshot.self, name: "playback") {
-                    player.restore(saved, tracks: byID)
+                    restorePlayback(saved)
                 }
                 syncStatus = journal.pending.isEmpty ? "En línea" : "Cambios pendientes"
             } catch {
@@ -990,7 +1000,7 @@ final class AppModel: ObservableObject {
             folderName=folder.lastPathComponent
             local = result; rebuildIndex(); scanningFolder = false
             if player.track == nil, let saved = try? store.read(PlaybackSnapshot.self, name: "playback") {
-                player.restore(saved, tracks: byID)
+                restorePlayback(saved)
             }
             if result.isEmpty { notification = "No se encontraron audios compatibles en esta carpeta." }
         }
@@ -1378,7 +1388,9 @@ final class AppModel: ObservableObject {
                 startDeviceLoop();friendActivity.start();share.start();scheduleSocialRefresh()
                 refresh();sync();syncStats()
             }
+            if lyricsTrackID != nil { loadLyrics(for:player.track) }
             cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()
+            player.refreshPreparedAudio()
         }
         pumpDownloads()
     }
@@ -1650,7 +1662,7 @@ final class AppModel: ObservableObject {
             }
         }catch{notification="No se pudo guardar el cambio de letra: "+error.localizedDescription}
     }
-    func loadLyrics(for track:Track?){
+    func loadLyrics(for track:Track?,checkLocal:Bool=true){
         lyricsTask?.cancel();lyricEpoch=UUID();lyrics=nil;lyricsLoading=false;lyricsDownloaded=false;lyricsTrackID=track?.id
         guard let track else{return}
         let epoch=generation,request=lyricEpoch,currentStore=store,prefs=lyricPrefs
@@ -1661,6 +1673,18 @@ final class AppModel: ObservableObject {
         if let saved{lyrics=saved}
         else if let cached=lyricsSession[cacheKey]{lyrics=cached}
         else if prefs.effectiveProvider != .karalyr,let legacy=try? currentStore.read(LyricsDocument.self,name:"lyrics-"+OfflineStore.digest(track.id)){lyrics=legacy}
+        if checkLocal,let path=track.localPath, saved == nil {
+            let url=URL(fileURLWithPath:path)
+            lyricsLoading=lyrics==nil
+            lyricsTask=Task { [weak self] in
+                let result=await Task.detached(priority:.utility){LocalLyrics.read(beside:url)}.value
+                guard let self,self.generation==epoch,self.lyricEpoch==request,!Task.isCancelled else{return}
+                self.lyricsLoading=false
+                if let result { self.lyrics=result }
+                else if !self.offlinePrefs.offlineOnly { self.loadLyrics(for:track,checkLocal:false) }
+            }
+            return
+        }
         guard !offlinePrefs.offlineOnly else{return}
         if let doc=lyricsSession[cacheKey],doc.rank(preferences:prefs)>0{return}
         if let saved,(!prefs.wordSync || saved.hasWords),(!prefs.preferKanji || saved.japaneseScore==2),

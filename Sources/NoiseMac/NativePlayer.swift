@@ -327,11 +327,17 @@ final class NativePlayer: ObservableObject {
         }
         publishNowPlaying(); saveSnapshot(force: true)
     }
+    var canPlayInQueue: ((Track)->Bool)?
+    private func available(_ i:Int)->Bool { canPlayInQueue?(queue[i]) ?? true }
+    private func sequentialNext()->Int? {
+        if let next=queue.indices.dropFirst(index+1).first(where:available){return next}
+        return repeatMode == .all ? queue.indices.first(where:available):nil
+    }
     func previous() {
         if remoteGate?("prev",nil,0)==true{return}
         if position > 3 { seek(0); return }
         guard !queue.isEmpty else { return }
-        index = max(0, index - 1); load(queue[index])
+        index = queue.indices.prefix(index).reversed().first(where:available) ?? index; load(queue[index])
     }
     func next() { if remoteGate?("next",nil,0)==true{return};advance(automatic: false) }
     private func advance(automatic: Bool) {
@@ -346,11 +352,10 @@ final class NativePlayer: ObservableObject {
         }
         if repeatMode == .one, automatic {load(queue[index]);return}
         if shuffle, queue.count > 1 {
-            let candidates = queue.indices.filter { $0 != index }
+            let candidates = queue.indices.filter { $0 != index && available($0) }
             if let next = candidates.randomElement() { index = next; load(queue[index]); return }
         }
-        if index + 1 < queue.count {waitingContinuation=false;index += 1;load(queue[index]);return}
-        if repeatMode == .all { index = 0; load(queue[0]); return }
+        if let next=sequentialNext(){waitingContinuation=false;index=next;load(queue[index]);return}
         wantsPlay = false; player.pause(); if usingPCM {pcm.stop();usingPCM=false}
         loading=false;playing=false;waitingContinuation=true;publishNowPlaying();saveSnapshot(force:true)
         onNeedRecommendations?()
@@ -420,9 +425,7 @@ final class NativePlayer: ObservableObject {
         let next:Int?
         if repeatMode == .one {next=index}
         else if shuffle{next=nil}
-        else if index+1<queue.count{next=index+1}
-        else if repeatMode == .all{next=0}
-        else{next=nil}
+        else{next=sequentialNext()}
         guard let next else{pcm.setNext(url:nil,index:nil,plan:nil);return}
         let p=audioPreferences.normalized
         var plan:MixPlan?
@@ -444,7 +447,7 @@ final class NativePlayer: ObservableObject {
         let removed=queue[offset];if automaticIDs.contains(removed.id){blockedAutomaticIDs.insert(removed.id);automaticIDs.remove(removed.id)}
         queue.remove(at: offset); if offset < index { index -= 1; if usingPCM,let track{load(track,offset:position,play:wantsPlay,continuation:true); return} };updateLookahead(resetCommitted:true);saveSnapshot(force:true);onNeedRecommendations?()
     }
-    func jump(to offset: Int) { guard queue.indices.contains(offset) else { return };if remoteGate?("select",queue[offset],0)==true{return};waitingContinuation=false;index=offset;load(queue[index]) }
+    func jump(to offset: Int) { guard queue.indices.contains(offset) else { return };guard available(offset) else{error="Esta canción no está descargada.";return};if remoteGate?("select",queue[offset],0)==true{return};waitingContinuation=false;index=offset;load(queue[index]) }
     func stop() {
         onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
