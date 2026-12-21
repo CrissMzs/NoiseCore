@@ -19,6 +19,20 @@ final class NativeImportTests:XCTestCase {
         XCTAssertEqual(job.parameters.first(where:{$0.name=="stream"})?.value,"1")
     }
 
+    func testDelayedRetryDoesNotBlockLaterJobs() {
+        let now=Date(timeIntervalSince1970:1000)
+        var job=ImportJob(title:"Uno",artist:"Artista",album:"Album",duration:180)
+        XCTAssertTrue(job.postpone("Red",now:now))
+        var queue=ImportQueue()
+        queue.jobs=[job,ImportJob(title:"Dos",artist:"Artista",album:"Album",duration:180)]
+        XCTAssertEqual(queue.next(now:now),1)
+        XCTAssertEqual(queue.next(now:now.addingTimeInterval(16)),0)
+        XCTAssertTrue(job.postpone("Red",now:now))
+        XCTAssertTrue(job.postpone("Red",now:now))
+        XCTAssertFalse(job.postpone("Red",now:now))
+        XCTAssertEqual(job.phase,.failed)
+    }
+
     func testValidationAndSafeExtension() {
         var job=ImportJob(title:"Tema",artist:"Artista",album:"Disco",duration:180,sourceExtension:"../x")
         XCTAssertTrue(job.valid)

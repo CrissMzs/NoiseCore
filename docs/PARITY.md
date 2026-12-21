@@ -96,3 +96,5 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 - 0.60.0 · Administración nativa del catálogo: edición de artistas y álbum por el propietario, borrado de canción en R2 con confirmación y permisos renovados, conservación de descargas locales. Matriz de paridad consolidada; faltan pruebas del servidor, Telegram y otros flujos marcados.
 
 - 0.61.0 · Editor de orden de playlist con arrastre y controles de teclado/cursor, borrador local que conserva referencias no disponibles y replay seguro ante altas o bajas remotas. Reordenamiento de próximas canciones sin reiniciar una transición PCM comprometida.
+
+- 0.62.0 · Reintentos persistentes a 15, 60 y 180 segundos que no bloquean la siguiente subida, límite de espacio temporal y comprobación de cuenta durante la subida. Las aprobaciones confirmadas actualizan el historial local sin eliminar música.

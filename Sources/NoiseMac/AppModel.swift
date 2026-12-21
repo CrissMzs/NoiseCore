@@ -890,7 +890,7 @@ final class AppModel: ObservableObject {
                 for row in incoming { next[row.id]=row }
                 let arranged=next.values.sorted { ($0.createdAt ?? "",$0.id)>($1.createdAt ?? "",$1.id) }
                 try store.write(arranged.map { $0.withoutEphemeralCover() },name:"catalog")
-                catalog=arranged;rebuildIndex();pumpDownloads();succeeded=true
+                catalog=arranged;rebuildIndex();importer.markPublished(incoming.map(\.id));pumpDownloads();succeeded=true
             } catch {}
         }
     }
@@ -914,7 +914,7 @@ final class AppModel: ObservableObject {
                 }
                 guard generation == epoch, !Task.isCancelled, !isOffline else { return }
                 try currentStore.write(remote.map { $0.withoutEphemeralCover() }, name: "catalog")
-                catalog = remote; rebuildIndex(); online = true;pumpDownloads()
+                catalog = remote; rebuildIndex(); importer.markPublished(remote.map(\.id));online = true;pumpDownloads()
                 if player.track == nil, let saved = try? currentStore.read(PlaybackSnapshot.self, name: "playback") {
                     restorePlayback(saved)
                 }

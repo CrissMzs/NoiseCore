@@ -18,6 +18,7 @@ final class NativeImporter:ObservableObject {
     private var task:Task<Void,Never>?
     private var addingTask:Task<Void,Never>?
     private var permissionTask:Task<Void,Never>?
+    private var wake:Task<Void,Never>?
     private var workingID:String?
     func configure(_ model:AppModel) {
         stop()
@@ -32,6 +33,7 @@ final class NativeImporter:ObservableObject {
         task?.cancel();task=nil
         addingTask?.cancel();addingTask=nil;adding=false
         permissionTask?.cancel();permissionTask=nil
+        wake?.cancel();wake=nil
         workingID=nil;progress=nil;stage="";status="";permission=false
     }
     private func source(_ entry:ImportJob,_ file:String) throws -> URL {
@@ -65,6 +67,9 @@ final class NativeImporter:ObservableObject {
         addingTask=Task {
             defer { if generation==epoch { adding=false;addingTask=nil } }
             for url in urls.prefix(100) {
+                if queue.jobs.filter({ $0.phase == .pending || $0.phase == .failed || $0.phase == .active }).count>=100 {
+                    status="La cola admite hasta cien archivos pendientes.";break
+                }
                 if Task.isCancelled || generation != epoch { return }
                 do {
                     let entry=try await Self.ingest(url,disk:disk)
@@ -78,7 +83,9 @@ final class NativeImporter:ObservableObject {
                     if duplicate {
                         try? FileManager.default.removeItem(at:try source(entry,"input").deletingLastPathComponent())
                         status="Se omitió una coincidencia ya existente."
-                    } else { updated.jobs.append(entry);if !save(updated) {
+                    } else {
+                        if updated.jobs.count>=500,let old=updated.jobs.firstIndex(where:{$0.phase == .published}) { updated.jobs.remove(at:old) }
+                        updated.jobs.append(entry);if !save(updated) {
                         try? FileManager.default.removeItem(at:try source(entry,"input").deletingLastPathComponent());return
                     } }
                 } catch { if generation==epoch { status=error.localizedDescription } }
@@ -103,6 +110,22 @@ final class NativeImporter:ObservableObject {
         let artist=await field(.commonIdentifierArtist) ?? "Desconocido"
         let album=await field(.commonIdentifierAlbumName) ?? "Sencillos"
         let entry=ImportJob(title:title,artist:artist,album:album,duration:duration,sourceExtension:url.pathExtension.lowercased())
+        let root=disk.root.appendingPathComponent("imports")
+        let space=(try? disk.root.resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? Int64.max
+        guard space>Int64(bytes)+Int64(duration*16000)+256*1024*1024 else {
+            throw NoiseError.invalidConfiguration("No hay espacio para preparar este audio.")
+        }
+        let listing=FileManager.default.enumerator(at:root,includingPropertiesForKeys:[.fileSizeKey,.isRegularFileKey],options:[.skipsHiddenFiles])
+        var used:Int64=0
+        while let candidate=listing?.nextObject() as? URL {
+            if let attrs=try? candidate.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey]),attrs.isRegularFile==true {
+                used+=Int64(attrs.fileSize ?? 0)
+            }
+            if used>4*1024*1024*1024 { break }
+        }
+        guard used+Int64(bytes)+Int64(duration*16000)<4*1024*1024*1024 else {
+            throw NoiseError.invalidConfiguration("Completa o retira las subidas almacenadas antes de agregar más archivos.")
+        }
         let folder=disk.root.appendingPathComponent("imports").appendingPathComponent(entry.id)
         let target=folder.appendingPathComponent(entry.inputName)
         try Task.checkCancellation()
@@ -146,7 +169,7 @@ final class NativeImporter:ObservableObject {
         if !value { pump() }
     }
     func suspend() {
-        task?.cancel()
+        wake?.cancel();wake=nil;task?.cancel()
         // Active task retains ownership until its cancellation handler exits.
     }
     func remove(_ entry:ImportJob) {
@@ -157,13 +180,37 @@ final class NativeImporter:ObservableObject {
     }
     func retry(_ entry:ImportJob) {
         guard let i=queue.jobs.firstIndex(where:{$0.id==entry.id && $0.phase == .failed}) else { return }
-        var copy=queue;copy.jobs[i].phase = .pending;copy.jobs[i].error=nil
+        var copy=queue;copy.jobs[i].phase = .pending;copy.jobs[i].error=nil;copy.jobs[i].attempts=nil;copy.jobs[i].retryAt=nil
         if save(copy) { pump() }
     }
+    func markPublished(_ ids:[String]) {
+        let known=Set(ids)
+        var copy=queue
+        for i in copy.jobs.indices where copy.jobs[i].phase == .review && known.contains(copy.jobs[i].id) { copy.jobs[i].phase = .published }
+        if copy.jobs != queue.jobs { _ = save(copy) }
+    }
+    private static func transient(_ error:Error)->Bool {
+        if case NoiseError.remote(let code)=error { return code==408 || code==429 || (500...599).contains(code) }
+        if let network=error as? URLError {
+            return [.timedOut,.networkConnectionLost,.notConnectedToInternet,.cannotConnectToHost,.dnsLookupFailed,.cannotFindHost].contains(network.code)
+        }
+        return false
+    }
     func pump() {
+        wake?.cancel();wake=nil
         guard task==nil,!queue.paused,permission,let model,!model.isOffline,
-              let client=model.socialClient,let uid=model.account?.id,
-              let i=queue.jobs.firstIndex(where:{$0.phase == .pending && $0.valid}) else { return }
+              let client=model.socialClient,let uid=model.account?.id else { return }
+        guard let i=queue.next() else {
+            if let next=queue.nextRetry {
+                let generation=epoch
+                wake=Task { [weak self] in
+                    do { try await Task.sleep(for:.seconds(max(1,next.timeIntervalSinceNow))) } catch { return }
+                    guard let self,self.epoch==generation else { return }
+                    self.wake=nil;self.pump()
+                }
+            }
+            return
+        }
         let job=queue.jobs[i],generation=epoch
         var copy=queue;copy.jobs[i].phase = .active;copy.jobs[i].error=nil
         guard save(copy) else { return }
@@ -171,6 +218,7 @@ final class NativeImporter:ObservableObject {
         task=Task {
             var outcome=ImportJob.Phase.failed
             var failure:String?
+            var retryable=false
             do {
                 let original=try source(job,"input"),encoded=try source(job,"encoded.mp3"),cover=try source(job,"cover.jpg")
                 if !FileManager.default.fileExists(atPath:encoded.path) {
@@ -194,11 +242,17 @@ final class NativeImporter:ObservableObject {
                 if visible { model.receiveCatalogApproval([job.id]) }
             } catch {
                 if Task.isCancelled { outcome = .pending }
-                else { failure=error.localizedDescription }
+                else { failure=error.localizedDescription;retryable=Self.transient(error) }
             }
             guard epoch==generation else { return }
             if let index=queue.jobs.firstIndex(where:{$0.id==job.id}) {
-                var state=queue;state.jobs[index].phase=outcome;state.jobs[index].error=failure
+                var state=queue
+                if retryable,let failure {
+                    _ = state.jobs[index].postpone(failure)
+                } else {
+                    state.jobs[index].phase=outcome;state.jobs[index].error=failure
+                    state.jobs[index].retryAt=nil
+                }
                 if save(state),outcome == .published || outcome == .review,
                    let folder=try? source(job,"input").deletingLastPathComponent() {
                     try? FileManager.default.removeItem(at:folder)
@@ -247,7 +301,7 @@ struct NativeImportView:View {
                         VStack(alignment:.leading,spacing:4) {
                             Text(job.title).font(.headline).lineLimit(1)
                             Text(job.artist+" · "+job.album).foregroundStyle(.secondary).font(.caption).lineLimit(1)
-                            Text(job.error ?? label(job.phase)).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                            Text(job.phase == .pending && job.retryAt != nil ? "Reintento programado · "+(job.error ?? ""):job.error ?? label(job.phase)).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                         }
                         Spacer()
                         if job.phase == .failed { Button("Reintentar") { service.retry(job) } }

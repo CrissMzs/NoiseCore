@@ -712,6 +712,7 @@ extension CloudClient {
         let epoch=generation
         guard try await uploadPermission(),generation==epoch else { throw NoiseError.unauthorized }
         if let prior=try await submissionStatus(job) { return prior }
+        guard generation==epoch,session?.user.id==expectedUID else { throw NoiseError.changedAccount }
         guard file.isFileURL,let size=try file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
               (12...90*1024*1024).contains(size) else { throw NoiseError.invalidFile }
         var parameters=job.parameters
@@ -722,6 +723,7 @@ extension CloudClient {
             let expected="music/covers/shared/"+digest+".jpg"
             let query=[URLQueryItem(name:"hash",value:digest)]
             let existing=try await authorized(path:"/cover",worker:true,query:query)
+            guard generation==epoch else { throw NoiseError.changedAccount }
             if existing["exists"].bool==true {
                 guard existing["key"].string==expected else { throw NoiseError.invalidResponse }
             } else {

@@ -11,6 +11,8 @@ public struct ImportJob: Codable, Identifiable, Sendable, Equatable {
     public var sourceExtension:String?
     public var phase:Phase = .pending
     public var error:String?
+    public var attempts:Int?
+    public var retryAt:Date?
     public enum Phase:String,Codable,Sendable { case pending, active, failed, review, published }
     public init(title:String,artist:String,album:String,duration:Double,sourceExtension:String?=nil) {
         id=UUID().uuidString.lowercased()
@@ -31,6 +33,15 @@ public struct ImportJob: Codable, Identifiable, Sendable, Equatable {
               ext.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) }) else { return "input" }
         return "input."+ext
     }
+    public mutating func postpone(_ failure:String,now:Date=Date())->Bool {
+        let attempt=(attempts ?? 0)+1
+        attempts=attempt
+        error=failure
+        guard attempt<=3 else { retryAt=nil;phase = .failed;return false }
+        retryAt=now.addingTimeInterval(Double([15,60,180][attempt-1]))
+        phase = .pending
+        return true
+    }
     public var parameters:[URLQueryItem] {
         [("id",id),("title",title),("artist",artist),("album",album),
          ("duration",String(duration)),("ext","mp3"),("quality","128"),("stream","1")]
@@ -42,6 +53,12 @@ public struct ImportQueue:Codable,Sendable {
     public var paused=false
     public var jobs:[ImportJob]=[]
     public init() {}
+    public func next(now:Date=Date())->Int? {
+        jobs.firstIndex { $0.phase == .pending && $0.valid && ($0.retryAt ?? .distantPast)<=now }
+    }
+    public var nextRetry:Date? {
+        jobs.filter{$0.phase == .pending && $0.valid}.compactMap(\.retryAt).min()
+    }
     public mutating func restore() {
         for i in jobs.indices where jobs[i].phase == .active { jobs[i].phase = .pending }
     }
@@ -93,6 +110,6 @@ public enum NativeMP3 {
 extension CloudClient {
     public func uploadPermission() async throws -> Bool {
         let value=try await verifyMembership()
-        return value["admin"].bool==true || (value["permissions"].array ?? []).contains(.string("manual_upload"))
+        return value["admin"].bool==true || (value["role"].string=="moderator" && (value["permissions"].array ?? []).contains(.string("manual_upload")))
     }
 }
