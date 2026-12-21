@@ -1,4 +1,4 @@
-# NøiseCore · 0.62.0
+# NøiseCore · 0.63.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.63.0
+
+Caché persistente de letras por cuenta, pista y proveedor, con límite de 24 MiB y 1500 entradas, separada de las descargas explícitas. El panel de almacenamiento contabiliza subidas, Nøise K y caché de letras. La 0.61.0 compiló y empaquetó el binario con 138 pruebas correctas.
 
 ## Novedades 0.62.0
 

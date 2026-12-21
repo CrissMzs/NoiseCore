@@ -2000,6 +2000,7 @@ final class AppModel: ObservableObject {
         lyricsDownloaded=saved?.hasText==true
         if let saved{lyrics=saved}
         else if let cached=lyricsSession[cacheKey]{lyrics=cached}
+        else if let cached=LyricDiskCache.read(currentStore,trackID:track.id,variant:cacheKey){lyrics=cached}
         else if prefs.effectiveProvider != .karalyr,let legacy=try? currentStore.read(LyricsDocument.self,name:"lyrics-"+OfflineStore.digest(track.id)){lyrics=legacy}
         if checkLocal,let path=track.localPath, saved == nil {
             let url=URL(fileURLWithPath:path)
@@ -2015,8 +2016,9 @@ final class AppModel: ObservableObject {
         }
         guard !isOffline else{return}
         if let doc=lyricsSession[cacheKey],doc.rank(preferences:prefs)>0{return}
-        if let saved,(!prefs.wordSync || saved.hasWords),(!prefs.preferKanji || saved.japaneseScore==2),
-           prefs.effectiveProvider == .auto || saved.source==prefs.effectiveProvider{return}
+        if let local=lyrics,(local.instrumental || !prefs.wordSync || local.hasWords),
+           (!prefs.preferKanji || local.japaneseScore != 1),
+           prefs.effectiveProvider == .auto || local.source==prefs.effectiveProvider{return}
         let cloud=account==nil ? nil:client
         lyricsLoading=lyrics==nil
         lyricsTask=Task{[weak self] in
@@ -2046,6 +2048,9 @@ final class AppModel: ObservableObject {
                 if let doc=lyrics{
                     if lyricsSession.count>=40{lyricsSession.removeAll()}
                     lyricsSession[cacheKey]=doc
+                    if doc.rank(preferences:prefs)>0 {
+                        try? await LyricDiskCache.shared.write(doc,disk:currentStore,trackID:track.id,variant:cacheKey)
+                    }
                 }
             }
         }

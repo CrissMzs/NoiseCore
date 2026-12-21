@@ -15,8 +15,8 @@ public enum CollectionArtwork {
 }
 
 public struct StorageReport:Sendable {
-    public let audio, artwork, animation, playback, state:Int64
-    public var total:Int64 {audio+artwork+animation+playback+state}
+    public let audio, artwork, animation, playback, state, imports, karaoke, lyricsCache:Int64
+    public var total:Int64 {audio+artwork+animation+playback+state+imports+karaoke+lyricsCache}
     public static func measure(_ store:OfflineStore) async throws -> StorageReport {
         func bytes(_ name:String) throws -> Int64 {
             let dir=store.root.appendingPathComponent(name)
@@ -30,6 +30,6 @@ public struct StorageReport:Sendable {
             }
             return sum
         }
-        return try StorageReport(audio:bytes("audio")+bytes("partial"),artwork:bytes("artwork"),animation:bytes("motion-artwork"),playback:bytes("playback-cache"),state:bytes("state"))
+        return try StorageReport(audio:bytes("audio")+bytes("partial"),artwork:bytes("artwork"),animation:bytes("motion-artwork"),playback:bytes("playback-cache"),state:bytes("state"),imports:bytes("imports"),karaoke:bytes("karaoke"),lyricsCache:bytes("lyric-cache"))
     }
 }

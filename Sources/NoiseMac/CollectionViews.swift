@@ -42,7 +42,7 @@ struct StorageUsageView:View {
                 Button{revision+=1}label:{Image(systemName:"arrow.clockwise")}.help("Volver a calcular")
             }
             if let report {
-                let rows:[(String,Int64,Color)]=[("Descargas",report.audio,model.color),("Portadas",report.artwork,.teal),("Portadas animadas",report.animation,.indigo),("Precarga de audio",report.playback,.orange),("Biblioteca, letras y ajustes",report.state,.secondary)]
+                let rows:[(String,Int64,Color)]=[("Descargas",report.audio,model.color),("Portadas",report.artwork,.teal),("Portadas animadas",report.animation,.indigo),("Precarga de audio",report.playback,.orange),("Biblioteca, letras guardadas y ajustes",report.state,.secondary),("Subidas pendientes",report.imports,.pink),("Nøise K",report.karaoke,.purple),("Caché de letras",report.lyricsCache,.mint)]
                 GeometryReader{g in
                     HStack(spacing:0){
                         ForEach(rows.indices,id:\.self){i in
