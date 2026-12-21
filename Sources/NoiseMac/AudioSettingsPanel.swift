@@ -56,7 +56,7 @@ struct AudioSettingsPanel:View {
                 if band.type == .peaking {slider("Q",unit:"",value:band.q,range:0.1...10,step:0.1){v in edit{$0.equalizer.bands[bandIndex].q=v}}}
                 slider("Volumen maestro",unit:"dB",value:prefs.equalizer.master,range:-12...6,step:0.1){v in edit{$0.equalizer.master=v}}
             }
-            Text("El ecualizador y la normalización adaptativa están conectados a PCM para archivos locales y descargados. El procesamiento del streaming sin archivo preparado sigue pendiente.").font(.caption).foregroundStyle(.secondary)
+            Text("El ecualizador y la normalización adaptativa funcionan en archivos locales y streaming compatible. Si el formato no admite procesamiento, se conserva la reproducción normal.").font(.caption).foregroundStyle(.secondary)
         }
     }
     private func edit(_ update:(inout NativeAudioPreferences)->Void){

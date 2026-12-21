@@ -114,6 +114,7 @@ final class NativePlayer: ObservableObject {
         didSet{
             pcm.applyEQ(audioPreferences.equalizer)
             pcm.setNormalization(audioPreferences.normalization)
+            updateStreamEffects()
             if oldValue.crossfade != audioPreferences.crossfade || oldValue.gapless != audioPreferences.gapless {updateLookahead(resetCommitted:true)}
             if oldValue != audioPreferences{onAudioPreferencesChanged?(audioPreferences.normalized)}
         }
@@ -138,8 +139,11 @@ final class NativePlayer: ObservableObject {
     func useVisualMeter(_ active:Bool,owner:String="connections") {
         if active{visualOwners.insert(owner)}else{visualOwners.remove(owner)}
         pcm.setVisualMeter(!visualOwners.isEmpty)
+        updateStreamEffects()
     }
-    var visualAmplitude:Double { playing && usingPCM ? pcm.visualAmplitude : 0 }
+    var visualAmplitude:Double { playing ? (usingPCM ? pcm.visualAmplitude:streamEffects?.amplitude ?? 0) : 0 }
+    private var streamEffects:StreamAudioEffects?
+    private var streamEffectTask:Task<Void,Never>?
     var vocals: ((URL)->(URL,Double)?)? { didSet { pcm.vocals = vocals } }
     private var audibleSegment:UUID?
     private var resolvedLocal:URL?
@@ -265,6 +269,7 @@ final class NativePlayer: ObservableObject {
                         switch item.status {
                         case .readyToPlay:
                             self.loading = false
+                            self.prepareStreamEffects(item,epoch:epoch)
                             let d = item.duration.seconds
                             if d.isFinite && d > 0 { self.duration = d }
                         case .failed:
@@ -297,7 +302,33 @@ final class NativePlayer: ObservableObject {
             }
         }
     }
+    private func updateStreamEffects(){
+        if let streamEffects{streamEffects.configure(audioPreferences,visual:!visualOwners.isEmpty)}
+        else if !usingPCM,let item=player.currentItem,item.status == .readyToPlay{
+            prepareStreamEffects(item,epoch:generation)
+        }
+    }
+    private func prepareStreamEffects(_ item:AVPlayerItem,epoch:UUID){
+        guard audioPreferences.normalization || audioPreferences.equalizer.enabled || !visualOwners.isEmpty else{return}
+        guard streamEffectTask==nil,streamEffects==nil else{return}
+        streamEffectTask=Task{[weak self,weak item] in
+            guard let self,let item else{return}
+            defer{if generation==epoch{streamEffectTask=nil}}
+            do{
+                // The item is already ready; the audio track is loaded without
+                // delaying initial playback or performing another download.
+                let tracks=try await item.asset.loadTracks(withMediaType:.audio)
+                guard !Task.isCancelled,generation==epoch,player.currentItem===item,!usingPCM,
+                      let track=tracks.first,let effect=StreamAudioEffects() else{return}
+                guard audioPreferences.normalization || audioPreferences.equalizer.enabled || !visualOwners.isEmpty else{return}
+                effect.configure(audioPreferences,visual:!visualOwners.isEmpty)
+                guard let mix=effect.mix(track:track)else{return}
+                streamEffects=effect;item.audioMix=mix
+            }catch{ /* keep the original AVPlayer audio, never interrupt playback */ }
+        }
+    }
     private func clearItem() {
+        streamEffectTask?.cancel();streamEffectTask=nil;streamEffects=nil
         coverBlend=nil;usingPCM=false;pcm.stop();resolvedLocal=nil;audibleSegment=nil;seeking=false;currentLocal=false
         player.pause(); playing = false; itemObservation?.invalidate(); itemObservation = nil
         if let finished { NotificationCenter.default.removeObserver(finished) }; finished = nil

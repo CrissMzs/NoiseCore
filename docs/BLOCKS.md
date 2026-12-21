@@ -155,3 +155,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.69.0 · Edición de álbum y portadas compartidas, numeración desde ediciones verificadas, normalización y recuperación de metadatos por lotes, galería de fotos del artista, optimización del original y limpieza R2 con confirmación triple. Las operaciones de mantenimiento usan exclusivamente los contratos existentes y conservan copias locales. El Worker limita las sustituciones no streaming a 25 MiB; se informa ese límite sin cambiar producción.
 
 - 0.70.0 · Índice de géneros y ADN reanudable con Spotify y Deezer, sincronización al importar y preparación de audio Nøise K sin descargar permanentemente. La revisión externa queda fuera del avance de implementación.
+
+- 0.71.0 · Procesamiento de audio nativo en streaming progresivo compatible mediante MediaToolbox: ecualización, normalización y amplitud visual sin descargar la pista de nuevo. Se conserva la reproducción cuando el formato no admite el tap.

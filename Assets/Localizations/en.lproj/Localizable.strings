@@ -1489,3 +1489,5 @@
 "Unificar artistas" = "Unify artists";
 "Ver portada" = "View cover";
 "Solo incluye datos de esta cuenta. Los archivos de tu carpeta de música quedan fuera del cálculo." = "Includes only this account’s data. Files in your music folder are excluded.";
+
+"El ecualizador y la normalización adaptativa funcionan en archivos locales y streaming compatible. Si el formato no admite procesamiento, se conserva la reproducción normal." = "The equalizer and adaptive normalization work with local files and compatible streams. Unsupported formats retain regular playback.";

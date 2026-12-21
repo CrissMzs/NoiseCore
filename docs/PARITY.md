@@ -3,7 +3,7 @@
 Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 "Implementado" significa código inicial escrito, no validado en hardware real.
 
-Estado consolidado en 0.70.0. La columna de implementación no deduce avance por revisiones manuales. La validación externa se registra por separado. La cobertura escrita no equivale a una certificación 1:1.
+Estado consolidado en 0.71.0. La columna de implementación no deduce avance por revisiones manuales. La validación externa se registra por separado. La cobertura escrita no equivale a una certificación 1:1.
 Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren otra comparación.
 
 | Área | Estado del código | Implementación nativa / condiciones externas |
@@ -14,11 +14,11 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 | Inicio | Implementado | Módulos configurables, recientes por origen, top, selección diaria y olvidadas, tarjeta mensual, paleta por carátula. Falta comparación de animaciones y diseño. |
 | Búsqueda y tienda | Implementado | Índice local, ranking, selección temporal, Spotify/Deezer, colecciones, previews y coincidencias. Importación Spotify con PKCE y páginas reanudables. Telegram TDLib nativo reutiliza API ID/hash con nueva sesión, cola de enlaces y preparación autorizada de faltantes desde Spotify/Deezer. Búsqueda inline del bot y cola autorizada automática por evidencia y subidas confirmadas incluidas. Faltan QA OAuth y Telegram real. |
 | Reproductor básico y modo local | Implementado | AVPlayer, prioridad al archivo disponible, caché de audio, cola restaurable, controles macOS y carpeta sin sesión. Falta QA de hardware, permisos y volumen externo. |
-| Audio avanzado | Implementado con límites | PCM con AVAudioEngine, EQ, normalización, crossfade, gapless, mezcla de voz Nøise K con ONNX opcional y cola. Nøise K prepara una copia de trabajo acotada de la pista remota por petición, independiente de las descargas permanentes, reutiliza archivos existentes y conserva el instrumental offline; separación de una fuente completa (hasta seis minutos), no separación en vivo; intercambio temporal Nøise K conectado al Worker existente, pendiente comprobar con dos dispositivos. |
+| Audio avanzado | Implementado con límites | PCM con AVAudioEngine, EQ, normalización, crossfade, gapless; EQ de diez bandas, RMS y normalización adaptativa en streaming progresivo compatible con AVPlayer (tap nativo sin descargar de nuevo); mezcla de voz Nøise K con ONNX opcional y cola. Nøise K prepara una copia de trabajo acotada de la pista remota por petición, independiente de las descargas permanentes, reutiliza archivos existentes y conserva el instrumental offline; separación de una fuente completa (hasta seis minutos), no separación en vivo; intercambio temporal Nøise K conectado al Worker existente, pendiente comprobar con dos dispositivos. |
 | Mix Mode | Implementado | Editor de marcas/curvas, vista de ondas, persistencia, precarga condicionada, reloj PCM y mezcla de carátulas ligada a frames. Falta prueba de entrega física, latencia, sleep/wake y red lenta. |
 | Descargas y offline | Implementado | Manifiesto, calidad, rango/ETag, reglas automáticas y opción auto de playlists compartida con la PWA, límite inteligente, cola reanudable, detección de red, almacenamiento por categoría. Falta validar Worker y recuperación real. |
 | Letras | Implementado | LRC, roles, Kanji, sincronización, archivo local, barra al arrastrar, selección para compartir. Falta contraste visual y prueba de casos límite. |
-| Carátulas animadas y modos visuales | Implementado | AVPlayerLooper, caché acotada, Moments, Car Mode, Connections/Universe, nodos, foco, fondo espacial y amplitud PCM. Connections/Universe admiten hasta siete vecinos por rama y renderizado por viewport. Moments aprende también de archivos locales sin sesión, sin subir ese historial. Atmósfera continua de Moments con dieciséis puntos horarios, Luna y Sol opuestos, constelaciones aproximadas y galaxias esquemáticas; ondas PCM con bajo consumo. Falta QA de video y comparación visual. |
+| Carátulas animadas y modos visuales | Implementado | AVPlayerLooper, caché acotada, Moments, Car Mode, Connections/Universe, nodos, foco, fondo espacial y amplitud de audio en PCM y streaming compatible. Connections/Universe admiten hasta siete vecinos por rama y renderizado por viewport. Moments aprende también de archivos locales sin sesión, sin subir ese historial. Atmósfera continua de Moments con dieciséis puntos horarios, Luna y Sol opuestos, constelaciones aproximadas y galaxias esquemáticas; ondas PCM con bajo consumo. Falta QA de video y comparación visual. |
 | ADN, Flow, DJ y Data | Implementado | Escucha efectiva, diario, pesos, afinidad, recomendaciones locales/híbridas, afinado, proactividad, preguntas contextuales y créditos Deezer. Flow reancla en la última pista cuando se agota, DJ cae al modo local si la IA falla, Data conserva respuestas de seguimiento offline y ADN aprende en almacenamiento local. Falta contraste del ranking y comparación visual del árbol nativo de créditos y el DJ panorámico. |
 | Wrapped, Sessions y Capsule | Implementado | Diario, heatmap, historias y audio del recap, cápsula temporal, sesiones locales desde las 20:00. Falta validación visual y audio. |
 | Amigos, chat, perfil y Blend | Implementado | Consentimiento, bandeja Realtime, privacidad, perfil, adjuntos, historial offline, Blend bilateral animado, avisos opcionales. Falta prueba con dos cuentas y comparación de perfil público. |
@@ -27,17 +27,17 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 | Ajustes y accesibilidad | Implementado | Temas, audio, servicios, offline, notificaciones y recursos. 1,429 traducciones de la interfaz web y etiquetas nativas, idioma ES/EN configurable; quedan mensajes dinámicos por localizar y contraste, foco y teclado por verificar. |
 | Target iOS | Fuera de alcance macOS | NoiseCore es reutilizable; la aplicación solicitada actualmente es macOS. La PWA no se modifica. |
 
-**0.20:** prefetch del próximo audio remoto condicionado al buffer, cache limitada y aislada de descargas. No garantiza transición PCM si la pista saliente está en AVPlayer ni si el archivo entrante no termina de descargarse.
+**0.20:** prefetch del próximo audio remoto condicionado al buffer, cache limitada y aislada de descargas. La ruta de mezcla PCM necesita las dos fuentes locales/preparadas antes de la transición. Si no están disponibles, conserva la reproducción, sin forzar descargas ni bloquear el stream.
 
 ## Validación externa (no contabilizada en el avance de código)
-1. CI macOS y empaquetado Apple Silicon: 0.58.0 verificado con 132 pruebas y ZIP. A partir de 0.59, consultar ejecución correspondiente. Ejecutar en Mac real sigue pendiente.
+1. CI macOS y empaquetado Apple Silicon: 0.69.0 verificado con 148 pruebas y ZIP. Consultar las ejecuciones de las versiones posteriores. Ejecutar en Mac real sigue pendiente.
 2. Validar con una cuenta de prueba real: lectura de catálogo, reproducción,
    renovación de token, cierre de sesión, y pérdida/recuperación de conexión.
 3. Confirmar sincronización concurrente con PWA sin perder campos ni cambios.
 4. Verificar capturas de cada pantalla lado a lado contra la PWA de referencia.
-5. Migrar motor avanzado y medir continuidad a distintos sample rates,
+5. Medir continuidad a distintos sample rates,
    cambios de dispositivo, seek, pausas, sleep/wake y red intermitente.
-6. Incorporar módulos restantes siguiendo sus contratos y pruebas originales.
+6. Comparar las funciones y contratos ya migrados contra la referencia congelada; registrar diferencias concretas, no porcentajes de revisión manual.
 
 - 0.37.0 · Forma de onda local, letra al arrastrar la barra, selección de fragmentos para compartir, archivos LRC junto al audio y cola recuperable sin conexión. Pendiente comparación en hardware.
 
@@ -116,3 +116,5 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 - 0.69.0 · Edición de álbum y portadas compartidas, numeración desde ediciones verificadas, normalización y recuperación de metadatos por lotes, galería de fotos del artista, optimización del original y limpieza R2 con confirmación triple. Las operaciones de mantenimiento usan exclusivamente los contratos existentes y conservan copias locales. El Worker limita las sustituciones no streaming a 25 MiB; se informa ese límite sin cambiar producción.
 
 - 0.70.0 · Índice de géneros y ADN reanudable con Spotify y Deezer, sincronización al importar y preparación de audio Nøise K sin descargar permanentemente. La revisión externa queda fuera del avance de implementación.
+
+- 0.71.0 · Procesamiento de audio nativo en streaming progresivo compatible mediante MediaToolbox: ecualización, normalización y amplitud visual sin descargar la pista de nuevo. Se conserva la reproducción cuando el formato no admite el tap.
