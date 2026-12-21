@@ -46,7 +46,8 @@ public struct TelegramAudio:Identifiable,Equatable,Sendable {
         let ext=URL(fileURLWithPath:media["file_name"].string ?? "").pathExtension.lowercased()
         guard type=="messageAudio" || (type=="messageDocument" && ["mp3","m4a","wav","flac","aac","ogg","opus","aiff","caf"].contains(ext)),
               let file=TelegramValue.integer(media[type=="messageAudio" ? "audio":"document"]["id"]),file>0,file<=Int64(Int32.max) else{return nil}
-        let size=TelegramValue.integer(media[type=="messageAudio" ? "audio":"document"]["size"]) ?? 0
+        let info=media[type=="messageAudio" ? "audio":"document"]
+        let size=max(TelegramValue.integer(info["size"]) ?? 0,TelegramValue.integer(info["expected_size"]) ?? 0)
         guard (1...512*1024*1024).contains(size) else{return nil}
         self.id=id;fileID=Int32(file);self.size=size
         name=String((media["file_name"].string ?? "audio").prefix(200))

@@ -12,6 +12,12 @@ private struct TelegramWork:Codable,Identifiable,Equatable {
     var finished:Bool?
     init(_ link:String) {id=UUID();self.link=link}
 }
+struct TelegramSearchResult:Identifiable,Equatable {
+    let id:String
+    let title:String
+    let detail:String
+    let queryID:String
+}
 private struct TelegramQueueState:Codable {
     var chat:Int64?
     var frontier:Int64?
@@ -35,7 +41,12 @@ final class TelegramStoreCoordinator:ObservableObject {
     @Published private(set) var staged=Set<Int64>()
     @Published private(set) var progress:Double?
     @Published private(set) var fileTitle=""
+    @Published private(set) var found:[TelegramSearchResult]=[]
+    @Published private(set) var moreResults=false
     @Published var authorizedAutoImport=false
+    private var botID:Int64?
+    private var queryText=""
+    private var queryOffset=""
     private weak var model:AppModel?
     private var disk:OfflineStore?
     private var vault:TelegramVault?
@@ -74,7 +85,7 @@ final class TelegramStoreCoordinator:ObservableObject {
             let api=self.api,previous=closeTask
             closeTask=Task { _ = await previous?.value;try? await api.close(key) }
         }
-        session=nil;chat=nil;ready=false;busy=false;authorization="";progress=nil;fileTitle=""
+        session=nil;chat=nil;botID=nil;ready=false;busy=false;authorization="";progress=nil;fileTitle="";found=[];moreResults=false;queryText="";queryOffset=""
     }
     func reconnectIfNeeded() {if owner,configured,!state.jobs.isEmpty,!ready {connect()}}
     func setCredentials(id:String,hash:String) {
@@ -180,7 +191,7 @@ final class TelegramStoreCoordinator:ObservableObject {
             state.staged=[];state.pressed=[]
             save()
         }
-        chat=id;ready=true;status="Telegram conectado."
+        chat=id;botID=userID;ready=true;status="Telegram conectado."
         publishState()
         startLoop()
     }
@@ -228,6 +239,55 @@ final class TelegramStoreCoordinator:ObservableObject {
                 guard generation==epoch,state.jobs.first?.id==job.id else{return}
                 state.jobs[0].sent=true;save();status="Solicitud enviada. Se recuperarán las respuestas."
             }catch{if generation==epoch{status=error.localizedDescription+" No se reenviará automáticamente una solicitud no confirmada."}}
+        }
+    }
+    func search(_ raw:String,more:Bool=false) {
+        let term=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard owner,ready,!busy,model?.isOffline==false,let key=session,let chat,let botID,
+              !term.isEmpty,term.count<=256,!more || (term==queryText && !queryOffset.isEmpty) else{return}
+        let generation=epoch,offset=more ? queryOffset:""
+        if !more {found=[];moreResults=false;queryText=term;queryOffset=""}
+        busy=true
+        operation=Task {
+            defer{if generation==epoch{busy=false;operation=nil}}
+            do {
+                let response=try await api.request(key,"getInlineQueryResults",["chat_id":.number(Double(chat)),"bot_user_id":.number(Double(botID)),"query":.string(term),"offset":.string(offset)])
+                guard generation==epoch,!Task.isCancelled else{return}
+                guard let queryID=response["inline_query_id"].string ?? TelegramValue.integer(response["inline_query_id"]).map({String($0)}),
+                      let rows=response["results"].array else{throw NoiseError.invalidResponse}
+                let values=rows.compactMap { row -> TelegramSearchResult? in
+                    guard let id=row["id"].string,!id.isEmpty else{return nil}
+                    let title=row["title"].string ?? row["audio"]["title"].string ?? row["document"]["file_name"].string ?? ""
+                    guard !title.isEmpty else{return nil}
+                    let detail=row["description"].string ?? row["audio"]["performer"].string ?? ""
+                    return TelegramSearchResult(id:queryID+"|"+id,title:String(title.prefix(200)),detail:String(detail.prefix(250)),queryID:queryID)
+                }
+                var ids=Set(found.map(\.id))
+                found=Array((found+values.filter{ids.insert($0.id).inserted}).prefix(100))
+                queryOffset=response["next_offset"].string ?? ""
+                moreResults = !queryOffset.isEmpty && queryOffset != offset && found.count<100
+                status=found.isEmpty ? "No hay resultados del bot.":"\(found.count) resultados de Telegram."
+            }catch{if generation==epoch{status=error.localizedDescription}}
+        }
+    }
+    func selectResult(_ item:TelegramSearchResult) {
+        guard owner,ready,!busy,state.jobs.isEmpty,found.contains(item),model?.isOffline==false,let key=session,let chat else{return}
+        let generation=epoch
+        busy=true
+        operation=Task {
+            defer{if generation==epoch{busy=false;operation=nil}}
+            do{
+                let latest=try await history(key,chat,from:0,limit:1)
+                guard generation==epoch,state.jobs.isEmpty,!Task.isCancelled else{return}
+                let after=latest.compactMap{TelegramValue.integer($0["id"])}.max() ?? 0
+                var job=TelegramWork("Telegram · "+item.title);job.after=after;job.expected=1;job.autoImport=authorizedAutoImport
+                state.jobs.append(job);state.frontier=after;state.staged=[];state.pressed=[]
+                audio=[];callbacks=[];messages=[];save()
+                let resultID=String(item.id.dropFirst(item.queryID.count+1))
+                _ = try await api.request(key,"sendInlineQueryResultMessage",["chat_id":.number(Double(chat)),"query_id":.string(item.queryID),"result_id":.string(resultID),"hide_via_bot":.bool(false)])
+                guard generation==epoch,state.jobs.first?.id==job.id else{return}
+                state.jobs[0].sent=true;save();found=[];moreResults=false;status="Resultado enviado. Esperando el audio."
+            }catch{if generation==epoch{status=error.localizedDescription+" La solicitud no se reenviará automáticamente."}}
         }
     }
     func finishCurrent() {
@@ -283,7 +343,10 @@ final class TelegramStoreCoordinator:ObservableObject {
                 }
                 if state.jobs[0] != previous{save()}
             }
-            if !audio.isEmpty{status="\(audio.count) audios recibidos · \(state.staged.count) preparados"}
+            if !audio.isEmpty {
+                let expected=state.jobs.first?.expected.map{"/"+String($0)} ?? ""
+                status="\(audio.count)\(expected) audios recibidos · \(state.staged.count) preparados"
+            }
         }catch{if generation==epoch{status=error.localizedDescription}}
     }
     func press(_ item:TelegramCallback){
@@ -376,7 +439,7 @@ final class TelegramStoreCoordinator:ObservableObject {
                 try vault.remove()
                 let root=disk.root.appendingPathComponent("telegram")
                 if FileManager.default.fileExists(atPath:root.path){try FileManager.default.removeItem(at:root)}
-                credentials=nil;configured=false;session=nil;chat=nil;ready=false;authorization="";loop?.cancel();loop=nil
+                credentials=nil;configured=false;session=nil;chat=nil;botID=nil;ready=false;authorization="";loop?.cancel();loop=nil;found=[];moreResults=false
                 state.jobs.removeAll{$0.after != nil};state.chat=nil;state.frontier=nil;state.staged=[];state.pressed=[]
                 audio=[];callbacks=[];messages=[];save();status="Telegram desvinculado."
             }catch{if generation==epoch{status=error.localizedDescription}}
@@ -392,6 +455,7 @@ struct TelegramStoreView:View {
     @State private var apiHash=""
     @State private var secret=""
     @State private var link=""
+    @State private var query=""
     @State private var authorized=false
     @State private var finish=false
     @State private var unlink=false
@@ -426,6 +490,7 @@ struct TelegramStoreView:View {
                 }
                 Toggle("Confirmo que tengo autorización para importar estos audios",isOn:$authorized)
                 Toggle("Procesar y subir automáticamente esta solicitud",isOn:Binding(get:{service.authorizedAutoImport},set:{service.setAuto($0)})).disabled(!authorized)
+                if service.ready { searchSection }
                 if !service.links.isEmpty {
                     SectionTitle(title:"Cola de solicitudes")
                     ForEach(Array(service.links.enumerated()),id:\.offset){i,value in
@@ -465,6 +530,26 @@ struct TelegramStoreView:View {
             }
         }.confirmationDialog("¿Finalizar esta solicitud?",isPresented:$finish){Button("Finalizar",role:.destructive){service.finishCurrent()}}message:{Text("Confirma que el bot dejó de responder antes de enviar la siguiente solicitud.")}
          .confirmationDialog("¿Desvincular Telegram?",isPresented:$unlink){Button("Cerrar sesión",role:.destructive){service.unlink()}}
+    }
+    private var searchSection:some View {
+        VStack(alignment:.leading,spacing:8) {
+                    HStack {
+                        TextField("Buscar música en Telegram",text:$query).textFieldStyle(.roundedBorder).onSubmit{service.search(query)}
+                        Button("Buscar"){service.search(query)}.disabled(service.busy || model.isOffline || query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    }
+                    if !service.found.isEmpty {
+                        ScrollView {LazyVStack(alignment:.leading,spacing:6) {
+                            ForEach(service.found){result in
+                                HStack {
+                                    VStack(alignment:.leading){Text(result.title).lineLimit(1);Text(result.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)}
+                                    Spacer()
+                                    Button("Solicitar"){service.selectResult(result)}.disabled(service.busy || !authorized || model.isOffline || !service.links.isEmpty)
+                                }.padding(7)
+                            }
+                        }}.frame(maxHeight:280)
+                        if service.moreResults {Button("Más resultados"){service.search(query,more:true)}.disabled(service.busy || model.isOffline)}
+                    }
+                }
     }
     private func enqueue(){service.enqueue(link);link=""}
 }
