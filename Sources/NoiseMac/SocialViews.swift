@@ -79,6 +79,8 @@ struct FriendsPage:View{
 final class Conversation: ObservableObject {
     @Published var rows: [ChatMessage] = []
     @Published var text = ""
+    @Published var attachment=""
+    @Published var offline=false
     @Published var error: String?
     @Published var loading = false
     @Published var sending = false
@@ -99,10 +101,10 @@ final class Conversation: ObservableObject {
         rows=(try? store.read([ChatMessage].self,name:cacheName)) ?? []
         rows=rows.filter { ($0.from==uid && $0.to==peer) || ($0.from==peer && $0.to==uid) }
         pending=try? store.read(PendingChat.self,name:pendingName)
-        text=pending?.text ?? ""
+        text=pending?.text ?? "";attachment=pending?.ref ?? ""
     }
     func refresh(older:Bool=false) async {
-        guard !loading, !older || (cursor != nil && rows.count<240) else{return}
+        guard !offline,!loading, !older || (cursor != nil && rows.count<240) else{return}
         loading=true;defer{loading=false}
         do {
             var page=try await client.chat(peer:peer,cursor:older ? cursor : nil,expectedUID:uid)
@@ -124,12 +126,12 @@ final class Conversation: ObservableObject {
             try store.write(rows,name:cacheName)
             if let pending,rows.contains(where:{$0.from==uid && $0.id==pending.id}) {
                 self.pending=nil;try store.write(Optional<PendingChat>.none,name:pendingName)
-                if text==pending.text{text=""}
+                if text==pending.text{text=""};if attachment==pending.ref{attachment=""}
             }
         } catch { if !Task.isCancelled { self.error=error.localizedDescription } }
     }
     func refreshBlend() async {
-        guard !blendLoading else{return}
+        guard !offline,!blendLoading else{return}
         blendLoading=true;defer{blendLoading=false}
         do {
             let state=try await client.blend(peer:peer,action:.status,expectedUID:uid)
@@ -138,7 +140,7 @@ final class Conversation: ObservableObject {
         }catch{if !Task.isCancelled{blendError=error.localizedDescription}}
     }
     func changeBlend(_ action:BlendAction,catalog:[Track],favorites:[String]) async {
-        guard !blendLoading else{return}
+        guard !offline,!blendLoading else{return}
         blendLoading=true;defer{blendLoading=false}
         do{
             var candidates:[String]=[]
@@ -171,7 +173,7 @@ final class Conversation: ObservableObject {
             try? store.write(rows,name:cacheName)
             if let pending, message.from==uid,message.id==pending.id {
                 self.pending=nil;try? store.write(Optional<PendingChat>.none,name:pendingName)
-                if text==pending.text{text=""}
+                if text==pending.text{text=""};if attachment==pending.ref{attachment=""}
             }
         case .signal(let name,let body):
             if name=="blend-changed",body["peer"].string==peer {
@@ -201,13 +203,14 @@ final class Conversation: ObservableObject {
         }
     }
     func send() async {
-        guard !sending else{return}
+        guard !offline,!sending else{return}
         let value=text.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !value.isEmpty,value.utf8.count<=600 else{return}
+        let ref=attachment
+        guard !value.isEmpty || !ref.isEmpty,value.utf8.count<=600,ref.isEmpty || ChatReference(ref) != nil else{return}
         sending=true;defer{sending=false}
         do {
             let current:PendingChat
-            if let pending,pending.text==value {
+            if let pending,pending.text==value,pending.ref==ref {
                 if !pending.canRetry() {
                     await refresh()
                     if self.pending == nil { return }
@@ -220,7 +223,7 @@ final class Conversation: ObservableObject {
                     error="Confirma o descarta el intento anterior antes de enviar un mensaje distinto."
                     return
                 }
-                current=try PendingChat(text:value)
+                current=try PendingChat(text:value,ref:ref)
             }
             pending=current
             try store.write(current,name:pendingName)
@@ -229,7 +232,7 @@ final class Conversation: ObservableObject {
             rows=ChatMessage.merge(rows,[message]);try store.write(rows,name:cacheName)
             pending=nil;try store.write(Optional<PendingChat>.none,name:pendingName)
             // Preserve a draft that changed while sending.
-            if text.trimmingCharacters(in:.whitespacesAndNewlines)==value{text=""}
+            if text.trimmingCharacters(in:.whitespacesAndNewlines)==value{text=""};if attachment==ref{attachment=""}
             error=nil
         } catch {if !Task.isCancelled {self.error=error.localizedDescription}}
     }
@@ -251,25 +254,29 @@ struct ChatPageView: View {
                 Image(systemName:"person.crop.circle.fill").font(.system(size:32)).foregroundStyle(model.color)
                 VStack(alignment:.leading,spacing:3) {
                     Text(name).font(.title2.bold()).lineLimit(1)
-                    if let conversation {Text(conversation.connected ? "En tiempo real" : "Reconectando · historial disponible").font(.caption).foregroundStyle(.secondary)}
+                    if let conversation {Text(model.offlinePrefs.offlineOnly ? "Sin conexión · historial local":conversation.connected ? "En tiempo real" : "Reconectando · historial disponible").font(.caption).foregroundStyle(.secondary)}
                 }
                 Spacer()
                 if let conversation {
-                    BlendHeaderButton(conversation:conversation){showingBlend=true}
-                    IconButton(symbol:"arrow.clockwise",label:"Actualizar conversación") {Task{await conversation.refresh()}}
+                    BlendHeaderButton(conversation:conversation){showingBlend=true}.disabled(model.offlinePrefs.offlineOnly)
+                    IconButton(symbol:"arrow.clockwise",label:"Actualizar conversación") {Task{await conversation.refresh()}}.disabled(model.offlinePrefs.offlineOnly)
                 }
             }.padding(.vertical,9)
             Divider()
             if let conversation {
-                ConversationView(conversation:conversation,accent:model.color)
+                ConversationView(model:model,conversation:conversation,accent:model.color,openBlend:{showingBlend=true})
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             } else { ProgressView("Abriendo conversación…").frame(maxWidth:.infinity,maxHeight:.infinity) }
         }.sheet(isPresented:$showingBlend) {
             if let conversation { BlendPanel(model:model,conversation:conversation,peerName:name) }
-        }.task(id:(model.account?.id ?? "")+peer) {
+        }.task(id:(model.account?.id ?? "")+peer+String(model.offlinePrefs.offlineOnly)) {
             guard let client=model.socialClient,let uid=model.account?.id else{return}
-            let value=Conversation(uid:uid,peer:peer,store:model.store,client:client)
+            let value:Conversation
+            if let current=conversation,current.peer==peer,current.uid==uid{value=current}
+            else{value=Conversation(uid:uid,peer:peer,store:model.store,client:client)}
+            value.offline=model.offlinePrefs.offlineOnly
             conversation=value
+            if value.offline{value.connected=false;showingBlend=false;return}
             await value.refresh()
             await value.refreshBlend()
             // The private Realtime inbox wakes the visible conversation; REST
@@ -283,8 +290,11 @@ struct ChatPageView: View {
 
 @MainActor
 private struct ConversationView:View {
+    @ObservedObject var model:AppModel
+    @State private var picking=false
     @ObservedObject var conversation:Conversation
     var accent:Color
+    let openBlend:()->Void
     @State private var following=true
     @State private var showDiscard=false
     var body:some View {
@@ -306,8 +316,10 @@ private struct ConversationView:View {
                             HStack {
                                 if mine {Spacer(minLength:75)}
                                 VStack(alignment:.leading,spacing:5) {
-                                    if !row.text.isEmpty{Text(row.text).textSelection(.enabled)}
-                                    if !row.ref.isEmpty{Text(row.ref).font(.caption.monospaced()).textSelection(.enabled)}
+                                    if row.text.hasPrefix("Invitación de Nøise Blend · "),UUID(uuidString:String(row.text.suffix(36))) != nil{
+                                        Button(action:openBlend){Label("Ver invitación de Blend",systemImage:"circle.grid.2x1")}.buttonStyle(.plain).disabled(conversation.offline)
+                                    }else if !row.text.isEmpty{Text(row.text).textSelection(.enabled)}
+                                    if let ref=ChatReference(row.ref){ChatAttachment(model:model,reference:ref)}
                                     Text(Date(timeIntervalSince1970:Double(row.ts)/1000),style:.time).font(.caption2).foregroundStyle(mine ? .white.opacity(0.8) : .secondary)
                                 }.padding(11).background(mine ? accent : Color.secondary.opacity(0.12),in:RoundedRectangle(cornerRadius:16)).foregroundStyle(mine ? .white : .primary)
                                 if !mine {Spacer(minLength:75)}
@@ -328,13 +340,17 @@ private struct ConversationView:View {
                     Button("Descartar intento"){showDiscard=true}.font(.caption)
                 }
             }
+            if let ref=ChatReference(conversation.attachment){
+                HStack{ChatAttachment(model:model,reference:ref);Spacer();Button("Quitar"){conversation.attachment=""}}
+            }
             HStack(alignment:.bottom,spacing:9) {
+                IconButton(symbol:"paperclip",label:"Adjuntar música o perfil"){picking=true}.disabled(conversation.offline || conversation.sending)
                 TextField("Mensaje",text:$conversation.text,axis:.vertical).lineLimit(1...4).textFieldStyle(.plain).padding(11).background(.secondary.opacity(0.10),in:RoundedRectangle(cornerRadius:18))
                 if conversation.sending{ProgressView().controlSize(.small).frame(width:35,height:35)}
-                else {IconButton(symbol:"arrow.up.circle.fill",label:"Enviar",color:accent,size:29){Task{await conversation.send()}}.disabled(conversation.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || conversation.text.utf8.count>600)}
+                else {IconButton(symbol:"arrow.up.circle.fill",label:"Enviar",color:accent,size:29){Task{await conversation.send()}}.disabled(conversation.offline || (conversation.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && conversation.attachment.isEmpty) || conversation.text.utf8.count>600)}
             }
             if conversation.text.utf8.count>600{Text("Máximo 600 bytes.").font(.caption).foregroundStyle(.red)}
-        }.confirmationDialog("¿Descartar este intento?",isPresented:$showDiscard,titleVisibility:.visible) {
+        }.sheet(isPresented:$picking){ChatAttachmentPicker(model:model,conversation:conversation)}.confirmationDialog("¿Descartar este intento?",isPresented:$showDiscard,titleVisibility:.visible) {
             Button("Descartar",role:.destructive){conversation.discardPending()}
         } message:{Text("Si el mensaje ya llegó al servidor, no se eliminará de la conversación.")}
     }

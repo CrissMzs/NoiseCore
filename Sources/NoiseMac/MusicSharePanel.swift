@@ -3,8 +3,8 @@ import AppKit
 import NoiseCore
 
 enum MusicShareTarget:Identifiable{
-    case song(Track),playlist(Playlist),resolve
-    var id:String{switch self{case .song(let song):"song:"+song.id;case .playlist(let list):"playlist:"+list.id;case .resolve:"resolve"}}
+    case song(Track),playlist(Playlist),resolve,fromChat(String)
+    var id:String{switch self{case .song(let song):"song:"+song.id;case .playlist(let list):"playlist:"+list.id;case .resolve:"resolve";case .fromChat(let code):"chat:"+code}}
 }
 @MainActor
 struct MusicSharePanel:View{
@@ -33,7 +33,7 @@ struct MusicSharePanel:View{
                 Text(list.name).font(.headline);Text("Comparte tu playlist pública original por código de Nøise.").foregroundStyle(.secondary)
                 if !code.isEmpty{output(code);ShareLink(item:code)}
                 else{Button("Generar código"){run{code=try await model.playlistCode(list)}}.buttonStyle(.borderedProminent).disabled(busy)}
-            case .resolve:
+            case .resolve,.fromChat:
                 TextField("Código SNR-XXXX-XXXX-XXXX-XXXX",text:$input).textFieldStyle(.roundedBorder)
                 Button("Abrir playlist"){run{playlist=try await model.sharedPlaylist(input)}}.buttonStyle(.borderedProminent).disabled(busy || PlaylistShareCode.normalize(input)==nil)
                 if let playlist{
@@ -54,9 +54,12 @@ struct MusicSharePanel:View{
             }
             if busy{ProgressView().controlSize(.small)}
             if !error.isEmpty{Text(error).foregroundStyle(.secondary).font(.callout)}
-        }.padding(24).frame(width:450).task{await model.refreshLinked()}
+        }.padding(24).frame(width:450).task{
+            if case .fromChat(let code)=target{input=code;run{playlist=try await model.sharedPlaylist(code)}}
+            await model.refreshLinked()
+        }
     }
-    private var title:String{switch target{case .song:"Compartir canción";case .playlist:"Compartir playlist";case .resolve:"Abrir código Nøise"}}
+    private var title:String{switch target{case .song:"Compartir canción";case .playlist:"Compartir playlist";case .resolve,.fromChat:"Abrir código Nøise"}}
     private func output(_ value:String)->some View{
         HStack{
             Text(value).font(.system(.callout,design:.monospaced)).textSelection(.enabled).lineLimit(2).frame(maxWidth:.infinity,alignment:.leading)

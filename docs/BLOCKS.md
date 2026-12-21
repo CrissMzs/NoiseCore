@@ -85,3 +85,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.39.0 · Acento por carátula, giro configurable, reloj del modo carro, Liquid Glass parcial con material nativo, foco y aparición por niveles en Connections. Faltan refracción óptica y comparación visual.
 
 - 0.40.0 · Paleta dinámica global por portada con segunda dominante, tonos HSL y contraste de la PWA, superficies OLED y caché acotada. Comparación visual pendiente.
+
+- 0.40.1 · Adjuntos de canción, perfil y playlist pública compatibles con la PWA, tarjetas de invitación y lectura de chat local en modo sin conexión. Corrección de compilación de luminancia. Pendiente prueba entre cuentas.

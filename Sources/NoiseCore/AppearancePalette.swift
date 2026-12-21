@@ -14,7 +14,12 @@ public struct AppearancePalette:Sendable {
     }
     public static func contrast(_ a:UInt32,_ b:UInt32)->Double {
         func luminance(_ color:UInt32)->Double {
-            let v=channels(color).map{$0/255}.map{$0<=0.04045 ? $0/12.92:pow(($0+0.055)/1.055,2.4)}
+            let v:[Double]=channels(color).map { channel -> Double in
+                let value:Double=channel/255.0
+                if value<=0.04045{return value/12.92}
+                let scaled:Double=(value+0.055)/1.055
+                return pow(scaled,2.4)
+            }
             return v[0]*0.2126+v[1]*0.7152+v[2]*0.0722
         }
         let x=luminance(a),y=luminance(b)
