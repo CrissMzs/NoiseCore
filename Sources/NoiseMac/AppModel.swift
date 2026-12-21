@@ -407,6 +407,10 @@ final class AppModel: ObservableObject {
         networkMonitor.start(queue:DispatchQueue(label:"noise.connectivity",qos:.utility))
         imageMemory.countLimit = 120
         imageMemory.totalCostLimit = 64 * 1024 * 1024
+        karaoke.resolve = { [weak self] id in
+            guard let self, let song=self.track(id) else { return nil }
+            return self.localAudio(song)
+        }
         player.vocals = { [weak self] url in self?.karaoke.mix(for:url) }
         player.resolve = { [weak self] song in
             guard let self else { throw NoiseError.changedAccount }
@@ -771,6 +775,7 @@ final class AppModel: ObservableObject {
         byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
         downloadIDs=store.downloadedIDs(tracks+downloadManifest)
         if account != nil, isOffline { updateStagedIDs(stageStore.downloadedIDs(tracks)) }
+        if !tracks.isEmpty { karaoke.pump() }
     }
     func refresh() {
         guard account != nil, !isOffline, let client, loadTask == nil else { return }

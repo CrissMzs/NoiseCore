@@ -9,6 +9,11 @@ final class KaraokeCoordinator:ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var active:URL?
     @Published var voice = 0.0
+    @Published private(set) var queue = KaraokeQueue()
+    @Published private(set) var completed = 0
+    private var processing:String?
+    private var disk:OfflineStore?
+    var resolve:((String)->URL?)?
     private var backing:URL?
     private var file = URL(fileURLWithPath:"/")
     private var folder = URL(fileURLWithPath:"/")
@@ -16,6 +21,8 @@ final class KaraokeCoordinator:ObservableObject {
     private var ticket = UUID()
     func configure(root:URL,store:OfflineStore) {
         cancel()
+        disk=store
+        queue=(try? store.read(KaraokeQueue.self,name:"karaoke-queue")) ?? KaraokeQueue()
         active = nil
         backing = nil
         file = root.appendingPathComponent("Models/UVR_MDXNET_9482.onnx")
@@ -44,7 +51,7 @@ final class KaraokeCoordinator:ObservableObject {
     func cancel() {
         ticket = UUID()
         operation?.cancel()
-        operation=nil;progress=nil;installing=false;status=""
+        operation=nil;processing=nil;progress=nil;installing=false;status=""
     }
     func install() {
         guard operation == nil else { return }
@@ -60,7 +67,49 @@ final class KaraokeCoordinator:ObservableObject {
             if ticket == id { operation=nil;installing=false }
         }
     }
-    func prepare(_ source:URL,title:String) {
+    func enqueue(_ song:Track) {
+        var copy=queue
+        guard copy.add(song) else { status="Ya está en cola o se alcanzó el límite de 30 pistas.";return }
+        commit(copy)
+    }
+    func pause() {
+        var copy=queue
+        copy.paused.toggle()
+        if copy.paused { cancel() }
+        commit(copy)
+    }
+    func drop(_ id:String) {
+        if id==processing { cancel() }
+        var copy=queue
+        copy.remove(id)
+        commit(copy)
+    }
+    func retry(_ id:String) {
+        var copy=queue
+        copy.mark(id,failed:false)
+        commit(copy)
+    }
+    private func commit(_ copy:KaraokeQueue) {
+        do {
+            try disk?.write(copy,name:"karaoke-queue")
+            queue=copy
+            pump()
+        } catch { status=error.localizedDescription }
+    }
+    func pump() {
+        guard installed, operation==nil, let job=queue.next else { return }
+        guard let source=resolve?(job.id) else {
+            status="No se encuentra el archivo local de "+job.title
+            var copy=queue
+            copy.mark(job.id,failed:true)
+            commit(copy)
+            return
+        }
+        if ready(source) { drop(job.id); return }
+        processing=job.id
+        prepare(source,title:job.title)
+    }
+    private func prepare(_ source:URL,title:String) {
         guard installed, operation == nil else { return }
         let id=UUID(), model=file, target=destination(source)
         ticket=id;progress=0;status="Procesando · "+title
@@ -75,7 +124,13 @@ final class KaraokeCoordinator:ObservableObject {
                 guard ticket==id else { return }
                 status="Lista · "+title
             } catch { if ticket==id { status="No se pudo separar la voz. "+error.localizedDescription } }
-            if ticket==id { operation=nil;progress=nil }
+            if ticket==id,let job=processing {
+                operation=nil;progress=nil;processing=nil
+                var copy=queue
+                if ready(source) { copy.remove(job);completed+=1 }
+                else { copy.mark(job,failed:true) }
+                commit(copy)
+            }
         }
     }
 }
@@ -128,19 +183,42 @@ struct KaraokePanel:View {
                     Button("Eliminar copia local") { service.remove(source);ready=service.ready(source) }
                 } else if song.duration > 360 {
                     Text("Esta pista supera los seis minutos.")
-                } else if service.progress == nil {
-                    Button("Preparar instrumental") { service.prepare(source,title:song.title) }
+                } else if !service.queue.jobs.contains(where:{$0.id==song.id}) {
+                    Button(service.progress == nil ? "Preparar instrumental" : "Añadir a la cola") { service.enqueue(song) }
                 }
             } else {
                 Text("Selecciona una canción local o descargada.").font(.callout)
             }
             if let value=service.progress { ProgressView(value:value) }
             if !service.status.isEmpty { Text(service.status).font(.caption).foregroundStyle(.secondary) }
-            if service.installing || service.progress != nil { Button("Cancelar") { service.cancel() } }
+            if service.installing { Button("Cancelar") { service.cancel() } }
+            if !service.queue.jobs.isEmpty { KaraokeJobs(service:service) }
         }
-        .task(id:(player.track?.id ?? "")+String(model.downloadIDs.count)+String(service.installed)+String(service.progress != nil)) {
+        .task(id:(player.track?.id ?? "")+String(model.downloadIDs.count)+String(service.installed)+String(service.completed)) {
             source = player.track.flatMap { model.localAudio($0) }
             ready = source.map { service.ready($0) } ?? false
+        }
+    }
+}
+
+@MainActor
+struct KaraokeJobs:View {
+    @ObservedObject var service:KaraokeCoordinator
+    var body:some View {
+        DisclosureGroup("Cola de Nøise K · "+String(service.queue.jobs.count)) {
+            Button(service.queue.paused ? "Reanudar" : "Pausar") { service.pause() }
+            ScrollView {
+                LazyVStack {
+                    ForEach(service.queue.jobs) { entry in
+                        HStack {
+                            Text(entry.title).lineLimit(1)
+                            Spacer()
+                            if entry.failed { Button("Reintentar") { service.retry(entry.id) } }
+                            Button { service.drop(entry.id) } label: { Image(systemName:"xmark") }.accessibilityLabel("Quitar de la cola")
+                        }
+                    }
+                }
+            }.frame(maxHeight:160)
         }
     }
 }
