@@ -1,4 +1,4 @@
-# NøiseCore · 0.47.0
+# NøiseCore · 0.48.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.48.0
+
+La transición visual de mezcla utiliza los frames del audio PCM, incluso al pausar, en transporte y vista panorámica. Caché temporal disponible sin red sin marcar descargas permanentes. La lista de pistas se reconstruye al cambiar el catálogo, la carpeta o las descargas. Falta validar la salida de audio y video en hardware.
 
 ## Novedades 0.47.0
 

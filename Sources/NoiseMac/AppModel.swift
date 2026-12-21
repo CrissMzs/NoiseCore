@@ -100,7 +100,7 @@ final class AppModel: ObservableObject {
     }
     @Published var shareTarget:MusicShareTarget?
     func playShared(_ list:SharedPlaylist,at selected:String?=nil){
-        let rows=list.trackIDs.compactMap{track($0)}.filter{!$0.isLocal && $0.visible != false && (!isOffline || downloadIDs.contains($0.id))}
+        let rows=list.trackIDs.compactMap{track($0)}.filter{!$0.isLocal && $0.visible != false && (!isOffline || availableLocally($0.id))}
         guard let first=selected.flatMap({id in rows.first{$0.id==id}}) ?? rows.first else{return}
         cancelRecommendations();cancelDJWork();if dj.active{dj.active=false;persistDJ()}
         player.start(rows,at:first.id)
@@ -290,7 +290,7 @@ final class AppModel: ObservableObject {
     private var rankedSearchCache:[String:[Track]]=[:]
     private var groupedSearchCache:[String:[SearchCollection]]=[:]
     private var featuredSearchCache:[String:SearchCollection?]=[:]
-    var searchableTracks:[Track]{tracks.filter{$0.visible != false && (!isOffline || $0.isLocal || downloadIDs.contains($0.id))}}
+    var searchableTracks:[Track]{tracks.filter{$0.visible != false && (!isOffline || $0.isLocal || availableLocally($0.id))}}
     func rankedSearch(_ query:String)->[Track]{
         let key=String(isOffline)+"|"+MusicSearchQuery.normalize(String(query.prefix(150)))
         if let hit=rankedSearchCache[key]{return hit}
@@ -405,7 +405,7 @@ final class AppModel: ObservableObject {
         }
         player.canPlayInQueue = { [weak self] song in
             guard let self else { return false }
-            return !self.isOffline || song.isLocal || self.downloadIDs.contains(song.id)
+            return !self.isOffline || song.isLocal || self.availableLocally(song.id)
         }
         player.localURL={[weak self] track in self?.localAudio(track)}
         player.mixPlanProvider={[weak self] id,rows,index,next in self?.mixPlan(id:id,rows:rows,index:index,next:next)}
@@ -544,10 +544,14 @@ final class AppModel: ObservableObject {
         return Color(hex:appearance(dark:dark)?.accent ?? (dark ? 0xb5a3ff:0x7761cc))
     }
     var library: LibrarySnapshot { journal.view }
-    var tracks: [Track] {
-        if account == nil { return local }
-        let known = Set(catalog.map(\.id))
-        return catalog + downloadManifest.filter { !known.contains($0.id) && store.audio($0) != nil }
+    private(set) var tracks: [Track] = []
+    private(set) var stagedIDs = Set<String>()
+    func availableLocally(_ id:String) -> Bool { downloadIDs.contains(id) || stagedIDs.contains(id) }
+    private func updateStagedIDs(_ ids:Set<String>) {
+        guard ids != stagedIDs else { return }
+        stagedIDs = ids
+        rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
+        graphCacheOffline=nil;discoveryRevision=UUID()
     }
     var favorites: [Track] { library.favorites.compactMap { byID[$0] } }
     var playlists: [Playlist] {
@@ -663,7 +667,7 @@ final class AppModel: ObservableObject {
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
         coverColors=[];playlistCoverBusy=[];imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
-        downloadManifest = [];manifestByID=[:]
+        tracks=[];stagedIDs=[];byID=[:];downloadManifest = [];manifestByID=[:]
         player.stop();closeExpandedPlayer();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
     }
     private func activate(_ member: Member, config: Deployment) {
@@ -740,16 +744,23 @@ final class AppModel: ObservableObject {
     }
     private func restorePlayback(_ saved:PlaybackSnapshot) {
         if isOffline || account == nil {
-            let ids = Set(byID.values.lazy.filter { $0.isLocal || self.downloadIDs.contains($0.id) }.map(\.id))
+            let ids = Set(byID.values.lazy.filter { $0.isLocal || self.availableLocally($0.id) }.map(\.id))
             if let filtered=saved.resuming(in:ids) { player.restore(filtered,tracks:byID) }
         } else { player.restore(saved,tracks:byID) }
     }
     private func rebuildIndex() {
         graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID()
+        if account == nil {
+            tracks = local
+        } else {
+            let known = Set(catalog.map(\.id))
+            tracks = catalog + downloadManifest.filter { !known.contains($0.id) && store.audio($0) != nil }
+        }
         searchIndex=MusicSearchIndex(tracks,previous:searchIndex);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
         manifestByID=Dictionary(downloadManifest.map{($0.id,$0)},uniquingKeysWith:{_,new in new})
         byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
         downloadIDs=store.downloadedIDs(tracks+downloadManifest)
+        if account != nil, isOffline { updateStagedIDs(stageStore.downloadedIDs(tracks)) }
     }
     func refresh() {
         guard account != nil, !isOffline, let client, loadTask == nil else { return }
@@ -1126,7 +1137,7 @@ final class AppModel: ObservableObject {
         folderTask?.cancel(); player.stop(); scanningFolder = false; local = []; folderName = ""; rebuildIndex()
     }
     func play(_ song: Track, in rows: [Track]) {
-        let playable=isOffline ? rows.filter{$0.isLocal || downloadIDs.contains($0.id)}:rows
+        let playable=isOffline ? rows.filter{$0.isLocal || availableLocally($0.id)}:rows
         guard playable.contains(where:{$0.id==song.id})else{notification="Esta canción no está descargada. Desactiva el modo sin conexión para reproducirla.";return}
         var origin:String?
         if case .playlist(let id) = route, playlist(id)?.trackIDs.contains(song.id) == true {
@@ -1152,13 +1163,13 @@ final class AppModel: ObservableObject {
     }
     private var discoveryPool:[Track]{
         tracks.filter{track in
-            (track.isLocal || track.source != nil) && (!isOffline || track.isLocal || downloadIDs.contains(track.id))
+            (track.isLocal || track.source != nil) && (!isOffline || track.isLocal || availableLocally(track.id))
         }
     }
     func selection(_ name:String)->SearchSelection?{selections[name.folded]}
     func selectionRows(_ name:String)->[Track]{
         (selection(name)?.ids ?? []).compactMap{track($0)}.filter{
-            $0.visible != false && ($0.isLocal || $0.source != nil) && (!isOffline || $0.isLocal || downloadIDs.contains($0.id))
+            $0.visible != false && ($0.isLocal || $0.source != nil) && (!isOffline || $0.isLocal || availableLocally($0.id))
         }
     }
     func generateSelection(_ name:String,regenerate:Bool=false)async{
@@ -1251,7 +1262,7 @@ final class AppModel: ObservableObject {
             let (built,rows)=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
             guard generation==epoch,recommendationEpoch==request,!Task.isCancelled,player.playbackSessionID==session else{return}
             if discoveryRevision==revision{graphCache=built;graphCacheOffline=offline}
-            let valid=rows.compactMap{track($0.id)}.filter{!isOffline || $0.isLocal || downloadIDs.contains($0.id)}
+            let valid=rows.compactMap{track($0.id)}.filter{!isOffline || $0.isLocal || availableLocally($0.id)}
             guard !valid.isEmpty else{recommendationStatus="No hay más canciones compatibles.";return}
             recommendationStatus=""
             if startFlow{
@@ -1383,7 +1394,7 @@ final class AppModel: ObservableObject {
             let work=Task.detached(priority:.utility){DJPlanner.batch(catalog:pool,intent:resolved,current:current,stats:rows,favorites:favorites,recent:recent,playlists:lists,seen:seen,tuning:tuning)}
             let candidates=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
             guard !Task.isCancelled,djEpoch==request,generation==epoch,player.playbackSessionID==session else{return}
-            let valid=candidates.compactMap{track($0.id)}.filter{!isOffline || $0.isLocal || downloadIDs.contains($0.id)}
+            let valid=candidates.compactMap{track($0.id)}.filter{!isOffline || $0.isLocal || availableLocally($0.id)}
             guard !valid.isEmpty else{
                 dj.add(.init(prompt:prompt,message:"No hay más coincidencias disponibles sin repetir canciones.",rows:[],local:local));djStatus="Sin más coincidencias";dj.active=false;persistDJ();return
             }
@@ -1418,7 +1429,7 @@ final class AppModel: ObservableObject {
         if homeRecents.record(RecentEvent(id:track.id,route:route)){try? store.write(homeRecents,name:"home-recents")}
     }
     var recentCards:[RecentCard]{
-        func available(_ track:Track)->Bool{!isOffline || track.isLocal || downloadIDs.contains(track.id)}
+        func available(_ track:Track)->Bool{!isOffline || track.isLocal || availableLocally(track.id)}
         return homeRecents.cards(legacy:recentIDs,track:{id in self.track(id).flatMap{available($0) ? $0:nil}},collection:{route in
             if route.hasPrefix("playlist:"),let list=self.playlist(String(route.dropFirst(9))){
                 let rows=self.items(list).filter(available)
@@ -1432,14 +1443,14 @@ final class AppModel: ObservableObject {
     }
     func localAudio(_ track:Track)->URL? {
         if let path=track.localPath,FileManager.default.fileExists(atPath:path){return URL(fileURLWithPath:path)}
-        return permanentAudio(track) ?? (!isOffline ? stagedAudio(track):nil)
+        return permanentAudio(track) ?? stagedAudio(track)
     }
     private func permanentAudio(_ track:Track)->URL?{
         store.audio(track) ?? manifestByID[track.id].flatMap{store.audio($0)}
     }
     private func stagedAudio(_ track:Track)->URL?{
         guard let source=offlinePrefs.streamQuality.source(for:track) else{return nil}
-        return stageStore.audio(track,source:source)
+        return stageStore.audio(track,source:source) ?? stageStore.audio(track)
     }
     private func cancelStage(){
         stageTask?.cancel();stageKey=nil
@@ -1518,6 +1529,7 @@ final class AppModel: ObservableObject {
     }
     private func applyConnectivity(changedOffline:Bool){
         if isOffline{
+            if account != nil { updateStagedIDs(stageStore.downloadedIDs(tracks)) }
             cancelStage()
             var updated=downloadQueue;updated.restored()
             if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
@@ -1618,6 +1630,7 @@ final class AppModel: ObservableObject {
             var state=automaticDownloads;state.skip(track.id);guard saveAutomatic(state)else{return}
             do{
                 try store.removeAudio(track)
+                try stageStore.removeAudio(track)
                 if let prior=manifestByID[track.id]{try store.removeAudio(prior)}
                 downloadManifest.removeAll{$0.id==track.id}
                 try store.write(downloadManifest,name:"download-manifest")

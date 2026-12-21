@@ -88,7 +88,7 @@ struct DesktopPlayerBar: View {
                 .fixedSize(horizontal:true,vertical:false)
             HStack(spacing:9){
                 // The artwork is deliberately not an expansion target.
-                TransportCover(model:model,track:player.track,radius:8).frame(width:46,height:46)
+                TransportCover(model:model,player:player,radius:8).frame(width:46,height:46)
                 VStack(alignment:.leading,spacing:3){
                     if let song=player.track {
                         Button{model.navigate(.album(song.albumKey))}label:{
@@ -189,7 +189,7 @@ struct FullPlayer: View {
                 HStack(alignment:.center,spacing:showLyrics ? 34:0){
                     Spacer(minLength:0)
                     VStack(alignment:.leading,spacing:12){
-                        TransportCover(model:model,track:player.track,radius:18,motion:true)
+                        TransportCover(model:model,player:player,radius:18,motion:true)
                             .frame(width:coverSize,height:coverSize).frame(maxWidth:.infinity)
                             .shadow(color:.black.opacity(0.25),radius:22,y:12)
                         HStack(spacing:10){

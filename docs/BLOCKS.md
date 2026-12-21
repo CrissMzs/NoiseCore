@@ -101,3 +101,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.46.0 · Inicio sin red conserva las pistas remotas de la cola y selecciona una disponible. Progreso de importación por cuenta y página, pausa, reanudación manual y recuperación antes de guardar. Las listas externas que cambian durante la pausa pueden alterar la posición.
 
 - 0.47.0 · Inicio con siete módulos configurables por cuenta, tarjetas navegables, top diez, selección diaria y canciones olvidadas a los treinta días. Se filtra por disponibilidad local y se respeta Reducir movimiento. Falta la tarjeta mensual y validar la presentación en Mac.
+
+- 0.48.0 · La transición visual de mezcla utiliza los frames del audio PCM, incluso al pausar, en transporte y vista panorámica. Caché temporal disponible sin red sin marcar descargas permanentes. La lista de pistas se reconstruye al cambiar el catálogo, la carpeta o las descargas. Falta validar la salida de audio y video en hardware.

@@ -60,6 +60,8 @@ public struct PCMClockSpan: Sendable {
         public var seconds:Double
         public var duration:Double
         public var rate:Double
+        public var incomingIndex:Int?
+        public var coverProgress:Double = 0
         public init(index:Int,segment:UUID,seconds:Double,duration:Double,rate:Double=1){self.index=index;self.segment=segment;self.seconds=seconds;self.duration=duration;self.rate=rate}
     }
     public enum Mapping:Sendable {
@@ -79,7 +81,10 @@ public struct PCMClockSpan: Sendable {
             return Position(index:index,segment:segment,seconds:min(duration,start+elapsed),duration:duration)
         case let .transition(outgoing,outgoingSegment,incoming,incomingSegment,frames):
             if relative<frames.boundaryFrame {
-                return Position(index:outgoing,segment:outgoingSegment,seconds:min(frames.outDuration,frames.window.outStart+elapsed*frames.plan.outRate),duration:frames.outDuration,rate:frames.plan.outRate)
+                var current = Position(index:outgoing,segment:outgoingSegment,seconds:min(frames.outDuration,frames.window.outStart+elapsed*frames.plan.outRate),duration:frames.outDuration,rate:frames.plan.outRate)
+                current.incomingIndex = incoming
+                current.coverProgress = Double(relative) / Double(max(1,frames.boundaryFrame))
+                return current
             }
             let source=frames.window.inStart+MixPlan.sourceElapsed(rate:frames.plan.inRate,hold:max(0,frames.window.duration-frames.window.inDelay),recovery:frames.recovery,elapsed:max(0,elapsed-frames.window.inDelay))
             let recoveryProgress=frames.recovery>0 ? MixPlan.clamp((elapsed-frames.window.duration)/frames.recovery,0,1):1

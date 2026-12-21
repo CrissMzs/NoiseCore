@@ -551,7 +551,7 @@ struct HomeHero: View {
     private var slides: [(String,Track)] {
         var list: [(String,Track)] = []
         func add(_ caption:String,_ song:Track?) {
-            guard let song, !model.isOffline || song.isLocal || model.downloadIDs.contains(song.id),
+            guard let song, !model.isOffline || song.isLocal || model.availableLocally(song.id),
                   !list.contains(where:{$0.1.id == song.id}) else { return }
             list.append((caption,song))
         }

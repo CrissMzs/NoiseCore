@@ -77,12 +77,29 @@ enum ArtworkAccent {
 @MainActor
 struct TransportCover:View {
     @ObservedObject var model:AppModel
-    let track:Track?
+    @ObservedObject var player:NativePlayer
+    private var track:Track? { player.track }
     let radius:CGFloat
     var motion=false
     @AppStorage("coverDuration") private var duration=800.0
     @Environment(\.accessibilityReduceMotion) private var reduce
     var body:some View{
+        ZStack {
+            if !reduce, let blend = player.coverBlend, player.queue.indices.contains(blend.index) {
+                let incoming = player.queue[blend.index]
+                let progress = blend.progress * blend.progress * (3 - 2 * blend.progress)
+                ZStack {
+                    SongArt(model:model,track:track,radius:radius)
+                    SongArt(model:model,track:incoming,radius:radius).opacity(progress)
+                }
+                .animation(player.playing ? .linear(duration:0.08) : nil,value:blend.progress)
+                .transition(.identity)
+            } else {
+                normalCover.transition(.identity)
+            }
+        }
+    }
+    private var normalCover: some View {
         ZStack {
             Group {
                 if motion {MotionCover(model:model,track:track,radius:radius)}

@@ -7,6 +7,11 @@ import NoiseCore
 final class NativePlayer: ObservableObject {
     enum RepeatMode: String, CaseIterable { case off, all, one }
     @Published private(set) var track: Track?
+    struct CoverBlend: Equatable {
+        let index:Int
+        let progress:Double
+    }
+    @Published private(set) var coverBlend: CoverBlend?
     @Published private(set) var queue: [Track] = []
     @Published private(set) var index: Int = 0
     @Published private(set) var automaticIDs:Set<String>=[]
@@ -286,7 +291,7 @@ final class NativePlayer: ObservableObject {
         }
     }
     private func clearItem() {
-        usingPCM=false;pcm.stop();resolvedLocal=nil;audibleSegment=nil;seeking=false;currentLocal=false
+        coverBlend=nil;usingPCM=false;pcm.stop();resolvedLocal=nil;audibleSegment=nil;seeking=false;currentLocal=false
         player.pause(); playing = false; itemObservation?.invalidate(); itemObservation = nil
         if let finished { NotificationCenter.default.removeObserver(finished) }; finished = nil
         player.replaceCurrentItem(with: nil)
@@ -406,6 +411,8 @@ final class NativePlayer: ObservableObject {
     func refreshMix(){updateLookahead(resetCommitted:true)}
     private func pcmPosition(_ value:PCMClockSpan.Position,playing:Bool,loading:Bool) {
         guard usingPCM,queue.indices.contains(value.index) else{return}
+        let blend = value.incomingIndex.map { CoverBlend(index:$0,progress:value.coverProgress) }
+        if blend != coverBlend { coverBlend = blend }
         let changed=audibleSegment != value.segment
         if changed {
             if audibleSegment != nil {onListenBoundary?(.switchTrack);listenEntry=UUID()}
