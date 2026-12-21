@@ -8,9 +8,10 @@ import NoiseCore
 
 enum Route: Hashable {
     case storeCollection(StoreItem), notifications
-    case home, search, albums, artists, recent, songs, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
+    case imports, home, search, albums, artists, recent, songs, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
     var title: String {
         switch self {
+        case .imports:return "Añadir música"
         case .home: return "Inicio"
         case .albums:return "Álbumes"
         case .artists:return "Artistas"
@@ -218,6 +219,7 @@ final class AppModel: ObservableObject {
         }
     }
     let player = NativePlayer()
+    let importer = NativeImporter()
     let inbox = MacInbox()
     @Published var unreadChats:[String:String]=[:]
     let karaoke = KaraokeCoordinator()
@@ -660,7 +662,7 @@ final class AppModel: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(300))
                 if Task.isCancelled { break }
-                if let self, self.account != nil { self.sync();self.syncStats() }
+                if let self, self.account != nil { self.sync();self.syncStats();self.applyCatalogApprovals() }
             }
         }
     }
@@ -703,9 +705,10 @@ final class AppModel: ObservableObject {
         } catch { notification = error.localizedDescription }
     }
     private func resetWork() {
-        share.stop(markHost:true);friendActivity.stop();inbox.stop()
+        share.stop(markHost:true);friendActivity.stop();inbox.stop();importer.stop()
         socialRefreshTask?.cancel();socialRefreshTask=nil;socialDirectory=nil;socialBusy=false;socialError=nil;socialFetched = .distantPast;socialPending=false
         generation = UUID()
+        deltaTask?.cancel();deltaTask=nil;approvedIDs=[];catalogNeedsFullRefresh=false
         selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[];searchIndex=MusicSearchIndex([]);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
         homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
         cancelStage();stageTask=nil;stageEpoch=UUID();stageRetry=[:]
@@ -723,9 +726,10 @@ final class AppModel: ObservableObject {
         local = []; folderName = ""
         catalog = []; journal = LibraryJournal(); recentIDs = []; downloadIDs = []
         store = OfflineStore.scoped(root: root, deployment: config, userID: member.id)
-        loadDisk(); syncStatus = isOffline ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !isOffline{startDeviceLoop();friendActivity.start();share.start();inbox.start();scheduleSocialRefresh()}
+        loadDisk(); syncStatus = isOffline ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !isOffline{startDeviceLoop();friendActivity.start();share.start();inbox.start();importer.check();scheduleSocialRefresh()}
     }
     private func loadDisk() {
+        importer.configure(self)
         inbox.configure(self)
         karaoke.configure(root:root,store:store)
         let layout = (try? store.read(HomeLayout.self,name:"home-layout")) ?? HomeLayout()
@@ -813,14 +817,52 @@ final class AppModel: ObservableObject {
         if account != nil, isOffline { updateStagedIDs(stageStore.downloadedIDs(tracks)) }
         if !tracks.isEmpty { karaoke.pump() }
     }
+    private var deltaTask:Task<Void,Never>?
+    private var approvedIDs=Set<String>()
+    private var catalogNeedsFullRefresh=false
+    func receiveCatalogApproval(_ ids:[String]) {
+        approvedIDs.formUnion(ids.filter { UUID(uuidString:$0) != nil })
+        if approvedIDs.count>1000 { approvedIDs=[];catalogNeedsFullRefresh=true }
+        applyCatalogApprovals()
+    }
+    private func applyCatalogApprovals() {
+        guard account != nil,!isOffline,let client,loadTask==nil,deltaTask==nil else { return }
+        if catalogNeedsFullRefresh { refresh();return }
+        guard !approvedIDs.isEmpty else { return }
+        let epoch=generation
+        let requested=Array(approvedIDs.sorted().prefix(20))
+        approvedIDs.subtract(requested)
+        deltaTask=Task { [weak self] in
+            guard let self else { return }
+            var succeeded=false
+            defer {
+                if generation==epoch {
+                    if !succeeded { approvedIDs.formUnion(requested) }
+                    deltaTask=nil
+                    if succeeded || (!isOffline && Task.isCancelled) { applyCatalogApprovals() }
+                }
+            }
+            do {
+                let incoming=try await client.catalog(ids:requested)
+                guard generation==epoch,!Task.isCancelled,!isOffline else { return }
+                var next=Dictionary(catalog.map { ($0.id,$0) },uniquingKeysWith:{ _,b in b })
+                for row in incoming { next[row.id]=row }
+                let arranged=next.values.sorted { ($0.createdAt ?? "",$0.id)>($1.createdAt ?? "",$1.id) }
+                try store.write(arranged.map { $0.withoutEphemeralCover() },name:"catalog")
+                catalog=arranged;rebuildIndex();pumpDownloads();succeeded=true
+            } catch {}
+        }
+    }
     func refresh() {
-        guard account != nil, !isOffline, let client, loadTask == nil else { return }
+        guard account != nil, !isOffline, let client, loadTask == nil,deltaTask==nil else { return }
         let epoch = generation, currentStore = store
+        let wasFullRefresh=catalogNeedsFullRefresh
+        catalogNeedsFullRefresh=false
         busy = true
         sync();syncStats()
         loadTask = Task { [weak self] in
             guard let self else { return }
-            defer { if generation == epoch { busy = false; loadTask = nil; pumpDownloads(); if Task.isCancelled && !isOffline { refresh() } } }
+            defer { if generation == epoch { busy = false; loadTask = nil; pumpDownloads(); if Task.isCancelled && !isOffline { refresh() } else if !catalogNeedsFullRefresh { applyCatalogApprovals() } } }
             do {
                 try Task.checkCancellation()
                 _ = try await client.verifyMembership()
@@ -837,6 +879,7 @@ final class AppModel: ObservableObject {
                 }
                 syncStatus = journal.pending.isEmpty ? "En línea" : "Cambios pendientes"
             } catch {
+                if generation==epoch && wasFullRefresh { catalogNeedsFullRefresh=true }
                 guard generation == epoch, !Task.isCancelled else { return }
                 online = false; syncStatus = "Modo local"
                 notification = "No se pudo actualizar el catálogo. Se mantiene la copia local."
@@ -1598,14 +1641,14 @@ final class AppModel: ObservableObject {
         if changedOffline {
             momentsTask?.cancel();momentsTask=nil
             if isOffline {
-                loadTask?.cancel();syncTask?.cancel();statsTask?.cancel()
+                loadTask?.cancel();deltaTask?.cancel();syncTask?.cancel();statsTask?.cancel()
                 imageJobs.values.forEach{$0.cancel()}
                 online=false;syncStatus=journal.pending.isEmpty ? "Modo sin conexión":"Cambios pendientes · sin conexión"
                 statsStatus="Estadísticas locales"
-                share.stop(markHost:true);friendActivity.stop();inbox.stop();stopDeviceLoop();preview.stop(resume:false)
+                share.stop(markHost:true);friendActivity.stop();inbox.stop();importer.suspend();stopDeviceLoop();preview.stop(resume:false)
             } else {
                 if account != nil {
-                    startDeviceLoop();friendActivity.start();share.start();inbox.start();scheduleSocialRefresh()
+                    startDeviceLoop();friendActivity.start();share.start();inbox.start();importer.check();scheduleSocialRefresh()
                     refresh();sync();syncStats()
                 }else{syncStatus="Modo local"}
             }

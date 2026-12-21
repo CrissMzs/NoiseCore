@@ -128,7 +128,7 @@ struct MainView: View {
             nav(.home, icon: "house", title: "Inicio")
             nav(.library, icon: "square.stack", title: "Biblioteca")
             nav(.dj,icon:"waveform",title:"Nøise DJ")
-            if model.account != nil{nav(.store,icon:"magnifyingglass.circle",title:"Tienda")}
+            if model.account != nil{nav(.store,icon:"magnifyingglass.circle",title:"Tienda");nav(.imports,icon:"arrow.up.circle",title:"Añadir música")}
             if model.account != nil { nav(.friends, icon: "person.2", title: "Amigos");nav(.wrapped,icon:"chart.bar.xaxis",title:"Estadísticas") }
             smallLabel("BIBLIOTECA").padding(.top, 20)
             nav(.favorites, icon: "heart", title: "Favoritas")
@@ -173,6 +173,7 @@ struct MainView: View {
     }
     @ViewBuilder private var page: some View {
         switch model.route {
+        case .imports: NativeImportView(model:model,service:model.importer)
         case .home: home
         case .albums:
             heading("Álbumes")

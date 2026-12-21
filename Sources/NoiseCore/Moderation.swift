@@ -1,8 +1,8 @@
 import Foundation
 
 public enum ModerationPermission:String,CaseIterable,Codable,Sendable {
-    case approve,deleteTracks="delete_tracks",addUsers="add_users",deleteUsers="delete_users"
-    public var label:String{switch self{case .approve:"Aprobar";case .deleteTracks:"Eliminar canciones de R2";case .addUsers:"Añadir usuario";case .deleteUsers:"Eliminar usuario"}}
+    case approve,deleteTracks="delete_tracks",addUsers="add_users",deleteUsers="delete_users",manualUpload="manual_upload"
+    public var label:String{switch self{case .approve:"Aprobar";case .deleteTracks:"Eliminar canciones de R2";case .addUsers:"Añadir usuario";case .deleteUsers:"Eliminar usuario";case .manualUpload:"Añadir música"}}
 }
 public enum ReviewDecision:String,Codable,Sendable {case approve,reject}
 public struct ApprovalItem:Identifiable,Sendable,Equatable{

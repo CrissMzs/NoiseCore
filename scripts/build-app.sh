@@ -16,6 +16,16 @@ cp -L "$ort/lib/libonnxruntime.dylib" "$runtime"
 cp "$ort/LICENSE" "$app/Contents/Resources/ONNXRuntime-LICENSE"
 if [[ -f "$ort/ThirdPartyNotices.txt" ]]; then cp "$ort/ThirdPartyNotices.txt" "$app/Contents/Resources/ONNXRuntime-ThirdPartyNotices.txt"; fi
 codesign --force --sign - "$runtime"
+# Standard native MP3 encoder, distributed as a separate dynamic library.
+if [[ ! -f "$(brew --prefix lame)/lib/libmp3lame.dylib" ]]; then brew install lame; fi
+lame="$(brew --prefix lame)"
+mp3lib="$app/Contents/Frameworks/libmp3lame.dylib"
+cp -L "$lame/lib/libmp3lame.dylib" "$mp3lib"
+codesign --force --sign - "$mp3lib"
+lipo "$mp3lib" -verify_arch arm64
+for notice in COPYING LICENSE LICENSE.txt; do if [[ -f "$lame/$notice" ]]; then cp "$lame/$notice" "$app/Contents/Resources/LAME-$notice"; fi; done
+printf "%s\n" "LAME MP3 encoder, LGPL 2.0 or later. Source: https://lame.sourceforge.io/" > "$app/Contents/Resources/LAME-source.txt"
+python3 -c 'import sys,ctypes; assert ctypes.CDLL(sys.argv[1]).lame_init' "$mp3lib"
 python3 -c 'import sys,ctypes; assert ctypes.CDLL(sys.argv[1]).OrtGetApiBase' "$runtime"
 cp "$bin/NoiseMac" "$app/Contents/MacOS/NoiseMac"
 lipo "$app/Contents/MacOS/NoiseMac" -verify_arch arm64

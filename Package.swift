@@ -10,7 +10,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "NoiseORT"),
-        .target(name: "NoiseCore",dependencies:["NoiseORT"]),
+        .target(name: "NoiseMP3"),
+        .target(name: "NoiseCore",dependencies:["NoiseORT","NoiseMP3"]),
         .executableTarget(name: "NoiseMac", dependencies: ["NoiseCore"]),
         .testTarget(name: "NoiseCoreTests", dependencies: ["NoiseCore"])
     ]

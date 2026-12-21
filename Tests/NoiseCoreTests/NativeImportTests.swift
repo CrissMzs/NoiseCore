@@ -1,0 +1,32 @@
+import Foundation
+import XCTest
+@testable import NoiseCore
+
+final class NativeImportTests:XCTestCase {
+    func testRestoringQueueKeepsIdentityAndRetryableWork() throws {
+        var q=ImportQueue()
+        var job=ImportJob(title:"Tema",artist:"Artista",album:"Disco",duration:120,sourceExtension:"flac")
+        job.phase = .active
+        q.jobs=[job]
+        q.paused=true
+        var restored=try JSONDecoder().decode(ImportQueue.self,from:JSONEncoder().encode(q))
+        restored.restore()
+        XCTAssertTrue(restored.paused)
+        XCTAssertEqual(restored.jobs.first?.id,job.id)
+        XCTAssertEqual(restored.jobs.first?.phase,.pending)
+        XCTAssertEqual(restored.jobs.first?.inputName,"input.flac")
+        XCTAssertEqual(job.parameters.first(where:{$0.name=="quality"})?.value,"128")
+        XCTAssertEqual(job.parameters.first(where:{$0.name=="stream"})?.value,"1")
+    }
+
+    func testValidationAndSafeExtension() {
+        var job=ImportJob(title:"Tema",artist:"Artista",album:"Disco",duration:180,sourceExtension:"../x")
+        XCTAssertTrue(job.valid)
+        XCTAssertEqual(job.inputName,"input")
+        job.duration = .nan
+        XCTAssertFalse(job.valid)
+        job.duration=200
+        job.title=String(repeating:"a",count:121)
+        XCTAssertFalse(job.valid)
+    }
+}

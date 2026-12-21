@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -209,15 +210,19 @@ public actor CloudClient {
         guard result["id"].string == session?.user.id else { throw NoiseError.unauthorized }
         return result
     }
-    public func catalog(progress: (@Sendable (Int) async -> Void)? = nil) async throws -> [Track] {
+    public func catalog(ids:[String]?=nil, progress: (@Sendable (Int) async -> Void)? = nil) async throws -> [Track] {
         let epoch = generation
+        if let ids {
+            guard (1...20).contains(ids.count),ids.allSatisfy({ UUID(uuidString:$0) != nil }) else { throw NoiseError.invalidFile }
+        }
         var accumulator = CatalogAccumulator()
         var cursor: String?
         var pages = 0
         repeat {
             try Task.checkCancellation()
             guard generation == epoch else { throw NoiseError.changedAccount }
-            let query = cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? []
+            var query = cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? []
+            if let ids { query.append(.init(name:"ids",value:ids.joined(separator:","))) }
             let response = try await authorized(path: "/catalog", worker: true, query: query)
             cursor = try accumulator.append(response)
             pages += 1
@@ -225,6 +230,7 @@ public actor CloudClient {
             guard pages < 10000 else { throw NoiseError.invalidResponse }
         } while cursor != nil
         guard generation == epoch else { throw NoiseError.changedAccount }
+        if let ids { let requested=Set(ids);return accumulator.tracks.filter { requested.contains($0.id) } }
         return accumulator.tracks
     }
     public func sign(_ source: String) async throws -> URL {
@@ -679,5 +685,86 @@ extension CloudClient {
         try Task.checkCancellation()
         guard generation == epoch, session?.user.id == uid else { throw NoiseError.changedAccount }
         return try DNAReport(value,catalog:catalog)
+    }
+}
+
+private final class UploadProgressDelegate:NSObject,URLSessionTaskDelegate,@unchecked Sendable {
+    let progress:@Sendable(Double)->Void
+    init(_ progress:@escaping @Sendable(Double)->Void) { self.progress=progress }
+    func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void) {
+        completionHandler(nil)
+    }
+    func urlSession(_ session:URLSession,task:URLSessionTask,didSendBodyData bytesSent:Int64,totalBytesSent:Int64,totalBytesExpectedToSend:Int64) {
+        if totalBytesExpectedToSend>0 { progress(min(1,Double(totalBytesSent)/Double(totalBytesExpectedToSend))) }
+    }
+}
+
+extension CloudClient {
+    private func submissionStatus(_ job:ImportJob) async throws -> Bool? {
+        do {
+            let result=try await authorized(path:"/submission",worker:true,query:[.init(name:"id",value:job.id)])
+            guard result["id"].string==job.id,result["sources"].object != nil,let visible=result["visible"].bool else { throw NoiseError.invalidResponse }
+            return visible
+        } catch NoiseError.remote(404) { return nil }
+    }
+    public func submitImport(_ job:ImportJob,file:URL,cover:URL?=nil,expectedUID:String,progress:@escaping @Sendable(Double)->Void) async throws -> Bool {
+        guard job.valid,session?.user.id==expectedUID else { throw NoiseError.changedAccount }
+        let epoch=generation
+        guard try await uploadPermission(),generation==epoch else { throw NoiseError.unauthorized }
+        if let prior=try await submissionStatus(job) { return prior }
+        guard file.isFileURL,let size=try file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              (12...90*1024*1024).contains(size) else { throw NoiseError.invalidFile }
+        var parameters=job.parameters
+        if let cover,let size=try? cover.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+           (3...256*1024).contains(size),let data=try? Data(contentsOf:cover),
+           data.starts(with:[0xff,0xd8,0xff]) {
+            let digest=SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
+            let expected="music/covers/shared/"+digest+".jpg"
+            let query=[URLQueryItem(name:"hash",value:digest)]
+            let existing=try await authorized(path:"/cover",worker:true,query:query)
+            if existing["exists"].bool==true {
+                guard existing["key"].string==expected else { throw NoiseError.invalidResponse }
+            } else {
+                let credential=try await token()
+                guard generation==epoch else { throw NoiseError.changedAccount }
+                var request=URLRequest(url:try config.url("/cover",worker:true,query:query))
+                request.httpMethod="PUT"
+                request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+                request.setValue("image/jpeg",forHTTPHeaderField:"Content-Type")
+                request.httpBody=data
+                let (bytes,response)=try await network.data(for:request)
+                guard let status=(response as? HTTPURLResponse)?.statusCode,(200..<300).contains(status),
+                      try JSONDecoder().decode(JSONValue.self,from:bytes)["key"].string==expected else { throw NoiseError.invalidResponse }
+            }
+            parameters.append(.init(name:"coverKey",value:expected))
+        }
+        let credential=try await token()
+        try Task.checkCancellation()
+        guard generation==epoch,session?.user.id==expectedUID else { throw NoiseError.changedAccount }
+        var request=URLRequest(url:try config.url("/upload",worker:true,query:parameters),timeoutInterval:180)
+        request.httpMethod="PUT"
+        request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
+        request.setValue("audio/mpeg",forHTTPHeaderField:"Content-Type")
+        request.setValue(String(size),forHTTPHeaderField:"Content-Length")
+        let options=URLSessionConfiguration.ephemeral
+        options.timeoutIntervalForResource=1800
+        options.timeoutIntervalForRequest=180
+        let client=URLSession(configuration:options,delegate:UploadProgressDelegate(progress),delegateQueue:nil)
+        defer { client.finishTasksAndInvalidate() }
+        do {
+            let (bytes,response)=try await client.upload(for:request,fromFile:file)
+            try Task.checkCancellation()
+            guard generation==epoch else { throw NoiseError.changedAccount }
+            guard let status=(response as? HTTPURLResponse)?.statusCode else { throw NoiseError.invalidResponse }
+            guard (200..<300).contains(status) else { throw NoiseError.remote(status) }
+            let value=try JSONDecoder().decode(JSONValue.self,from:bytes)
+            guard value["id"].string==job.id,value["sources"].object != nil,let visible=value["visible"].bool else { throw NoiseError.invalidResponse }
+            return visible
+        } catch {
+            try Task.checkCancellation()
+            guard generation==epoch,session?.user.id==expectedUID else { throw NoiseError.changedAccount }
+            if let resolved=try? await submissionStatus(job) { return resolved }
+            throw error
+        }
     }
 }
