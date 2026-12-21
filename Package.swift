@@ -8,8 +8,13 @@ let package = Package(
         .library(name: "NoiseCore", targets: ["NoiseCore"]),
         .executable(name: "NoiseMac", targets: ["NoiseMac"])
     ],
+    dependencies: [
+        .package(url:"https://github.com/microsoft/onnxruntime-swift-package-manager.git", exact:"1.22.0")
+    ],
     targets: [
-        .target(name: "NoiseCore"),
+        .target(name: "NoiseCore", dependencies: [
+            .product(name:"onnxruntime",package:"onnxruntime-swift-package-manager")
+        ]),
         .executableTarget(name: "NoiseMac", dependencies: ["NoiseCore"]),
         .testTarget(name: "NoiseCoreTests", dependencies: ["NoiseCore"])
     ]
