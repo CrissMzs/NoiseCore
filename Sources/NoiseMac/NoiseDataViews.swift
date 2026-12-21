@@ -21,7 +21,7 @@ struct NoiseDataPanel:View{
                     if let result{
                         Text(result.text).font(.callout).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
                         ForEach(result.questions,id:\.self){question in
-                            Button{ask(question,previous:result)}label:{HStack{NoiseMark().frame(width:16,height:17);Text(question).multilineTextAlignment(.leading);Spacer()}}.buttonStyle(.bordered).disabled(busy || !model.djCredentialReady || model.offlinePrefs.offlineOnly)
+                            Button{ask(question,previous:result)}label:{HStack{NoiseMark().frame(width:16,height:17);Text(question).multilineTextAlignment(.leading);Spacer()}}.buttonStyle(.bordered).disabled(busy || !model.djCredentialReady || model.isOffline)
                         }
                     }
                     if let selected{
@@ -35,7 +35,7 @@ struct NoiseDataPanel:View{
                     }
                     if !status.isEmpty{Text(status).font(.caption).foregroundStyle(.secondary)}
                     HStack{
-                        if result==nil || !busy{Button(result==nil ? "Generar descripción":"Actualizar"){generate()}.buttonStyle(.bordered).disabled(busy || !model.djCredentialReady || model.offlinePrefs.offlineOnly)}
+                        if result==nil || !busy{Button(result==nil ? "Generar descripción":"Actualizar"){generate()}.buttonStyle(.bordered).disabled(busy || !model.djCredentialReady || model.isOffline)}
                         if busy{Button("Cancelar"){job?.cancel();busy=false;job=nil}.buttonStyle(.bordered)}
                         Spacer()
                         if !model.djCredentialReady{Button("Configurar IA"){model.settings=true}.buttonStyle(.link)}

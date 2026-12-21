@@ -47,7 +47,7 @@ final class ShareCoordinator:ObservableObject{
 
     func bind(_ model:AppModel){self.model=model}
     func start(){
-        guard loop==nil,let model,let uid=model.account?.id,!model.offlinePrefs.offlineOnly else{return}
+        guard loop==nil,let model,let uid=model.account?.id,!model.isOffline else{return}
         self.uid=uid;let epoch=self.epoch
         abandon=(try? model.store.read(ShareAbandon.self,name:"share-abandon")).flatMap{$0.uid==uid ? $0:nil}
         pollAt=0

@@ -48,7 +48,7 @@ struct SocialProfileEditor:View{
                         catch{status=error.localizedDescription}
                     }
                 }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(preparing || saving || model.socialBusy || name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || model.offlinePrefs.offlineOnly)
+                    .disabled(preparing || saving || model.socialBusy || name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || model.isOffline)
             }
         }.padding(22).frame(width:380)
             .interactiveDismissDisabled(saving).onDisappear{revision=UUID();photoTask?.cancel()}

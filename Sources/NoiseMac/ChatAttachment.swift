@@ -21,7 +21,7 @@ struct ChatAttachment:View{
             let person=model.socialDirectory?.people.first{$0.id==id}
             Button{model.navigate(.person(id))}label:{Label(person?.name ?? "Perfil de Nøise",systemImage:"person.crop.circle")}.buttonStyle(.plain)
         case .playlist(let code):
-            Button{model.shareTarget = .fromChat(code)}label:{Label("Abrir playlist compartida",systemImage:"music.note.list")}.buttonStyle(.plain).disabled(model.offlinePrefs.offlineOnly)
+            Button{model.shareTarget = .fromChat(code)}label:{Label("Abrir playlist compartida",systemImage:"music.note.list")}.buttonStyle(.plain).disabled(model.isOffline)
         }
     }
 }

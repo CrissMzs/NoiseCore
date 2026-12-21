@@ -15,9 +15,9 @@ struct ApprovalView:View{
                     Button{model.navigate(.users)}label:{Label("Usuarios",systemImage:"person.2")}
                 }
                 if model.approvalBusy{ProgressView().controlSize(.small)}
-                Button{model.refreshApprovals()}label:{Label("Actualizar",systemImage:"arrow.clockwise")}.disabled(model.approvalBusy || model.offlinePrefs.offlineOnly)
+                Button{model.refreshApprovals()}label:{Label("Actualizar",systemImage:"arrow.clockwise")}.disabled(model.approvalBusy || model.isOffline)
             }
-            if model.offlinePrefs.offlineOnly{Text("Conéctate para consultar y revisar solicitudes.").foregroundStyle(.secondary)}
+            if model.isOffline{Text("Conéctate para consultar y revisar solicitudes.").foregroundStyle(.secondary)}
             if !model.approvalStatus.isEmpty{Text(model.approvalStatus).font(.callout).foregroundStyle(.secondary)}
             if let directory=model.approvals{
                 ForEach(directory.groups.compactMap{ rows in rows.first.map{ ApprovalGroup(id:$0.group,rows:rows) } }){entry in
@@ -30,7 +30,7 @@ struct ApprovalView:View{
                                 VStack(alignment:.leading){Text(first.album.isEmpty ? "Sin álbum":first.album).font(.headline);Text(first.albumArtist+" · \(group.count) canciones").foregroundStyle(.secondary)}
                                 Spacer()
                                 if directory.permits(.approve),!eligible.isEmpty{
-                                    Button("Aprobar álbum (\(eligible.count))"){approveGroup=eligible}.buttonStyle(.borderedProminent).disabled(model.approvalBusy || model.offlinePrefs.offlineOnly)
+                                    Button("Aprobar álbum (\(eligible.count))"){approveGroup=eligible}.buttonStyle(.borderedProminent).disabled(model.approvalBusy || model.isOffline)
                                 }
                             }
                             DisclosureGroup("Ver canciones · \(group.count)"){
@@ -44,7 +44,7 @@ struct ApprovalView:View{
                                         Spacer()
                                         if directory.permits(.approve),item.allows(.approve){Button(item.locked == .approve ? "Completar aprobación":"Aprobar"){model.review([item],decision:.approve)}}
                                         if directory.permits(.reject),item.allows(.reject){Button(item.locked == .reject ? "Completar rechazo":"Rechazar",role:.destructive){reject=item}}
-                                    }.disabled(model.approvalBusy || model.offlinePrefs.offlineOnly).padding(.vertical,4)
+                                    }.disabled(model.approvalBusy || model.isOffline).padding(.vertical,4)
                                 }
                             }
                         }.padding(14).background(.quaternary.opacity(0.3),in:RoundedRectangle(cornerRadius:13))

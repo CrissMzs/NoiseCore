@@ -22,7 +22,7 @@ struct StoreView:View{
             if !model.storeEnabled{
                 EmptyMessage(icon:"music.note.list",title:"Tienda desactivada",detail:"Activa la búsqueda de catálogo en Deezer.")
                 Button("Activar tienda"){model.setStoreEnabled(true)}.buttonStyle(.borderedProminent)
-            }else if model.offlinePrefs.offlineOnly{
+            }else if model.isOffline{
                 EmptyMessage(icon:"wifi.slash",title:"Sin conexión",detail:"Tu biblioteca y descargas siguen disponibles.")
             }else{
                 if let selected{

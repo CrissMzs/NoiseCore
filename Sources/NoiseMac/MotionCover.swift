@@ -16,7 +16,7 @@ struct MotionCover:View{
     @State private var mediaIdentity:String?
     private var allowed:Bool{visible && !reduceMotion && model.animatedArtworkEnabled && track?.isLocal==false}
     private var albumIdentity:String{"\(model.account?.id ?? "guest")|\(track?.albumKey ?? "")"}
-    private var identity:String{"\(albumIdentity)|\(allowed)|\(model.offlinePrefs.offlineOnly)"}
+    private var identity:String{"\(albumIdentity)|\(allowed)|\(model.isOffline)"}
     var body:some View{
         ZStack{
             SongArt(model:model,track:track,radius:radius)

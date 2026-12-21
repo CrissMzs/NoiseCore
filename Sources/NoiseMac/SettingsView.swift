@@ -58,10 +58,10 @@ struct SettingsView: View {
                     if let person=model.socialDirectory?.profile{Avatar(model:model,person:person,size:48)}else{Image(systemName: "person.crop.circle.fill").font(.system(size: 42)).foregroundStyle(model.color)}
                     VStack(alignment: .leading, spacing: 4) { Text(model.socialDirectory?.profile.name ?? user.email ?? "Cuenta de Nøise").font(.headline); Text(model.syncStatus).font(.caption).foregroundStyle(.secondary) }
                     Spacer()
-                    Button("Sincronizar") { model.refresh() }.disabled(model.busy || model.offlinePrefs.offlineOnly)
+                    Button("Sincronizar") { model.refresh() }.disabled(model.busy || model.isOffline)
                 }.padding(12).background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 13))
                 FriendActivityPanel(model:model,activity:model.friendActivity)
-                if model.socialDirectory != nil{Button("Editar perfil"){editingProfile=true}.disabled(model.offlinePrefs.offlineOnly || model.socialBusy)}
+                if model.socialDirectory != nil{Button("Editar perfil"){editingProfile=true}.disabled(model.isOffline || model.socialBusy)}
                 Button { model.navigate(.approvals);dismiss() } label: { Label("Solicitudes y aprobaciones",systemImage:"checkmark.shield") }
                 Button("Cerrar sesión", role: .destructive) { Task { await model.signOut(); notice = "Sesión cerrada." } }
                 Text("Las descargas y cambios pendientes permanecen separados por cuenta.").font(.caption).foregroundStyle(.secondary)
@@ -132,7 +132,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.41.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.42.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             Text("Base inicial de la migración desde Nøise 4.2.12.").font(.callout)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

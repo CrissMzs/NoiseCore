@@ -291,6 +291,11 @@ final class NativePlayer: ObservableObject {
         if let finished { NotificationCenter.default.removeObserver(finished) }; finished = nil
         player.replaceCurrentItem(with: nil)
     }
+    func preferAvailableFile(){
+        guard !remoteDisplay,!shareSession,!usingPCM,!currentLocal,let track,
+              wantsPlay,localURL?(track) != nil else{return}
+        load(track,offset:position,play:true,continuation:true)
+    }
     func pauseForPreview() { if wantsPlay { toggle() } }
     func toggle() {
         if remoteGate?("toggle",nil,0)==true{return}

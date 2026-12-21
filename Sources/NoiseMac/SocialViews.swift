@@ -26,7 +26,7 @@ struct FriendsPage:View{
                 Text("Amigos").font(.system(size:31,weight:.bold))
                 Spacer()
                 if model.socialBusy{ProgressView().controlSize(.small)}
-                IconButton(symbol:"arrow.clockwise",label:"Actualizar"){Task{await model.refreshSocialDirectory(force:true)}}.disabled(model.socialBusy || model.offlinePrefs.offlineOnly)
+                IconButton(symbol:"arrow.clockwise",label:"Actualizar"){Task{await model.refreshSocialDirectory(force:true)}}.disabled(model.socialBusy || model.isOffline)
             }
             if let directory=model.socialDirectory{
                 HStack(alignment:.center,spacing:14){
@@ -41,12 +41,12 @@ struct FriendsPage:View{
                         Button("Editar perfil"){editing=true}
                         Button("Generar nuevo código",role:.destructive){confirmRotate=true}
                     }label:{Image(systemName:"ellipsis.circle").font(.title2)}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .disabled(model.offlinePrefs.offlineOnly || model.socialBusy)
+                        .disabled(model.isOffline || model.socialBusy)
                 }.padding(18).background(model.color.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
                 HStack{
                     TextField("Código de amigo",text:$code).textFieldStyle(.roundedBorder)
                     Button("Añadir amigo"){Task{do{try await model.addSocialFriend(code);code="";error=nil}catch{self.error=error.localizedDescription}}}.buttonStyle(.borderedProminent)
-                        .disabled(model.socialBusy || model.offlinePrefs.offlineOnly || FriendCode.normalize(code)==nil)
+                        .disabled(model.socialBusy || model.isOffline || FriendCode.normalize(code)==nil)
                 }
                 SectionTitle(title:"Tus amigos")
                 if directory.friends.isEmpty{EmptyMessage(icon:"person.2",title:"Aún no tienes amigos",detail:"Usa su código de Nøise para añadirlos.")}
@@ -57,7 +57,7 @@ struct FriendsPage:View{
                         Spacer()
                         IconButton(symbol:"bubble.left.and.bubble.right",label:"Conversar",color:model.color){model.navigate(.chat(friend.id,friend.name))}
                         Menu{Button("Quitar amistad",role:.destructive){selected=friend;confirmRemove=true}}label:{Image(systemName:"ellipsis")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                            .disabled(model.socialBusy || model.offlinePrefs.offlineOnly)
+                            .disabled(model.socialBusy || model.isOffline)
                     }.padding(10).background(.secondary.opacity(0.05),in:RoundedRectangle(cornerRadius:12))
                 }
             }else if !model.socialBusy{EmptyMessage(icon:"person.2",title:"Nøise Social",detail:"No se pudo cargar el directorio de amistades.")}
@@ -254,12 +254,12 @@ struct ChatPageView: View {
                 Image(systemName:"person.crop.circle.fill").font(.system(size:32)).foregroundStyle(model.color)
                 VStack(alignment:.leading,spacing:3) {
                     Text(name).font(.title2.bold()).lineLimit(1)
-                    if let conversation {Text(model.offlinePrefs.offlineOnly ? "Sin conexión · historial local":conversation.connected ? "En tiempo real" : "Reconectando · historial disponible").font(.caption).foregroundStyle(.secondary)}
+                    if let conversation {Text(model.isOffline ? "Sin conexión · historial local":conversation.connected ? "En tiempo real" : "Reconectando · historial disponible").font(.caption).foregroundStyle(.secondary)}
                 }
                 Spacer()
                 if let conversation {
-                    BlendHeaderButton(conversation:conversation){showingBlend=true}.disabled(model.offlinePrefs.offlineOnly)
-                    IconButton(symbol:"arrow.clockwise",label:"Actualizar conversación") {Task{await conversation.refresh()}}.disabled(model.offlinePrefs.offlineOnly)
+                    BlendHeaderButton(conversation:conversation){showingBlend=true}.disabled(model.isOffline)
+                    IconButton(symbol:"arrow.clockwise",label:"Actualizar conversación") {Task{await conversation.refresh()}}.disabled(model.isOffline)
                 }
             }.padding(.vertical,9)
             Divider()
@@ -269,12 +269,12 @@ struct ChatPageView: View {
             } else { ProgressView("Abriendo conversación…").frame(maxWidth:.infinity,maxHeight:.infinity) }
         }.sheet(isPresented:$showingBlend) {
             if let conversation { BlendPanel(model:model,conversation:conversation,peerName:name) }
-        }.task(id:(model.account?.id ?? "")+peer+String(model.offlinePrefs.offlineOnly)) {
+        }.task(id:(model.account?.id ?? "")+peer+String(model.isOffline)) {
             guard let client=model.socialClient,let uid=model.account?.id else{return}
             let value:Conversation
             if let current=conversation,current.peer==peer,current.uid==uid{value=current}
             else{value=Conversation(uid:uid,peer:peer,store:model.store,client:client)}
-            value.offline=model.offlinePrefs.offlineOnly
+            value.offline=model.isOffline
             conversation=value
             if value.offline{value.connected=false;showingBlend=false;return}
             await value.refresh()

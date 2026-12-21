@@ -23,7 +23,7 @@ final class FriendActivityCoordinator:ObservableObject{
     var visibleNotices:[FriendNotice]{notices.filter{!dismissed.contains($0.id)}}
     func bind(_ model:AppModel){self.model=model}
     func start(){
-        guard loop==nil,let model,let uid=model.account?.id,!model.offlinePrefs.offlineOnly else{return}
+        guard loop==nil,let model,let uid=model.account?.id,!model.isOffline else{return}
         self.uid=uid
         // Do not disclose listening on a new installation until this user
         // explicitly enables the preference (web device preferences may differ).
@@ -51,12 +51,12 @@ final class FriendActivityCoordinator:ObservableObject{
         forcePublish=true
     }
     func setSharing(_ value:Bool){
-        guard let model,model.account?.id==uid,!model.offlinePrefs.offlineOnly else{return}
+        guard let model,model.account?.id==uid,!model.isOffline else{return}
         do{try model.store.write(value,name:"social-share");sharing=value;tick()}
         catch{self.error=error.localizedDescription}
     }
     func refresh(){
-        guard socketReady,snapshotTask==nil,let model,let uid,let client=model.socialClient,!model.offlinePrefs.offlineOnly else{return}
+        guard socketReady,snapshotTask==nil,let model,let uid,let client=model.socialClient,!model.isOffline else{return}
         let epoch=self.epoch
         snapshotTask=Task{[weak self] in
             guard let self else{return}
@@ -104,7 +104,7 @@ final class FriendActivityCoordinator:ObservableObject{
         if !expired.isEmpty{activities.removeAll{!$0.active(at:now)}}
         let current=Set(activities.map(\.listenID))
         if !liked.isSubset(of:current){liked.formIntersection(current)}
-        guard socketReady,now>=lastRetry,let model,let uid,let client=model.socialClient,!model.offlinePrefs.offlineOnly else{return}
+        guard socketReady,now>=lastRetry,let model,let uid,let client=model.socialClient,!model.isOffline else{return}
         if !live{refresh();return}
         guard publishTask==nil,model.shareAvailable,model.remoteDeviceLabel==nil else{return}
         let p=model.player

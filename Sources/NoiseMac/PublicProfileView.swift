@@ -27,7 +27,7 @@ struct PublicProfileView:View{
     @State private var editing=false
     var body:some View{
         VStack(alignment:.leading,spacing:18){
-            if model.offlinePrefs.offlineOnly{Text("Conéctate para consultar este contenido.").foregroundStyle(.secondary)}
+            if model.isOffline{Text("Conéctate para consultar este contenido.").foregroundStyle(.secondary)}
             else{
                 HStack{
                     Text(playlistID == nil ? "Perfil":"Playlist compartida").font(.largeTitle.bold())
@@ -52,7 +52,7 @@ struct PublicProfileView:View{
                             Avatar(model:model,person:owner==model.account?.id ? model.socialDirectory?.profile ?? profile.person:profile.person,size:85)
                             VStack(alignment:.leading){Text(owner==model.account?.id ? model.socialDirectory?.profile.name ?? profile.person.name:profile.person.name).font(.title.bold());Text(owner==model.account?.id ? "Tú":profile.person.isFriend ? "Amigo":"Colaborador").foregroundStyle(.secondary)}
                             Spacer()
-                            if owner==model.account?.id,model.socialDirectory != nil{Button("Editar perfil"){editing=true}.disabled(model.offlinePrefs.offlineOnly || model.socialBusy)}
+                            if owner==model.account?.id,model.socialDirectory != nil{Button("Editar perfil"){editing=true}.disabled(model.isOffline || model.socialBusy)}
                             else if profile.person.isFriend{Button{model.navigate(.chat(owner,profile.person.name))}label:{Label("Mensaje",systemImage:"bubble.left")}}
                         }
                         SectionTitle(title:"Playlists públicas")

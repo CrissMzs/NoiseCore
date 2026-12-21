@@ -65,7 +65,7 @@ struct MainView: View {
         .onReceive(model.player.$track.map{$0?.id}.removeDuplicates()){id in
             paletteTrack=id
         }
-        .task(id:[paletteTrack ?? "",model.paletteID,model.account?.id ?? "",String(model.offlinePrefs.offlineOnly)].joined(separator:"|")){
+        .task(id:[paletteTrack ?? "",model.paletteID,model.account?.id ?? "",String(model.isOffline)].joined(separator:"|")){
             await model.updateCoverColors(model.player.track)
         }
         .foregroundStyle(colors.text)
@@ -143,7 +143,7 @@ struct MainView: View {
                     ForEach(model.playlists) { p in
                         nav(.playlist(p.id), icon: p.pinned ? "pin.fill" : "music.note.list", title: p.name)
                     }
-                    if !model.offlinePrefs.offlineOnly{ForEach(model.linked){p in nav(.personPlaylist(p.ownerID,p.playlistID),icon:"link",title:p.name)}}
+                    if !model.isOffline{ForEach(model.linked){p in nav(.personPlaylist(p.ownerID,p.playlistID),icon:"link",title:p.name)}}
                 }
             }
             Spacer(minLength: 4)
@@ -151,7 +151,7 @@ struct MainView: View {
                 Circle().fill(model.online ? Color.green : colors.muted).frame(width: 7, height: 7)
                 Text(model.syncStatus).font(.system(size: 11)).lineLimit(1).foregroundStyle(colors.muted)
                 Spacer(minLength: 0)
-                IconButton(symbol: "arrow.clockwise", label: "Sincronizar") { model.refresh() }.disabled(model.account == nil || model.busy || model.offlinePrefs.offlineOnly)
+                IconButton(symbol: "arrow.clockwise", label: "Sincronizar") { model.refresh() }.disabled(model.account == nil || model.busy || model.isOffline)
             }.padding(.horizontal, 9)
         }.padding(.horizontal, 14).padding(.bottom, 10).frame(width: 218).background(colors.panel)
     }
@@ -417,7 +417,7 @@ struct MainView: View {
                     }.padding(8).background(colors.panel, in: RoundedRectangle(cornerRadius: 11))
                 }
             }
-            if !model.offlinePrefs.offlineOnly,!model.linked.isEmpty{
+            if !model.isOffline,!model.linked.isEmpty{
                 SectionTitle(title:"Playlists guardadas")
                 ForEach(model.linked){p in PublicPlaylistRow(model:model,summary:p)}
             }

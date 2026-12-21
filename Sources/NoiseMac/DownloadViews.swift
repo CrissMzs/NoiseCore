@@ -40,7 +40,7 @@ struct DownloadQueuePanel:View{
                 HStack{
                     VStack(alignment:.leading,spacing:4){
                         Text("Descargas").font(.title3.bold())
-                        Text(model.downloadQueue.paused ? "Cola pausada":model.offlinePrefs.offlineOnly ? "Modo sin conexión":"\(model.downloadQueue.jobs.count) pendientes o en proceso")
+                        Text(model.downloadQueue.paused ? "Cola pausada":model.isOffline ? "Modo sin conexión":"\(model.downloadQueue.jobs.count) pendientes o en proceso")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -106,6 +106,7 @@ struct OfflineSettingsPanel:View{
             Text("Máximo de \(model.offlinePrefs.concurrency) descargas simultáneas. Los archivos locales siempre tienen prioridad.").font(.caption).foregroundStyle(.secondary)
             Toggle("Modo sin conexión",isOn:binding(\.offlineOnly))
             Divider()
+            if model.isOffline && !model.offlinePrefs.offlineOnly{Text("Sin red. La sincronización volverá automáticamente cuando haya conexión.").font(.caption).foregroundStyle(.secondary)}
             StorageUsageView(model:model)
         }
     }

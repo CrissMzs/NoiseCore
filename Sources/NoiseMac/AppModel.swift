@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import Network
 import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
@@ -70,7 +71,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var linkedBusy=false
     private var linkedAt=Date.distantPast
     func refreshLinked(force:Bool=false)async{
-        guard account != nil,!offlinePrefs.offlineOnly,!linkedBusy,let client,force || Date().timeIntervalSince(linkedAt)>=60 else{return}
+        guard account != nil,!isOffline,!linkedBusy,let client,force || Date().timeIntervalSince(linkedAt)>=60 else{return}
         let epoch=generation;linkedBusy=true
         defer{if generation==epoch{linkedBusy=false}}
         do{
@@ -80,7 +81,7 @@ final class AppModel: ObservableObject {
         }catch{}
     }
     func followPlaylist(_ list:SharedPlaylist)async throws{
-        guard account != nil,!offlinePrefs.offlineOnly,!linkedBusy,let client,let owner=list.ownerID,let id=list.playlistID,owner != account?.id else{throw NoiseError.unauthorized}
+        guard account != nil,!isOffline,!linkedBusy,let client,let owner=list.ownerID,let id=list.playlistID,owner != account?.id else{throw NoiseError.unauthorized}
         let epoch=generation;linkedBusy=true
         defer{if generation==epoch{linkedBusy=false}}
         let saved=linked.contains{$0.ownerID==owner && $0.playlistID==id}
@@ -92,14 +93,14 @@ final class AppModel: ObservableObject {
         linked.contains{$0.ownerID==list.ownerID && $0.playlistID==list.playlistID}
     }
     func fetchPublicProfile(owner:String,playlist:String?=nil,offset:Int=0)async throws->PublicProfile{
-        guard account != nil,!offlinePrefs.offlineOnly,let client else{throw NoiseError.noSession}
+        guard account != nil,!isOffline,let client else{throw NoiseError.noSession}
         let epoch=generation,result=try await client.publicProfile(owner:owner,playlist:playlist,offset:offset)
         guard generation==epoch else{throw NoiseError.changedAccount}
         return result
     }
     @Published var shareTarget:MusicShareTarget?
     func playShared(_ list:SharedPlaylist,at selected:String?=nil){
-        let rows=list.trackIDs.compactMap{track($0)}.filter{!$0.isLocal && $0.visible != false && (!offlinePrefs.offlineOnly || downloadIDs.contains($0.id))}
+        let rows=list.trackIDs.compactMap{track($0)}.filter{!$0.isLocal && $0.visible != false && (!isOffline || downloadIDs.contains($0.id))}
         guard let first=selected.flatMap({id in rows.first{$0.id==id}}) ?? rows.first else{return}
         cancelRecommendations();cancelDJWork();if dj.active{dj.active=false;persistDJ()}
         player.start(rows,at:first.id)
@@ -114,13 +115,13 @@ final class AppModel: ObservableObject {
         shareTarget = .playlist(playlist)
     }
     func guestLink(_ track:Track)async throws->GuestSongLink{
-        guard account != nil,!offlinePrefs.offlineOnly,!track.isLocal,track.visible != false,let client else{throw NoiseError.noSession}
+        guard account != nil,!isOffline,!track.isLocal,track.visible != false,let client else{throw NoiseError.noSession}
         let epoch=generation,result=try await client.createGuestSongLink(track.id)
         guard generation==epoch else{throw NoiseError.changedAccount}
         return result
     }
     func playlistCode(_ playlist:Playlist)async throws->String{
-        guard account != nil,!offlinePrefs.offlineOnly,let client, self.playlist(playlist.id)?.isPublic==true else{throw NoiseError.unauthorized}
+        guard account != nil,!isOffline,let client, self.playlist(playlist.id)?.isPublic==true else{throw NoiseError.unauthorized}
         let epoch=generation
         sync();if let existing=syncTask{await existing.value}
         guard generation==epoch,journal.pending.isEmpty,self.playlist(playlist.id)?.isPublic==true else{throw NoiseError.conflict}
@@ -129,13 +130,13 @@ final class AppModel: ObservableObject {
         return code
     }
     func sharedPlaylist(_ code:String)async throws->SharedPlaylist{
-        guard account != nil,!offlinePrefs.offlineOnly,let client else{throw NoiseError.noSession}
+        guard account != nil,!isOffline,let client else{throw NoiseError.noSession}
         let epoch=generation,result=try await client.resolvePlaylist(code)
         guard generation==epoch else{throw NoiseError.changedAccount}
         return result
     }
     func loadManagedUsers(page:Int=1)async throws->ManagedUsersPage{
-        guard account != nil,!offlinePrefs.offlineOnly,let client else{throw NoiseError.noSession}
+        guard account != nil,!isOffline,let client else{throw NoiseError.noSession}
         let epoch=generation
         let permission=try await client.approvalDirectory()
         guard generation==epoch,permission.allows(.addUsers) || permission.allows(.deleteUsers) else{throw NoiseError.unauthorized}
@@ -145,7 +146,7 @@ final class AppModel: ObservableObject {
         return result
     }
     func changeUser(_ action:ManagedUserAction)async throws{
-        guard let uid=account?.id,!offlinePrefs.offlineOnly,let client else{throw NoiseError.noSession}
+        guard let uid=account?.id,!isOffline,let client else{throw NoiseError.noSession}
         let epoch=generation
         let permission=try await client.approvalDirectory()
         guard generation==epoch,action.permitted(by:permission,me:uid)else{throw NoiseError.unauthorized}
@@ -158,7 +159,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var approvalStatus=""
     private var approvalTask:Task<Void,Never>?
     func refreshApprovals(){
-        guard account != nil,!offlinePrefs.offlineOnly,approvalTask==nil,let client else{return}
+        guard account != nil,!isOffline,approvalTask==nil,let client else{return}
         let epoch=generation
         approvalBusy=true;approvalStatus="Consultando solicitudes…"
         approvalTask=Task{[weak self] in
@@ -172,7 +173,7 @@ final class AppModel: ObservableObject {
         }
     }
     func review(_ rows:[ApprovalItem],decision:ReviewDecision){
-        guard account != nil,!offlinePrefs.offlineOnly,approvalTask==nil,let client,let approvals,approvals.permits(decision)else{return}
+        guard account != nil,!isOffline,approvalTask==nil,let client,let approvals,approvals.permits(decision)else{return}
         let allowed=Set(approvals.items.map(\.id))
         var seen=Set<String>()
         let selected=rows.filter{allowed.contains($0.id) && $0.allows(decision) && seen.insert($0.id).inserted}
@@ -184,7 +185,7 @@ final class AppModel: ObservableObject {
             defer{if generation==epoch{approvalTask=nil;approvalBusy=false}}
             var done=0,errors:[String]=[]
             for (index,item) in selected.enumerated(){
-                guard generation==epoch,!Task.isCancelled,!offlinePrefs.offlineOnly else{break}
+                guard generation==epoch,!Task.isCancelled,!isOffline else{break}
                 approvalStatus="Procesando \(index+1)/\(selected.count)…"
                 do{
                     try await client.reviewSubmission(item,decision:decision)
@@ -197,7 +198,7 @@ final class AppModel: ObservableObject {
                 if let existing=loadTask{await existing.value}
                 guard generation==epoch,!Task.isCancelled else{return};refresh()
             }
-            if !offlinePrefs.offlineOnly,let result=try? await client.approvalDirectory(),generation==epoch{self.approvals=result}
+            if !isOffline,let result=try? await client.approvalDirectory(),generation==epoch{self.approvals=result}
             guard generation==epoch else{return}
             approvalStatus="\(done) "+(decision == .approve ? "publicadas":"rechazadas")+(errors.isEmpty ? "":" · "+errors.joined(separator:" · "))
         }
@@ -207,7 +208,7 @@ final class AppModel: ObservableObject {
     let friendActivity=FriendActivityCoordinator()
     private var activityChanges:AnyCancellable?
     private var shareChanges:AnyCancellable?
-    var shareAvailable:Bool{account != nil && !offlinePrefs.offlineOnly && deviceSnapshot != nil && remoteDeviceLabel==nil}
+    var shareAvailable:Bool{account != nil && !isOffline && deviceSnapshot != nil && remoteDeviceLabel==nil}
     func wakeDeviceSnapshot(){deviceLastRead = .distantPast}
     func enterSharedPlayback(){
         preview.stop(resume:false);cancelStage();cancelRecommendations();cancelDJWork()
@@ -251,6 +252,15 @@ final class AppModel: ObservableObject {
     @Published private(set) var automaticDownloads=AutomaticDownloads()
     @Published private(set) var downloadProgress:[String:Double]=[:]
     @Published private(set) var offlinePrefs=OfflinePreferences()
+    private let networkMonitor=NWPathMonitor()
+    @Published private var missingNetwork=false
+    var isOffline:Bool{offlinePrefs.offlineOnly || missingNetwork}
+    private func updateNetwork(_ missing:Bool){
+        guard missing != missingNetwork else{return}
+        let previous=isOffline
+        missingNetwork=missing
+        if previous != isOffline { applyConnectivity(changedOffline:true) }
+    }
     @Published private(set) var dj=DJSession()
     @Published private(set) var djPreferences=DJPreferences()
     @Published private(set) var djWorking=false
@@ -273,17 +283,17 @@ final class AppModel: ObservableObject {
     private var rankedSearchCache:[String:[Track]]=[:]
     private var groupedSearchCache:[String:[SearchCollection]]=[:]
     private var featuredSearchCache:[String:SearchCollection?]=[:]
-    var searchableTracks:[Track]{tracks.filter{$0.visible != false && (!offlinePrefs.offlineOnly || $0.isLocal || downloadIDs.contains($0.id))}}
+    var searchableTracks:[Track]{tracks.filter{$0.visible != false && (!isOffline || $0.isLocal || downloadIDs.contains($0.id))}}
     func rankedSearch(_ query:String)->[Track]{
-        let key=String(offlinePrefs.offlineOnly)+"|"+MusicSearchQuery.normalize(String(query.prefix(150)))
+        let key=String(isOffline)+"|"+MusicSearchQuery.normalize(String(query.prefix(150)))
         if let hit=rankedSearchCache[key]{return hit}
-        let allowed=offlinePrefs.offlineOnly ? Set(searchableTracks.map(\.id)):nil
+        let allowed=isOffline ? Set(searchableTracks.map(\.id)):nil
         let rows=searchIndex.search(query,allowed:allowed)
         if rankedSearchCache.count>=8{rankedSearchCache=[:]}
         rankedSearchCache[key]=rows;return rows
     }
     func searchCollections(_ kind:SearchCollection.Kind)->[SearchCollection]{
-        let key=String(offlinePrefs.offlineOnly)+"|"+kind.rawValue
+        let key=String(isOffline)+"|"+kind.rawValue
         if let cached=groupedSearchCache[key]{return cached}
         let rows=SearchCollection.groups(searchableTracks,kind:kind)
         groupedSearchCache[key]=rows;return rows
@@ -291,7 +301,7 @@ final class AppModel: ObservableObject {
     func featuredSearch(_ query:String,filter:String)->SearchCollection?{
         let kinds:[SearchCollection.Kind]
         switch filter{case "Todo":kinds=[.artist,.genre,.album];case "Artistas":kinds=[.artist];case "Álbumes":kinds=[.album];case "Géneros":kinds=[.genre];default:return nil}
-        let key=String(offlinePrefs.offlineOnly)+"|"+filter+"|"+MusicSearchQuery.normalize(String(query.prefix(150)))
+        let key=String(isOffline)+"|"+filter+"|"+MusicSearchQuery.normalize(String(query.prefix(150)))
         if let cached=featuredSearchCache[key]{return cached}
         let featured=SearchCollection.featured(query,groups:kinds.flatMap{searchCollections($0)})
         if featuredSearchCache.count>=8{featuredSearchCache=[:]}
@@ -375,6 +385,11 @@ final class AppModel: ObservableObject {
         store = OfflineStore(root: root.appendingPathComponent("guest"))
         theme = ThemeMode(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "light") ?? .light
         paletteID = UserDefaults.standard.string(forKey: "palette") ?? "lavender"
+        networkMonitor.pathUpdateHandler={ [weak self] path in
+            let missing=path.status == .unsatisfied
+            Task { @MainActor in self?.updateNetwork(missing) }
+        }
+        networkMonitor.start(queue:DispatchQueue(label:"noise.connectivity",qos:.utility))
         imageMemory.countLimit = 120
         imageMemory.totalCostLimit = 64 * 1024 * 1024
         player.resolve = { [weak self] song in
@@ -383,7 +398,7 @@ final class AppModel: ObservableObject {
         }
         player.canPlayInQueue = { [weak self] song in
             guard let self else { return false }
-            return !self.offlinePrefs.offlineOnly || song.isLocal || self.downloadIDs.contains(song.id)
+            return !self.isOffline || song.isLocal || self.downloadIDs.contains(song.id)
         }
         player.localURL={[weak self] track in self?.localAudio(track)}
         player.mixPlanProvider={[weak self] id,rows,index,next in self?.mixPlan(id:id,rows:rows,index:index,next:next)}
@@ -432,7 +447,7 @@ final class AppModel: ObservableObject {
         if socialPending{socialPending=false;scheduleSocialRefresh()}
     }
     func scheduleSocialRefresh(_ id:String?=nil){
-        guard let uid=account?.id,!offlinePrefs.offlineOnly else{return}
+        guard let uid=account?.id,!isOffline else{return}
         if let id,socialDirectory != nil,id != uid,socialDirectory?.people.contains(where:{$0.id==id}) != true{return}
         if socialBusy{socialPending=true;return}
         socialRefreshTask?.cancel();let epoch=generation
@@ -443,7 +458,7 @@ final class AppModel: ObservableObject {
         }
     }
     func refreshSocialDirectory(force:Bool=false)async{
-        guard account != nil,!offlinePrefs.offlineOnly,let client=socialClient else{return}
+        guard account != nil,!isOffline,let client=socialClient else{return}
         if socialBusy{if force{socialPending=true};return}
         guard force || Date().timeIntervalSince(socialFetched)>=5 else{return}
         let epoch=generation;socialBusy=true
@@ -455,7 +470,7 @@ final class AppModel: ObservableObject {
         }catch{if generation==epoch,!Task.isCancelled{socialError=error.localizedDescription}}
     }
     private func mutateSocial(_ work:(CloudClient,String)async throws->SocialDirectory)async throws{
-        guard let uid=account?.id,let client=socialClient,!offlinePrefs.offlineOnly,!socialBusy else{throw NoiseError.unauthorized}
+        guard let uid=account?.id,let client=socialClient,!isOffline,!socialBusy else{throw NoiseError.unauthorized}
         let epoch=generation;socialBusy=true
         defer{socialFinished(epoch)}
         do{
@@ -647,7 +662,7 @@ final class AppModel: ObservableObject {
         local = []; folderName = ""
         catalog = []; journal = LibraryJournal(); recentIDs = []; downloadIDs = []
         store = OfflineStore.scoped(root: root, deployment: config, userID: member.id)
-        loadDisk(); syncStatus = offlinePrefs.offlineOnly ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !offlinePrefs.offlineOnly{startDeviceLoop();friendActivity.start();share.start();scheduleSocialRefresh()}
+        loadDisk(); syncStatus = isOffline ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !isOffline{startDeviceLoop();friendActivity.start();share.start();scheduleSocialRefresh()}
     }
     private func loadDisk() {
         artistPhotos=ArtistPhotoService(store:store)
@@ -708,7 +723,7 @@ final class AppModel: ObservableObject {
         } catch { notification = "No se pudo leer la copia local: " + error.localizedDescription }
     }
     private func restorePlayback(_ saved:PlaybackSnapshot) {
-        if offlinePrefs.offlineOnly || account == nil {
+        if isOffline || account == nil {
             let ids = Set(byID.values.lazy.filter { $0.isLocal || self.downloadIDs.contains($0.id) }.map(\.id))
             if let filtered=saved.available(in:ids) { player.restore(filtered,tracks:byID) }
         } else { player.restore(saved,tracks:byID) }
@@ -721,13 +736,13 @@ final class AppModel: ObservableObject {
         downloadIDs=store.downloadedIDs(tracks+downloadManifest)
     }
     func refresh() {
-        guard account != nil, !offlinePrefs.offlineOnly, let client, loadTask == nil else { return }
+        guard account != nil, !isOffline, let client, loadTask == nil else { return }
         let epoch = generation, currentStore = store
         busy = true
         sync();syncStats()
         loadTask = Task { [weak self] in
             guard let self else { return }
-            defer { if generation == epoch { busy = false; loadTask = nil; pumpDownloads(); if Task.isCancelled && !offlinePrefs.offlineOnly { refresh() } } }
+            defer { if generation == epoch { busy = false; loadTask = nil; pumpDownloads(); if Task.isCancelled && !isOffline { refresh() } } }
             do {
                 try Task.checkCancellation()
                 _ = try await client.verifyMembership()
@@ -736,7 +751,7 @@ final class AppModel: ObservableObject {
                 let remote = try await client.catalog { count in
                     await progressModel.reportCatalogProgress(count, epoch: epoch)
                 }
-                guard generation == epoch, !Task.isCancelled, !offlinePrefs.offlineOnly else { return }
+                guard generation == epoch, !Task.isCancelled, !isOffline else { return }
                 try currentStore.write(remote.map { $0.withoutEphemeralCover() }, name: "catalog")
                 catalog = remote; rebuildIndex(); online = true;pumpDownloads()
                 if player.track == nil, let saved = try? currentStore.read(PlaybackSnapshot.self, name: "playback") {
@@ -751,7 +766,7 @@ final class AppModel: ObservableObject {
         }
     }
     private func reportCatalogProgress(_ count: Int, epoch: UUID) {
-        if generation == epoch, !offlinePrefs.offlineOnly { syncStatus = "Catálogo · \(count) canciones" }
+        if generation == epoch, !isOffline { syncStatus = "Catálogo · \(count) canciones" }
     }
     func isLiked(_ song: Track) -> Bool { library.favorites.contains(song.id) }
     func toggleFavorite(_ song: Track) {
@@ -800,21 +815,21 @@ final class AppModel: ObservableObject {
             try store.write(updated, name: "library")
             journal = updated
             if operation.target==player.originPlaylist,[.mixEnabled,.mixPair,.removeMixPair,.removeTrack,.deletePlaylist].contains(operation.action){player.refreshMix()}
-            if account != nil { syncStatus = offlinePrefs.offlineOnly ? "Cambios pendientes · sin conexión":"Cambios pendientes"; sync(); if operation.action == .favorite{pumpDownloads()} }
+            if account != nil { syncStatus = isOffline ? "Cambios pendientes · sin conexión":"Cambios pendientes"; sync(); if operation.action == .favorite{pumpDownloads()} }
         } catch { notification = "No se pudo guardar el cambio: " + error.localizedDescription }
     }
     func sync() {
-        guard account != nil, !offlinePrefs.offlineOnly, let client, syncTask == nil else { return }
+        guard account != nil, !isOffline, let client, syncTask == nil else { return }
         let epoch = generation, currentStore = store
         syncTask = Task { [weak self] in
             guard let self else { return }
-            defer { if generation == epoch { syncTask = nil; if Task.isCancelled && !offlinePrefs.offlineOnly { sync() } } }
+            defer { if generation == epoch { syncTask = nil; if Task.isCancelled && !isOffline { sync() } } }
             do {
                 repeat {
-                    guard generation == epoch, !Task.isCancelled, !offlinePrefs.offlineOnly else { return }
+                    guard generation == epoch, !Task.isCancelled, !isOffline else { return }
                     let pending = journal.pending
                     let snapshot = try await client.flush(pending)
-                    guard generation == epoch, !Task.isCancelled, !offlinePrefs.offlineOnly else { return }
+                    guard generation == epoch, !Task.isCancelled, !isOffline else { return }
                     var updated = journal
                     updated.acknowledge(Set(pending.map(\.id)), remote: snapshot)
                     try currentStore.write(updated, name: "library")
@@ -844,19 +859,19 @@ final class AppModel: ObservableObject {
     func flushListening(){let deltas=listenTracker.flush();recordListening(deltas)}
     func syncStats(){
         syncMoments()
-        guard !offlinePrefs.offlineOnly,let client,let uid=account?.id,statsTask==nil else{return}
+        guard !isOffline,let client,let uid=account?.id,statsTask==nil else{return}
         let epoch=generation,currentStore=store
         statsTask=Task{[weak self] in
             guard let self else{return}
-            defer{if generation==epoch{statsTask=nil;if Task.isCancelled && !offlinePrefs.offlineOnly{syncStats()}}}
+            defer{if generation==epoch{statsTask=nil;if Task.isCancelled && !isOffline{syncStats()}}}
             do{
-                guard !Task.isCancelled,!offlinePrefs.offlineOnly else{return}
+                guard !Task.isCancelled,!isOffline else{return}
                 statsStatus="Sincronizando"
                 for _ in 0..<20{
-                    guard !Task.isCancelled,!offlinePrefs.offlineOnly else{return}
+                    guard !Task.isCancelled,!isOffline else{return}
                     let sent=listening.patch,version=listening.version
                     let answer=try await client.syncListeningStats(version:version,rows:sent,expectedUID:uid)
-                    guard generation==epoch,account?.id==uid,!Task.isCancelled,!offlinePrefs.offlineOnly else{return}
+                    guard generation==epoch,account?.id==uid,!Task.isCancelled,!isOffline else{return}
                     var updated=listening
                     if let snapshot=answer.snapshot{updated.integrate(snapshot:snapshot,version:answer.version)}
                     else{updated.acknowledge(sent:sent,version:answer.version)}
@@ -878,16 +893,16 @@ final class AppModel: ObservableObject {
         guard let account,let config,storeEnabled else{return nil}
         return config.supabaseUrl+"|"+config.workerUrl+"|"+account.id
     }
-    var globalCatalogScope:String?{online && !offlinePrefs.offlineOnly ? globalCatalogIdentity:nil}
+    var globalCatalogScope:String?{online && !isOffline ? globalCatalogIdentity:nil}
     func storeSearch(kind:StoreKind,query:String,index:Int=0)async throws->StorePageResult{
-        guard let client,account != nil,storeEnabled,!offlinePrefs.offlineOnly else{throw NoiseError.noSession}
+        guard let client,account != nil,storeEnabled,!isOffline else{throw NoiseError.noSession}
         let epoch=generation
         let value=try await client.deezerCatalog(path:kind == .track ? "search":"search/"+kind.rawValue,query:query,index:index)
         guard generation==epoch,storeEnabled,!Task.isCancelled else{throw NoiseError.changedAccount}
         return try StorePageResult(raw:value,kind:kind)
     }
     func storeCollection(_ item:StoreItem,index:Int=0)async throws->StorePageResult{
-        guard let client,account != nil,storeEnabled,!offlinePrefs.offlineOnly,item.kind != .track else{throw NoiseError.invalidResponse}
+        guard let client,account != nil,storeEnabled,!isOffline,item.kind != .track else{throw NoiseError.invalidResponse}
         let epoch=generation,kind:StoreKind=item.kind == .artist ? .album:.track
         let path=item.kind.rawValue+"/"+item.remoteID+(item.kind == .artist ? "/albums":"/tracks")
         let value=try await client.deezerCatalog(path:path,index:index)
@@ -895,11 +910,11 @@ final class AppModel: ObservableObject {
         return try StorePageResult(raw:value,kind:kind,context:item)
     }
     func startPreview(_ item:StoreItem){
-        guard storeEnabled,account != nil,!offlinePrefs.offlineOnly,remoteDeviceLabel==nil,!share.active,item.preview != nil else{notification="Preview no disponible.";return}
-        preview.start(item,main:player,canResume:{[weak self] in self?.account != nil && self?.remoteDeviceLabel==nil && self?.offlinePrefs.offlineOnly==false && self?.share.active==false})
+        guard storeEnabled,account != nil,!isOffline,remoteDeviceLabel==nil,!share.active,item.preview != nil else{notification="Preview no disponible.";return}
+        preview.start(item,main:player,canResume:{[weak self] in self?.account != nil && self?.remoteDeviceLabel==nil && self?.isOffline==false && self?.share.active==false})
     }
     private func gateDevice(_ action:String,track:Track?,position:Double)->Bool{
-        guard !offlinePrefs.offlineOnly,let snap=deviceSnapshot,snap.active(),snap.session?.device != deviceID else{
+        guard !isOffline,let snap=deviceSnapshot,snap.active(),snap.session?.device != deviceID else{
             if remoteDeviceLabel != nil{remoteDeviceLabel=nil;player.leaveRemoteDisplay();deviceCommands=[]}
             return false
         }
@@ -920,11 +935,11 @@ final class AppModel: ObservableObject {
         player.leaveRemoteDisplay()
     }
     private func startDeviceLoop(){
-        guard account != nil,!offlinePrefs.offlineOnly,deviceLoop==nil else{return}
+        guard account != nil,!isOffline,deviceLoop==nil else{return}
         let epoch=generation
         deviceLoop=Task{[weak self] in
             while !Task.isCancelled{
-                guard let self,generation==epoch,account != nil,!offlinePrefs.offlineOnly else{return}
+                guard let self,generation==epoch,account != nil,!isOffline else{return}
                 await deviceStep(epoch:epoch)
                 do{try await Task.sleep(for:.seconds(1))}catch{return}
             }
@@ -943,7 +958,7 @@ final class AppModel: ObservableObject {
         }
     }
     private func deviceStep(epoch:UUID)async{
-        guard generation==epoch,let client,let uid=account?.id,!offlinePrefs.offlineOnly else{return}
+        guard generation==epoch,let client,let uid=account?.id,!isOffline else{return}
         let now=Date(),snapshot=deviceSnapshot,owner=snapshot?.session?.device==deviceID && snapshot?.active(now:now)==true
         updateDeviceDisplay(now:now)
         guard now>=deviceRetry else{return}
@@ -981,7 +996,7 @@ final class AppModel: ObservableObject {
         }else{return}
         do{
             let next=try await client.deviceControl(action:action,device:deviceID,args:args,expectedUID:uid)
-            guard generation==epoch,!Task.isCancelled,!offlinePrefs.offlineOnly else{return}
+            guard generation==epoch,!Task.isCancelled,!isOffline else{return}
             deviceSnapshot=next;deviceLastRead=Date();deviceStatus="";updateDeviceDisplay()
             if action=="publish" || action=="heartbeat"{deviceLastTransport=local;deviceLastPublish=now}
             if action=="takeover",let state=next.session,state.device==deviceID,next.active(){
@@ -998,7 +1013,7 @@ final class AppModel: ObservableObject {
         }
     }
     private func syncMoments(){
-        guard !offlinePrefs.offlineOnly,let client,let uid=account?.id,momentsTask==nil else{return}
+        guard !isOffline,let client,let uid=account?.id,momentsTask==nil else{return}
         guard !moments.patch.isEmpty || Date().timeIntervalSince(momentLastSync)>120 else{return}
         let epoch=generation
         momentsTask=Task{[weak self] in
@@ -1062,7 +1077,7 @@ final class AppModel: ObservableObject {
         folderTask?.cancel(); player.stop(); scanningFolder = false; local = []; folderName = ""; rebuildIndex()
     }
     func play(_ song: Track, in rows: [Track]) {
-        let playable=offlinePrefs.offlineOnly ? rows.filter{$0.isLocal || downloadIDs.contains($0.id)}:rows
+        let playable=isOffline ? rows.filter{$0.isLocal || downloadIDs.contains($0.id)}:rows
         guard playable.contains(where:{$0.id==song.id})else{notification="Esta canción no está descargada. Desactiva el modo sin conexión para reproducirla.";return}
         var origin:String?
         if case .playlist(let id) = route, playlist(id)?.trackIDs.contains(song.id) == true {
@@ -1088,20 +1103,20 @@ final class AppModel: ObservableObject {
     }
     private var discoveryPool:[Track]{
         tracks.filter{track in
-            (track.isLocal || track.source != nil) && (!offlinePrefs.offlineOnly || track.isLocal || downloadIDs.contains(track.id))
+            (track.isLocal || track.source != nil) && (!isOffline || track.isLocal || downloadIDs.contains(track.id))
         }
     }
     func selection(_ name:String)->SearchSelection?{selections[name.folded]}
     func selectionRows(_ name:String)->[Track]{
         (selection(name)?.ids ?? []).compactMap{track($0)}.filter{
-            $0.visible != false && ($0.isLocal || $0.source != nil) && (!offlinePrefs.offlineOnly || $0.isLocal || downloadIDs.contains($0.id))
+            $0.visible != false && ($0.isLocal || $0.source != nil) && (!isOffline || $0.isLocal || downloadIDs.contains($0.id))
         }
     }
     func generateSelection(_ name:String,regenerate:Bool=false)async{
         let key=name.folded
         guard !key.isEmpty,name.count<=250,!selectionBusy.contains(key),regenerate || selections[key]==nil else{return}
         selectionBusy.insert(key)
-        let epoch=generation,revision=discoveryRevision,offline=offlinePrefs.offlineOnly,pool=discoveryPool
+        let epoch=generation,revision=discoveryRevision,offline=isOffline,pool=discoveryPool
         defer{if generation==epoch{selectionBusy.remove(key)}}
         let stats=listening.rows,favorites=library.favorites,cached=graphCacheOffline==offline ? graphCache:nil
         let work=Task.detached(priority:.utility){()->(DiscoveryGraph,[String]) in
@@ -1133,7 +1148,7 @@ final class AppModel: ObservableObject {
     }
     var graphVersion:UUID{discoveryRevision}
     func connectionTree(anchor:Track,universe:Bool)async->ConnectionTree?{
-        let offline=offlinePrefs.offlineOnly,revision=discoveryRevision,epoch=generation,pool=discoveryPool
+        let offline=isOffline,revision=discoveryRevision,epoch=generation,pool=discoveryPool
         let cached=graphCacheOffline==offline ? graphCache:nil
         let work=Task.detached(priority:.utility){()->(DiscoveryGraph,ConnectionTree) in
             let graph=cached ?? DiscoveryGraph(catalog:pool)
@@ -1163,7 +1178,7 @@ final class AppModel: ObservableObject {
         guard !pool.isEmpty else{recommendationStatus="No hay música disponible.";return}
         flushListening()
         let request=UUID();recommendationEpoch=request
-        let epoch=generation,revision=discoveryRevision,session=player.playbackSessionID,offline=offlinePrefs.offlineOnly
+        let epoch=generation,revision=discoveryRevision,session=player.playbackSessionID,offline=isOffline
         let graph=graphCacheOffline==offline ? graphCache:nil
         let stats=listening.rows,favorites=library.favorites,recent=recentIDs,lists=playlists,tuning=autoplayTuning
         let flow=startFlow || player.flowMode,queue=player.queue,current=player.track
@@ -1187,7 +1202,7 @@ final class AppModel: ObservableObject {
             let (built,rows)=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
             guard generation==epoch,recommendationEpoch==request,!Task.isCancelled,player.playbackSessionID==session else{return}
             if discoveryRevision==revision{graphCache=built;graphCacheOffline=offline}
-            let valid=rows.compactMap{track($0.id)}.filter{!offlinePrefs.offlineOnly || $0.isLocal || downloadIDs.contains($0.id)}
+            let valid=rows.compactMap{track($0.id)}.filter{!isOffline || $0.isLocal || downloadIDs.contains($0.id)}
             guard !valid.isEmpty else{recommendationStatus="No hay más canciones compatibles.";return}
             recommendationStatus=""
             if startFlow{
@@ -1207,7 +1222,7 @@ final class AppModel: ObservableObject {
     }
     func cachedNoiseData(_ subject:NoiseDataSubject)->NoiseDataResult?{try? store.read(NoiseDataResult.self,name:subject.key)}
     func requestNoiseData(_ subject:NoiseDataSubject,question:String?=nil,previous:NoiseDataResult?=nil,onText:@escaping @Sendable(String)async->Void)async throws->NoiseDataResult{
-        guard let client,let sealed=try djVault(djPreferences.provider)?.read(),!offlinePrefs.offlineOnly else{throw NoiseError.invalidConfiguration("Conecta una API key en Ajustes > Servicios y activa internet.")}
+        guard let client,let sealed=try djVault(djPreferences.provider)?.read(),!isOffline else{throw NoiseError.invalidConfiguration("Conecta una API key en Ajustes > Servicios y activa internet.")}
         let provider=djPreferences.provider,epoch=generation,currentStore=store
         let context:String,kind:String
         if let question,let previous{
@@ -1216,7 +1231,7 @@ final class AppModel: ObservableObject {
         for attempt in 1...3{
             do{
                 let raw=try await client.generateNoiseData(provider:provider,credential:sealed,kind:kind,context:context,onText:onText)
-                guard generation==epoch,provider==djPreferences.provider,!Task.isCancelled,!offlinePrefs.offlineOnly else{throw NoiseError.changedAccount}
+                guard generation==epoch,provider==djPreferences.provider,!Task.isCancelled,!isOffline else{throw NoiseError.changedAccount}
                 if question != nil{
                     guard raw.count<=500,raw.split(whereSeparator:{$0.isWhitespace}).count<=55 else{throw NoiseError.invalidResponse}
                     return NoiseDataResult(text:raw,questions:[],provider:provider)
@@ -1226,7 +1241,7 @@ final class AppModel: ObservableObject {
                 return result
             }catch{
                 if Task.isCancelled{throw CancellationError()}
-                guard generation==epoch,provider==djPreferences.provider,!offlinePrefs.offlineOnly else{throw NoiseError.changedAccount}
+                guard generation==epoch,provider==djPreferences.provider,!isOffline else{throw NoiseError.changedAccount}
                 if attempt==3{throw error}
                 if let e=error as? NoiseError{
                     guard case .remote(let code)=e,code>=500 else{throw error}
@@ -1237,7 +1252,7 @@ final class AppModel: ObservableObject {
         throw NoiseError.invalidResponse
     }
     func sealDJKey(_ key:String)async throws{
-        guard let client,let vault=djVault(djPreferences.provider),!offlinePrefs.offlineOnly else{throw NoiseError.noSession}
+        guard let client,let vault=djVault(djPreferences.provider),!isOffline else{throw NoiseError.noSession}
         let epoch=generation,provider=djPreferences.provider
         let sealed=try await client.sealAI(provider:provider,key:key)
         guard generation==epoch,provider==djPreferences.provider else{throw NoiseError.changedAccount}
@@ -1275,7 +1290,7 @@ final class AppModel: ObservableObject {
         let epoch=generation,session=player.playbackSessionID,pool=discoveryPool,rows=listening.rows,favorites=library.favorites,recent=recentIDs,lists=playlists,current=player.track
         let previous=dj.intent,previousPrompt=dj.sessionPrompt,seen=dj.seen.union(continuation ? player.queue.map(\.id):[])
         let cloud=client,provider=djPreferences.provider
-        let sealed=(!offlinePrefs.offlineOnly && djPreferences.useDJ) ? (try? djVault(provider)?.read()) ?? nil:nil
+        let sealed=(!isOffline && djPreferences.useDJ) ? (try? djVault(provider)?.read()) ?? nil:nil
         djWorking=true;djStatus="Preparando sesión…"
         djTask=Task{[weak self] in
             guard let self else{return}
@@ -1307,7 +1322,7 @@ final class AppModel: ObservableObject {
             let work=Task.detached(priority:.utility){DJPlanner.batch(catalog:pool,intent:resolved,current:current,stats:rows,favorites:favorites,recent:recent,playlists:lists,seen:seen)}
             let candidates=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
             guard !Task.isCancelled,djEpoch==request,generation==epoch,player.playbackSessionID==session else{return}
-            let valid=candidates.compactMap{track($0.id)}.filter{!offlinePrefs.offlineOnly || $0.isLocal || downloadIDs.contains($0.id)}
+            let valid=candidates.compactMap{track($0.id)}.filter{!isOffline || $0.isLocal || downloadIDs.contains($0.id)}
             guard !valid.isEmpty else{
                 dj.add(.init(prompt:prompt,message:"No hay más coincidencias disponibles sin repetir canciones.",rows:[],local:local));djStatus="Sin más coincidencias";dj.active=false;persistDJ();return
             }
@@ -1341,7 +1356,7 @@ final class AppModel: ObservableObject {
         if homeRecents.record(RecentEvent(id:track.id,route:route)){try? store.write(homeRecents,name:"home-recents")}
     }
     var recentCards:[RecentCard]{
-        func available(_ track:Track)->Bool{!offlinePrefs.offlineOnly || track.isLocal || downloadIDs.contains(track.id)}
+        func available(_ track:Track)->Bool{!isOffline || track.isLocal || downloadIDs.contains(track.id)}
         return homeRecents.cards(legacy:recentIDs,track:{id in self.track(id).flatMap{available($0) ? $0:nil}},collection:{route in
             if route.hasPrefix("playlist:"),let list=self.playlist(String(route.dropFirst(9))){
                 let rows=self.items(list).filter(available)
@@ -1355,7 +1370,7 @@ final class AppModel: ObservableObject {
     }
     func localAudio(_ track:Track)->URL? {
         if let path=track.localPath,FileManager.default.fileExists(atPath:path){return URL(fileURLWithPath:path)}
-        return permanentAudio(track) ?? (!offlinePrefs.offlineOnly ? stagedAudio(track):nil)
+        return permanentAudio(track) ?? (!isOffline ? stagedAudio(track):nil)
     }
     private func permanentAudio(_ track:Track)->URL?{
         store.audio(track) ?? manifestByID[track.id].flatMap{store.audio($0)}
@@ -1368,7 +1383,7 @@ final class AppModel: ObservableObject {
         stageTask?.cancel();stageKey=nil
     }
     private func prepareNextAudio(){
-        guard account != nil,!offlinePrefs.offlineOnly,preview.item==nil,downloadTasks.isEmpty,let client,
+        guard account != nil,!isOffline,preview.item==nil,downloadTasks.isEmpty,let client,
               let track=player.speculativeNext,track.localPath==nil,
               let source=offlinePrefs.streamQuality.source(for:track),
               permanentAudio(track)==nil,stagedAudio(track)==nil else{if stageTask != nil{cancelStage()};return}
@@ -1399,18 +1414,26 @@ final class AppModel: ObservableObject {
     }
     private func resolveAudio(_ track: Track) async throws -> URL {
         if let file=localAudio(track){return file}
-        guard !offlinePrefs.offlineOnly,let client,let source=offlinePrefs.streamQuality.source(for:track)else{throw NoiseError.missingAudio}
-        do{return try await client.sign(source)}
+        guard !isOffline,let client,let source=offlinePrefs.streamQuality.source(for:track)else{throw NoiseError.missingAudio}
+        func signed()async throws->URL{
+            let url=try await client.sign(source)
+            try Task.checkCancellation()
+            if let local=localAudio(track){return local}
+            guard !isOffline else{throw NoiseError.missingAudio}
+            return url
+        }
+        do{return try await signed()}
         catch{
             try Task.checkCancellation()
             if let local=localAudio(track){return local}
             // One bounded retry for intermittent network, without sharing
             // cancellation with authenticated catalog/download operations.
-            if let error=error as? URLError, [.timedOut,.networkConnectionLost,.cannotConnectToHost,.notConnectedToInternet].contains(error.code){
+            if !isOffline,let error=error as? URLError, [.timedOut,.networkConnectionLost,.cannotConnectToHost,.notConnectedToInternet].contains(error.code){
                 try await Task.sleep(for:.milliseconds(750))
                 try Task.checkCancellation()
                 if let local=localAudio(track){return local}
-                return try await client.sign(source)
+                guard !isOffline else{throw NoiseError.missingAudio}
+                return try await signed()
             }
             throw error
         }
@@ -1421,27 +1444,34 @@ final class AppModel: ObservableObject {
         catch{notification="No se pudo guardar la cola de descargas.";return false}
     }
     func setOfflinePreferences(_ preferences:OfflinePreferences){
-        let changedOffline=offlinePrefs.offlineOnly != preferences.offlineOnly
+        let previous=isOffline
         cancelStage()
         do{try store.write(preferences,name:"offline-preferences");offlinePrefs=preferences}
         catch{notification="No se pudieron guardar los ajustes.";return}
-        if preferences.offlineOnly{
+        applyConnectivity(changedOffline:previous != isOffline)
+    }
+    private func applyConnectivity(changedOffline:Bool){
+        if isOffline{
+            cancelStage()
             var updated=downloadQueue;updated.restored()
             if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
         }
         if changedOffline {
             momentsTask?.cancel();momentsTask=nil
-            if preferences.offlineOnly {
+            if isOffline {
                 loadTask?.cancel();syncTask?.cancel();statsTask?.cancel()
                 imageJobs.values.forEach{$0.cancel()}
                 online=false;syncStatus=journal.pending.isEmpty ? "Modo sin conexión":"Cambios pendientes · sin conexión"
                 statsStatus="Estadísticas locales"
                 share.stop(markHost:true);friendActivity.stop();stopDeviceLoop();preview.stop(resume:false)
             } else {
-                startDeviceLoop();friendActivity.start();share.start();scheduleSocialRefresh()
-                refresh();sync();syncStats()
+                if account != nil {
+                    startDeviceLoop();friendActivity.start();share.start();scheduleSocialRefresh()
+                    refresh();sync();syncStats()
+                }else{syncStatus="Modo local"}
             }
             if lyricsTrackID != nil { loadLyrics(for:player.track) }
+            if isOffline {player.preferAvailableFile()}
             cancelRecommendations();cancelDJWork();player.clearAutomaticUpcoming();refillRecommendations()
             player.refreshPreparedAudio()
         }
@@ -1451,7 +1481,7 @@ final class AppModel: ObservableObject {
     var automaticStatus:String{
         let rows=automaticWanted,total=rows.count,done=rows.filter{downloadIDs.contains($0.id)}.count
         if downloadQueue.jobs.contains(where:{$0.automatic==true && $0.phase == .failed}){return "En pausa por un error. Reintenta en Descargas."}
-        if offlinePrefs.offlineOnly{return "Se reanudará al recuperar conexión"}
+        if isOffline{return "Se reanudará al recuperar conexión"}
         if downloadQueue.paused{return "Descargas pausadas"}
         return "\(done) de \(total) canciones descargadas"
     }
@@ -1479,7 +1509,7 @@ final class AppModel: ObservableObject {
         var q=downloadQueue
         let queued=downloadQueue.jobs
         let removed=automaticDownloads.reconcile(queue:&q,wanted:automaticWanted,have:downloadIDs,quality:offlinePrefs.downloadQuality,
-            canFeed:!offlinePrefs.offlineOnly && !busy)
+            canFeed:!isOffline && !busy)
         if q != downloadQueue,saveQueue(q){for id in removed{
             if let prior=queued.first(where:{$0.id==id}),downloadTasks[id]==nil{store.discardPartial(prior.track,source:prior.source)}
             downloadTasks[id]?.cancel();downloadProgress[id]=nil
@@ -1532,7 +1562,7 @@ final class AppModel: ObservableObject {
     private func pumpDownloads(){
         downloadWakeTask?.cancel();downloadWakeTask=nil
         reconcileAutomatic()
-        guard account != nil,let client,!offlinePrefs.offlineOnly,!downloadQueue.paused else{return}
+        guard account != nil,let client,!isOffline,!downloadQueue.paused else{return}
         let capacity=offlinePrefs.concurrency-downloadTasks.count
         guard capacity>0 else{return}
         var q=downloadQueue
@@ -1577,6 +1607,7 @@ final class AppModel: ObservableObject {
                 var manifest=downloadManifest;manifest.removeAll{$0.id==id};manifest.append(job.track)
                 try currentStore.write(manifest,name:"download-manifest");downloadManifest=manifest;rebuildIndex()
                 var updated=downloadQueue;updated.cancel(id);_ = saveQueue(updated)
+                if player.track?.id==id,player.loading{player.preferAvailableFile()}
                 // Cover caching is independent, never holds a queue slot.
                 Task{[weak self] in if let self,self.generation==epoch{_ = await self.artwork(job.track)}}
             }catch{
@@ -1600,7 +1631,7 @@ final class AppModel: ObservableObject {
     }
     func refreshMotionCover(_ track:Track)async->URL?{
         guard !track.isLocal,animatedArtworkEnabled,let album=MotionAlbum(track:track)else{return nil}
-        let epoch=generation,cache=motionCache,networkAllowed = !offlinePrefs.offlineOnly
+        let epoch=generation,cache=motionCache,networkAllowed = !isOffline
         let result=try? await withThrowingTaskGroup(of:URL?.self){group in
             group.addTask{try await cache.refresh(album,allowNetwork:networkAllowed)}
             group.addTask{try await Task.sleep(for:.seconds(18));throw URLError(.timedOut)}
@@ -1618,7 +1649,7 @@ final class AppModel: ObservableObject {
         return NSImage(data:data)
     }
     func refreshArtistPhoto(_ name:String,profile:Bool)async->NSImage?{
-        guard account != nil,!offlinePrefs.offlineOnly,let client else{return nil}
+        guard account != nil,!isOffline,let client else{return nil}
         let epoch=generation,data=await artistPhotos.refresh(name,client:client,profile:profile)
         guard generation==epoch,!Task.isCancelled,let data else{return nil}
         return NSImage(data:data)
@@ -1655,7 +1686,7 @@ final class AppModel: ObservableObject {
             let data:Data
             if let url=currentStore.artwork(key),let cached=try? Data(contentsOf:url),PersonalCover.validJPEG(cached),PersonalCover.reference(cached)==value{data=cached}
             else{
-                guard !self.offlinePrefs.offlineOnly,let client=self.client,let uid=self.account?.id else{return nil}
+                guard !self.isOffline,let client=self.client,let uid=self.account?.id else{return nil}
                 do{
                     data=try await client.personalCover(value,expectedUID:uid)
                     guard self.generation==epoch,!Task.isCancelled else{return nil}
@@ -1688,11 +1719,11 @@ final class AppModel: ObservableObject {
             let data: Data
             if let cached = currentStore.artwork(key), let bytes = try? Data(contentsOf: cached), NSImage(data: bytes) != nil {
                 data = bytes
-            } else if !track.isLocal, !self.offlinePrefs.offlineOnly, let client = self.client {
+            } else if !track.isLocal, !self.isOffline, let client = self.client {
                 do {
                     let bytes = try await client.artwork(key)
                     try Task.checkCancellation()
-                    guard self.generation == epoch, !self.offlinePrefs.offlineOnly, NSImage(data: bytes) != nil else { return nil }
+                    guard self.generation == epoch, !self.isOffline, NSImage(data: bytes) != nil else { return nil }
                     _ = try? currentStore.cacheArtwork(bytes, key: key); data = bytes
                 } catch { return nil }
             } else { return nil }
@@ -1744,11 +1775,11 @@ final class AppModel: ObservableObject {
                 guard let self,self.generation==epoch,self.lyricEpoch==request,!Task.isCancelled else{return}
                 self.lyricsLoading=false
                 if let result { self.lyrics=result }
-                else if !self.offlinePrefs.offlineOnly { self.loadLyrics(for:track,checkLocal:false) }
+                else if !self.isOffline { self.loadLyrics(for:track,checkLocal:false) }
             }
             return
         }
-        guard !offlinePrefs.offlineOnly else{return}
+        guard !isOffline else{return}
         if let doc=lyricsSession[cacheKey],doc.rank(preferences:prefs)>0{return}
         if let saved,(!prefs.wordSync || saved.hasWords),(!prefs.preferKanji || saved.japaneseScore==2),
            prefs.effectiveProvider == .auto || saved.source==prefs.effectiveProvider{return}

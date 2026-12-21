@@ -16,7 +16,7 @@ struct ConnectionsView:View{
     private var animate:Bool{motion && !reduceMotion}
     private var queryKey:String{
         let id=focus?.id ?? player.track?.id ?? ""
-        return [id,String(universe),String(model.offlinePrefs.offlineOnly),model.graphVersion.uuidString].joined(separator:"|")
+        return [id,String(universe),String(model.isOffline),model.graphVersion.uuidString].joined(separator:"|")
     }
     @State private var loading=false
     @State private var selected:ConnectionTree.Node?
@@ -96,7 +96,7 @@ struct ConnectionsView:View{
             }.padding(16)
         }.foregroundStyle(.white).background(.black)
             .onChange(of:player.track?.id){_,_ in focus=nil}
-            .onChange(of:model.offlinePrefs.offlineOnly){_,_ in focus=nil}
+            .onChange(of:model.isOffline){_,_ in focus=nil}
             .task(id:queryKey){
                 selected=nil
                 guard let track=focus ?? player.track else{tree=nil;loading=false;return}

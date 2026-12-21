@@ -12,7 +12,7 @@ struct FriendActivityPanel:View{
                 Spacer()
                 Button{model.navigate(.friends);model.settings=false}label:{Label(String(model.socialDirectory?.friends.count ?? 0),systemImage:"person.2")}.buttonStyle(.borderless)
             }
-            if model.offlinePrefs.offlineOnly{Text("Sin conexión · actividad suspendida").font(.caption).foregroundStyle(.secondary)}
+            if model.isOffline{Text("Sin conexión · actividad suspendida").font(.caption).foregroundStyle(.secondary)}
             else if !activity.live{Text(activity.error ?? "Conectando actividad de amigos…").font(.caption).foregroundStyle(.secondary)}
             let friends=(model.socialDirectory?.friends ?? []).sorted{a,b in
                 let ap=activity.active(a.id)?.status == .playing,bp=activity.active(b.id)?.status == .playing
@@ -46,8 +46,8 @@ struct FriendActivityPanel:View{
                 }.scrollIndicators(.hidden)
             }
             Toggle("Compartir lo que escucho",isOn:Binding(get:{activity.sharing},set:{activity.setSharing($0)}))
-                .disabled(model.offlinePrefs.offlineOnly)
-            if !activity.live,!model.offlinePrefs.offlineOnly,activity.error != nil{Button("Reintentar"){activity.refresh()}}
+                .disabled(model.isOffline)
+            if !activity.live,!model.isOffline,activity.error != nil{Button("Reintentar"){activity.refresh()}}
         }.padding(12).background(.secondary.opacity(0.06),in:RoundedRectangle(cornerRadius:13))
     }
 }

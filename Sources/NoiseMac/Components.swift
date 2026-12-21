@@ -100,7 +100,7 @@ struct SongArt: View {
         let cover=personalCover ?? ""
         return [account,trackID,key,cover].joined(separator:"|")
     }
-    private var taskKey:String{artworkKey+"|"+String(model.offlinePrefs.offlineOnly)}
+    private var taskKey:String{artworkKey+"|"+String(model.isOffline)}
     private func loadImage()async{
         let key=artworkKey
         if loadedKey != key { image=nil;loadedKey=nil }

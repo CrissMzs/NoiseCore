@@ -40,7 +40,7 @@ struct GenreCardsView:View{
 struct SearchOverviewCollections:View{
     @ObservedObject var model:AppModel
     var body:some View{
-        let recent=Array(model.recents.filter{!model.offlinePrefs.offlineOnly || $0.isLocal || model.downloadIDs.contains($0.id)}.prefix(10))
+        let recent=Array(model.recents.filter{!model.isOffline || $0.isLocal || model.downloadIDs.contains($0.id)}.prefix(10))
         if !recent.isEmpty{
             SectionTitle(title:"Escuchado recientemente")
             TrackList(model:model,tracks:recent)
@@ -107,7 +107,7 @@ struct SearchResultsPage:View{
                 }
             }
         }
-        if filter=="Todo",featured==nil,counts.allSatisfy({$0==0}){EmptyMessage(icon:"magnifyingglass",title:"Sin resultados",detail:model.offlinePrefs.offlineOnly ? "Busca entre tus descargas.":"Prueba con otro nombre.")}
+        if filter=="Todo",featured==nil,counts.allSatisfy({$0==0}){EmptyMessage(icon:"magnifyingglass",title:"Sin resultados",detail:model.isOffline ? "Busca entre tus descargas.":"Prueba con otro nombre.")}
         if SearchWindow.more(limit,counts:counts){
             Button(filter=="Canciones" ? "Mostrar más · \(tracks.count) resultados":"Mostrar más"){limit=SearchWindow.next(limit)}.buttonStyle(.bordered)
         }
@@ -122,7 +122,7 @@ struct SearchResultsPage:View{
     }
     private func rankedPlaylists()->[Playlist]{
         var query=MusicSearchQuery(model.search)
-        let rows=model.playlists.filter{!model.offlinePrefs.offlineOnly || $0.trackIDs.contains(where:{model.downloadIDs.contains($0)})}
+        let rows=model.playlists.filter{!model.isOffline || $0.trackIDs.contains(where:{model.downloadIDs.contains($0)})}
         return query.rankNames(rows,label:{$0.name})
     }
 }
