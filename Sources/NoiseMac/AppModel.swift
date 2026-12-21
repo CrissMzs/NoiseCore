@@ -406,7 +406,9 @@ final class AppModel: ObservableObject {
             guard let self else{return};try? self.store.write(prefs,name:"audio-preferences")
         }
         player.onListenSample={[weak self] track,entry,position,duration,rate,local in
-            guard let self,self.account != nil,!track.isLocal else{return}
+            guard let self else{return}
+            self.observeDJ(track:track,entry:entry,position:position)
+            guard self.account != nil,!track.isLocal else{return}
             let deltas=self.listenTracker.sample(track:track,entry:entry,position:position,duration:duration,rate:rate,local:local,clock:ProcessInfo.processInfo.systemUptime)
             self.recordListening(deltas)
         }
@@ -1265,6 +1267,17 @@ final class AppModel: ObservableObject {
     }
     private func persistDJ(){do{try store.write(dj,name:"dj-session")}catch{notification="No se pudo guardar la sesión DJ."}}
     func setDJPerpetual(_ value:Bool){dj.perpetual=value;persistDJ();if value{refillDJ()}}
+    func setDJTuning(_ value:DJTuning){dj.tuning=value.normalized;persistDJ()}
+    private func observeDJ(track:Track,entry:UUID,position:Double){
+        guard player.djMode,dj.active,dj.proactive,!djWorking,dj.awaitingAnswer != true,
+              player.playing,!player.loading,NSApp.isActive,position>=12,dj.commentary?.entry != entry else{return}
+        var commentary=dj.commentary ?? DJCommentary()
+        let previous=player.index>0 && player.queue.indices.contains(player.index-1) ? player.queue[player.index-1]:nil
+        _=commentary.observe(entry:entry,position:position){
+            DJCommentary.note(track:track,previous:previous,stats:listening.rows,favorites:library.favorites,recent:recentIDs)
+        }
+        dj.commentary=commentary;persistDJ()
+    }
     func setDJProactive(_ value:Bool){dj.proactive=value;persistDJ()}
     private func cancelDJWork(){djEpoch=UUID();djTask?.cancel();djTask=nil;djWorking=false;djStatus=""}
     func stopDJ(){
@@ -1319,13 +1332,15 @@ final class AppModel: ObservableObject {
             if resolved.comand=="ask"{
                 dj.awaitingAnswer=true;dj.add(.init(prompt:prompt,message:resolved.response,rows:[],local:local));djStatus="";persistDJ();return
             }
-            let work=Task.detached(priority:.utility){DJPlanner.batch(catalog:pool,intent:resolved,current:current,stats:rows,favorites:favorites,recent:recent,playlists:lists,seen:seen)}
+            let tuning=dj.tuning ?? DJTuning()
+            let work=Task.detached(priority:.utility){DJPlanner.batch(catalog:pool,intent:resolved,current:current,stats:rows,favorites:favorites,recent:recent,playlists:lists,seen:seen,tuning:tuning)}
             let candidates=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
             guard !Task.isCancelled,djEpoch==request,generation==epoch,player.playbackSessionID==session else{return}
             let valid=candidates.compactMap{track($0.id)}.filter{!isOffline || $0.isLocal || downloadIDs.contains($0.id)}
             guard !valid.isEmpty else{
                 dj.add(.init(prompt:prompt,message:"No hay más coincidencias disponibles sin repetir canciones.",rows:[],local:local));djStatus="Sin más coincidencias";dj.active=false;persistDJ();return
             }
+            if !continuation{dj.commentary=DJCommentary()}
             cancelRecommendations();dj.awaitingAnswer=false;dj.intent=resolved;dj.sessionPrompt=prompt;dj.active=true
             dj.add(.init(prompt:continuation ? "Modo perpetuo":prompt,message:resolved.response,rows:valid.map(\.id),local:local));persistDJ()
             djStatus=local ? "Modo offline":"Modo híbrido"

@@ -71,13 +71,15 @@ public struct DJSession:Codable,Sendable{
         public init(prompt:String,message:String,rows:[String],local:Bool){self.prompt=String(prompt.prefix(1000));self.message=String(message.prefix(500));self.rows=Array(rows.prefix(13));self.local=local}
     }
     public var history:[Turn]=[],seen:Set<String>=[],intent:DJIntent?
+    public var tuning:DJTuning?
+    public var commentary:DJCommentary?
     public var awaitingAnswer:Bool?
     public var sessionPrompt="",perpetual=false,proactive=true,active=false
     public init(){}
     public mutating func add(_ turn:Turn){history=Array((history+[turn]).suffix(10));seen.formUnion(turn.rows)}
 }
 public enum DJPlanner{
-    public static func batch(catalog:[Track],intent:DJIntent,current:Track?,stats:[ListeningStat],favorites:[String],recent:[String],playlists:[Playlist],seen:Set<String>,now:Date=Date(),calendar:Calendar = .current,limit:Int=9)->[Track]{
+    public static func batch(catalog:[Track],intent:DJIntent,current:Track?,stats:[ListeningStat],favorites:[String],recent:[String],playlists:[Playlist],seen:Set<String>,now:Date=Date(),calendar:Calendar = .current,limit:Int=9,tuning:DJTuning=DJTuning())->[Track]{
         guard intent.comand != "ask" else{return []}
         let limit=min(13,max(0,limit)),available=catalog.filter{!seen.contains($0.id)}
         guard limit>0 else{return []}
@@ -104,7 +106,7 @@ public enum DJPlanner{
         }
         if intent.comand=="discover" || intent.comand=="similar_current"{
             let graph=DiscoveryGraph(catalog:catalog)
-            if intent.comand=="similar_current",let current{return graph.autoplay(anchor:current,stats:stats,favorites:favorites,recent:recent,playlists:playlists,blocked:seen,limit:limit)}
+            if intent.comand=="similar_current",let current{return graph.autoplay(anchor:current,stats:stats,favorites:favorites,recent:recent,playlists:playlists,blocked:seen,tuning:tuning.radio,limit:limit)}
             return graph.flow(stats:stats,favorites:favorites,recent:recent,playlists:playlists,blocked:seen.union(latest.keys).union(fav),limit:limit)
         }
         let requested=Set(intent.Artist.map(DiscoveryGraph.compact)),albums=Set(intent.Album.map(DiscoveryGraph.compact)),wanted=Set(intent.Genre.map(DiscoveryGraph.genre))
@@ -125,6 +127,27 @@ public enum DJPlanner{
             if a.score==b.score{return a.track.id<b.track.id}
             return a.score>b.score
         }
-        return take(ranked.map{ $0.track })
+        let t=tuning.normalized
+        var result=[Track](),counts=[String:Int]()
+        var remaining=Array(ranked.prefix(240))
+        while result.count<limit,!remaining.isEmpty,!Task.isCancelled{
+            let prior=result.last ?? current
+            let shared=Set((prior?.genres ?? []).map(DiscoveryGraph.genre))
+            var best=0,highest = -Double.infinity
+            for (i,item) in remaining.enumerated(){
+                let track=item.track,artist=DiscoveryGraph.compact(track.artist)
+                let matches=(track.genres ?? []).map(DiscoveryGraph.genre).contains(where:shared.contains)
+                let continuity=matches ? t.continuity/25:0
+                let novelty=latest[track.id]==nil ? (t.discovery-30)/10:0
+                let repeats=Double(counts[artist,default:0])*t.variety/12
+                let direct=artist==DiscoveryGraph.compact(prior?.artist ?? "") ? (100-t.nodeFreedom)/20:0
+                let value=item.score+continuity+novelty+direct-repeats
+                if value>highest{highest=value;best=i}
+            }
+            let selected=remaining.remove(at:best).track
+            counts[DiscoveryGraph.compact(selected.artist),default:0]+=1
+            result.append(selected)
+        }
+        return take(result)
     }
 }

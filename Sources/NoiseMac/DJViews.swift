@@ -10,7 +10,7 @@ struct DJView:View{
     var body:some View{
         VStack(alignment:.leading,spacing:19){
             HStack(spacing:12){
-                NoiseMark().frame(width:48,height:48).foregroundStyle(model.color)
+                PlayingNoiseMark(playing:model.djWorking || (player.djMode && player.playing)).frame(width:48,height:48).foregroundStyle(model.color)
                 VStack(alignment:.leading){Text("Nøise DJ").font(.largeTitle.bold());Text(model.djStatus.isEmpty ? "Tu música en conversación":model.djStatus).font(.callout).foregroundStyle(.secondary)}
                 Spacer()
                 if player.djMode{Button("Detener DJ"){model.stopDJ()}.buttonStyle(.bordered)}
@@ -18,6 +18,7 @@ struct DJView:View{
                     .menuStyle(.borderlessButton).menuIndicator(.hidden)
             }
             Toggle("Modo perpetuo",isOn:Binding(get:{model.dj.perpetual},set:{model.setDJPerpetual($0)})).toggleStyle(.switch)
+            DJTuningPanel(model:model)
             if model.dj.history.isEmpty{
                 VStack(alignment:.leading,spacing:8){
                     ForEach(["Pon mis canciones favoritas","Mi top de esta semana","Sorpréndeme","Algo parecido a esta canción"],id:\.self){suggestion in
@@ -44,6 +45,10 @@ struct DJView:View{
                         }.padding(13).frame(maxWidth:.infinity,alignment:.leading).background(.secondary.opacity(0.06),in:RoundedRectangle(cornerRadius:13))
                     }
                 }
+            }
+            ForEach(Array((model.dj.commentary?.notes ?? []).enumerated()),id:\.offset){_,note in
+                HStack{NoiseMark().frame(width:24,height:26).foregroundStyle(model.color);Text(note).font(.callout)}
+                    .padding(11).background(model.color.opacity(0.08),in:RoundedRectangle(cornerRadius:12))
             }
             if model.dj.awaitingAnswer==true{HStack{Button("Sí"){model.answerDJAsk(true)}.buttonStyle(.borderedProminent);Button("No"){model.answerDJAsk(false)}.buttonStyle(.bordered)}.disabled(model.djWorking)}
             HStack{
@@ -80,6 +85,32 @@ struct DJServiceSettings:View{
             if model.account==nil{Text("Inicia sesión para conectar el relay de IA.").font(.caption).foregroundStyle(.secondary)}
             if !status.isEmpty{Text(status).font(.caption).foregroundStyle(.secondary)}
             Text("Solo se envían tu petición y el contexto anterior de la conversación, nunca el catálogo ni las estadísticas.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+@MainActor
+private struct DJTuningPanel:View {
+    @ObservedObject var model:AppModel
+    @State private var draft=DJTuning()
+    @State private var open=false
+    var body:some View {
+        DisclosureGroup("Afinar sesión",isExpanded:$open){
+            VStack(alignment:.leading,spacing:12){
+                Toggle("Proactivo",isOn:Binding(get:{model.dj.proactive},set:{model.setDJProactive($0)}))
+                field("Libertad en nodo",$draft.nodeFreedom,"Coincidencias directas","Nodos cercanos")
+                field("Continuidad",$draft.continuity,"Flexible","Conectada")
+                field("Variedad",$draft.variety,"Repetir estilo","Más artistas")
+                field("Descubrimiento",$draft.discovery,"Conocidas","Nuevas")
+                HStack{Button("Restablecer"){draft=DJTuning()};Spacer();Button("Aplicar"){model.setDJTuning(draft);open=false}.buttonStyle(.borderedProminent)}
+            }.padding(14)
+        }.onChange(of:open){_,value in if value{draft=model.dj.tuning?.normalized ?? DJTuning()}}
+    }
+    private func field(_ name:String,_ value:Binding<Double>,_ left:String,_ right:String)->some View{
+        VStack(spacing:3){
+            HStack{Text(name);Spacer();Text("\(Int(value.wrappedValue))%").monospacedDigit()}
+            Slider(value:value,in:0...100,step:1)
+            HStack{Text(left);Spacer();Text(right)}.font(.caption).foregroundStyle(.secondary)
         }
     }
 }
