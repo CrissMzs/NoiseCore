@@ -12,7 +12,7 @@ public struct KaraokeQueue: Codable, Sendable, Equatable {
     public var next:Entry? { paused ? nil : jobs.first { !$0.failed } }
     @discardableResult
     public mutating func add(_ song:Track) -> Bool {
-        guard !song.id.isEmpty, song.duration <= 360, jobs.count < 30, !jobs.contains(where:{$0.id==song.id}) else { return false }
+        guard !song.id.isEmpty, song.duration.isFinite, song.duration>0, song.duration <= 360, jobs.count < 30, !jobs.contains(where:{$0.id==song.id}) else { return false }
         jobs.append(Entry(id:song.id,title:song.title,failed:false))
         return true
     }

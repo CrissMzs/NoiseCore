@@ -308,6 +308,10 @@ final class NativePlayer: ObservableObject {
               wantsPlay,localURL?(track) != nil else{return}
         load(track,offset:position,play:true,continuation:true)
     }
+    func activateLocalVoiceProcessing(){
+        guard !remoteDisplay,!shareSession,let track,let local=localURL?(track),!usingPCM || resolvedLocal != local else{return}
+        load(track,offset:position,play:wantsPlay,continuation:true)
+    }
     func pauseForPreview() { if wantsPlay { toggle() } }
     func toggle() {
         if remoteGate?("toggle",nil,0)==true{return}

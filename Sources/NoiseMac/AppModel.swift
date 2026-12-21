@@ -452,7 +452,16 @@ final class AppModel: ObservableObject {
         imageMemory.totalCostLimit = 64 * 1024 * 1024
         karaoke.resolve = { [weak self] id in
             guard let self, let song=self.track(id) else { return nil }
-            return self.localAudio(song)
+            return self.karaokeSource(song)
+        }
+        karaoke.requestSource = { [weak self] id in
+            guard let self,let song=self.track(id),!song.isLocal,self.account != nil,song.visible != false,song.source != nil else{return false}
+            if self.isOffline{return true}
+            if let job=self.downloadJob(id){return job.phase != .failed}
+            self.enqueueDownloads([song]);return self.downloadJob(id) != nil || self.karaokeSource(song) != nil
+        }
+        karaoke.retrySource = { [weak self] id in
+            if let self,self.downloadJob(id)?.phase == .failed {self.retryDownload(id)}
         }
         player.vocals = { [weak self] url in self?.karaoke.mix(for:url) }
         player.resolve = { [weak self] song in
@@ -1652,6 +1661,10 @@ final class AppModel: ObservableObject {
         if let path=track.localPath,FileManager.default.fileExists(atPath:path){return URL(fileURLWithPath:path)}
         return permanentAudio(track) ?? stagedAudio(track)
     }
+    func karaokeSource(_ track:Track)->URL?{
+        if track.isLocal{return localAudio(track)}
+        return permanentAudio(track)
+    }
     private func permanentAudio(_ track:Track)->URL?{
         store.audio(track) ?? manifestByID[track.id].flatMap{store.audio($0)}
     }
@@ -1760,6 +1773,7 @@ final class AppModel: ObservableObject {
             if isOffline {player.preferAvailableFile()}
             cancelRecommendations();cancelDJWork();refillRecommendations()
             player.refreshPreparedAudio()
+            karaoke.pump()
         }
         pumpDownloads()
     }
@@ -1822,7 +1836,7 @@ final class AppModel: ObservableObject {
         if saveQueue(q){
             downloadTasks[id]?.cancel()
             if let prior,downloadTasks[id]==nil {store.discardPartial(prior.track,source:prior.source)}
-            downloadProgress[id]=nil;pumpDownloads()
+            downloadProgress[id]=nil;karaoke.sourceCancelled(id);pumpDownloads()
         }
     }
     func retryDownload(_ id:String){
@@ -1905,6 +1919,7 @@ final class AppModel: ObservableObject {
                 var updated=downloadQueue;updated.cancel(id);_ = saveQueue(updated)
                 if updated.jobs.isEmpty, !automaticDownloads.enabled || automaticWanted.allSatisfy({downloadIDs.contains($0.id)}) { inbox.notify(.downloads,"Descargas completadas.") }
                 if player.track?.id==id,player.loading{player.preferAvailableFile()}
+                karaoke.pump()
                 // Cover caching is independent, never holds a queue slot.
                 Task{[weak self] in if let self,self.generation==epoch{_ = await self.artwork(job.track)}}
             }catch{

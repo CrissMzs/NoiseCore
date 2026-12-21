@@ -10,6 +10,9 @@ private struct TelegramWork:Codable,Identifiable,Equatable {
     var autoImport:Bool?
     var expected:Int?
     var finished:Bool?
+    var evidenceSignature:String?
+    var evidenceAt:Date?
+    var importIDs:Set<String>?
     init(_ link:String) {id=UUID();self.link=link}
 }
 struct TelegramSearchResult:Identifiable,Equatable {
@@ -24,6 +27,7 @@ private struct TelegramQueueState:Codable {
     var jobs:[TelegramWork]=[]
     var staged:Set<Int64>=[]
     var pressed:Set<String>=[]
+    var autoAdvance:Bool?
 }
 
 @MainActor
@@ -38,6 +42,9 @@ final class TelegramStoreCoordinator:ObservableObject {
     @Published private(set) var messages:[String]=[]
     @Published private(set) var links:[String]=[]
     @Published private(set) var active=false
+    @Published private(set) var batchActive=false
+    private var evidence:TelegramBatchEvidence?
+    private var completeHistory=false
     @Published private(set) var staged=Set<Int64>()
     @Published private(set) var progress:Double?
     @Published private(set) var fileTitle=""
@@ -77,6 +84,11 @@ final class TelegramStoreCoordinator:ObservableObject {
     }
     func setAuto(_ value:Bool) {
         authorizedAutoImport=value
+        if !state.jobs.isEmpty,state.jobs[0].after != nil {
+            state.jobs[0].autoImport=value
+        }
+        if !value{state.autoAdvance=false}
+        save()
         try? disk?.write(value,name:"telegram-auto-prepare")
     }
     func suspend() {
@@ -200,8 +212,26 @@ final class TelegramStoreCoordinator:ObservableObject {
         guard let rows=value["messages"].array else{throw NoiseError.invalidResponse}
         return rows
     }
-    private func save(){do{try disk?.write(state,name:"telegram-queue")}catch{status=error.localizedDescription};publishState()}
-    private func publishState(){links=state.jobs.map(\.link);active=state.jobs.first?.after != nil;staged=state.staged}
+    @discardableResult private func save()->Bool{
+        guard let disk else{return false}
+        do{try disk.write(state,name:"telegram-queue");publishState();return true}
+        catch{status=error.localizedDescription;publishState();return false}
+    }
+    private func publishState(){links=state.jobs.map(\.link);active=state.jobs.first?.after != nil;staged=state.staged;batchActive=state.autoAdvance==true}
+    func startBatch(){
+        guard owner,configured,model?.importer.permission==true,!state.jobs.isEmpty else{return}
+        let previous=state
+        state.autoAdvance=true
+        for i in state.jobs.indices{state.jobs[i].autoImport=true}
+        if !save(){state=previous;publishState();return}
+        if !ready,model?.isOffline==false{connect()}
+        else if !active,!busy{sendNext(automatic:true)}
+    }
+    func stopBatch(){
+        state.autoAdvance=false
+        for i in state.jobs.indices{state.jobs[i].autoImport=false}
+        save();status="Cola automática pausada; las solicitudes se conservan."
+    }
     func enqueue(_ raw:String) { _ = enqueueLinks([raw]) }
     @discardableResult func enqueueLinks(_ raw:[String])->Set<String> {
         guard owner else{return []}
@@ -222,8 +252,8 @@ final class TelegramStoreCoordinator:ObservableObject {
         guard state.jobs.indices.contains(index),state.jobs[index].after==nil else{return}
         state.jobs.remove(at:index);save()
     }
-    func sendNext() {
-        guard owner,ready,!busy,model?.isOffline==false,let key=session,let chat,let job=state.jobs.first,job.after==nil else{return}
+    func sendNext(automatic:Bool=false) {
+        guard owner,ready,!busy,model?.isOffline==false,let key=session,let chat,let job=state.jobs.first,job.after==nil,!automatic || (state.autoAdvance==true && job.autoImport==true && model?.importer.permission==true) else{return}
         let generation=epoch
         busy=true
         operation=Task {
@@ -232,8 +262,11 @@ final class TelegramStoreCoordinator:ObservableObject {
                 let newest=try await history(key,chat,from:0,limit:1)
                 guard generation==epoch,state.jobs.first?.id==job.id else{return}
                 let after=newest.compactMap{TelegramValue.integer($0["id"])}.max() ?? 0
-                state.jobs[0].after=after;state.jobs[0].autoImport=authorizedAutoImport;state.frontier=after
-                state.staged=[];state.pressed=[];audio=[];callbacks=[];messages=[];save()
+                let prior=state
+                state.jobs[0].after=after;state.jobs[0].autoImport=automatic || authorizedAutoImport;state.frontier=after
+                if job.link.contains("/track/"){state.jobs[0].expected=1}
+                state.staged=[];state.pressed=[];audio=[];callbacks=[];messages=[];evidence=nil;completeHistory=false
+                guard save()else{state=prior;publishState();return}
                 let text:JSONValue = .object(["@type":.string("formattedText"),"text":.string(job.link),"entities":.array([])])
                 _ = try await api.request(key,"sendMessage",["chat_id":.number(Double(chat)),"input_message_content":.object(["@type":.string("inputMessageText"),"text":text,"clear_draft":.bool(false)])])
                 guard generation==epoch,state.jobs.first?.id==job.id else{return}
@@ -281,8 +314,10 @@ final class TelegramStoreCoordinator:ObservableObject {
                 guard generation==epoch,state.jobs.isEmpty,!Task.isCancelled else{return}
                 let after=latest.compactMap{TelegramValue.integer($0["id"])}.max() ?? 0
                 var job=TelegramWork("Telegram · "+item.title);job.after=after;job.expected=1;job.autoImport=authorizedAutoImport
+                let previous=state
                 state.jobs.append(job);state.frontier=after;state.staged=[];state.pressed=[]
-                audio=[];callbacks=[];messages=[];save()
+                audio=[];callbacks=[];messages=[];evidence=nil;completeHistory=false
+                guard save()else{state=previous;publishState();return}
                 let resultID=String(item.id.dropFirst(item.queryID.count+1))
                 _ = try await api.request(key,"sendInlineQueryResultMessage",["chat_id":.number(Double(chat)),"query_id":.string(item.queryID),"result_id":.string(resultID),"hide_via_bot":.bool(false)])
                 guard generation==epoch,state.jobs.first?.id==job.id else{return}
@@ -293,8 +328,11 @@ final class TelegramStoreCoordinator:ObservableObject {
     func finishCurrent() {
         guard !busy,state.jobs.first?.after != nil else{return}
         let ids=Set(audio.map(\.fileID)),key=session
+        let prior=state
         state.jobs.removeFirst();state.frontier=nil;state.staged=[];state.pressed=[]
-        audio=[];callbacks=[];messages=[];save()
+        if state.jobs.isEmpty{state.autoAdvance=false}
+        guard save()else{state=prior;publishState();return}
+        audio=[];callbacks=[];messages=[];evidence=nil;completeHistory=false
         if let key {Task {for id in ids{_ = try? await api.request(key,"deleteFile",["file_id":.number(Double(id))])}}}
     }
     private func startLoop(){
@@ -306,48 +344,72 @@ final class TelegramStoreCoordinator:ObservableObject {
                 if !self.busy,self.active {
                     await self.refresh()
                     if !self.busy,self.state.jobs.first?.autoImport==true,self.model?.importer.permission==true {
-                        if let button=self.callbacks.first(where:{$0.label.folded.contains("get all")}){self.press(button)}
+                        if let button=self.callbacks.first(where:{TelegramBatchEvidence.autoButton($0.label)}){self.press(button)}
+                        else if self.state.jobs.first?.link.contains("/album/")==true,self.state.jobs.first?.expected==1,self.callbacks.count==1,let button=self.callbacks.first,TelegramBatchEvidence.singleAlbumButton(button.label){self.press(button)}
                         else if self.audio.contains(where:{!self.state.staged.contains($0.id)}){self.prepare(self.audio)}
+                        else if self.state.autoAdvance==true,self.canFinalizeAutomatically(){self.finishCurrent()}
                     }
+                }else if !self.busy,!self.active,self.state.autoAdvance==true,self.state.jobs.first?.autoImport==true{
+                    self.sendNext(automatic:true)
                 }
-                do{try await Task.sleep(for:.seconds(self.active ? 5:15))}catch{return}
+                do{try await Task.sleep(for:.seconds(self.active || self.batchActive ? 5:15))}catch{return}
             }
         }
     }
+    private func canFinalizeAutomatically()->Bool {
+        guard let job=state.jobs.first,job.sent,job.autoImport==true,completeHistory,
+              let evidence,evidence.complete(playlist:job.link.contains("/playlist/")),evidence.received+evidence.missing>0,callbacks.isEmpty,
+              let since=job.evidenceAt,Date().timeIntervalSince(since)>=15,
+              audio.allSatisfy({state.staged.contains($0.id)}),let model else{return false}
+        for id in job.importIDs ?? [] {
+            guard let item=model.importer.queue.jobs.first(where:{$0.id==id}) else{status="La subida asociada ya no está en la cola. Confirma la solicitud manualmente.";return false}
+            if item.phase == .failed {status="Una subida falló. Reintenta desde la cola de subidas antes de continuar.";return false}
+            guard item.phase == .published || item.phase == .review else{status="Esperando a que terminen las subidas de esta solicitud.";return false}
+        }
+        return true
+    }
     func refresh()async {
-        guard !busy,ready,let key=session,let chat,let floor=state.jobs.first?.after,model?.isOffline==false else{return}
+        guard !busy,ready,let key=session,let chat,let job=state.jobs.first,let floor=job.after,model?.isOffline==false else{return}
         let generation=epoch
         busy=true;defer{if generation==epoch{busy=false}}
         do {
-            var rows:[JSONValue]=[],cursor:Int64=0
+            var rows:[JSONValue]=[],cursor:Int64=0,complete=false
             for _ in 0..<12 {
                 let page=try await history(key,chat,from:cursor)
                 let ids=page.compactMap{TelegramValue.integer($0["id"])}
                 rows+=page.filter{(TelegramValue.integer($0["id"]) ?? 0)>floor}
-                guard let oldest=ids.min(),oldest>floor,oldest != cursor,!page.isEmpty else{break}
+                if page.isEmpty || (ids.min().map{$0<=floor} ?? false){complete=true;break}
+                guard let oldest=ids.min(),oldest != cursor else{break}
                 cursor=oldest
             }
-            guard generation==epoch,!Task.isCancelled else{return}
+            guard generation==epoch,!Task.isCancelled,state.jobs.first?.id==job.id else{return}
+            completeHistory=complete
             var seen=Set<Int64>()
-            let valid=rows.filter{row in guard let id=TelegramValue.integer(row["id"]),row["is_outgoing"].bool != true else{return false};return seen.insert(id).inserted}
-            audio=valid.compactMap(TelegramAudio.init).sorted{$0.id<$1.id}
-            callbacks=valid.flatMap(TelegramCallback.from).filter{!state.pressed.contains($0.id)}
-            let texts=valid.compactMap{$0["content"]["text"]["text"].string}
-            messages=Array(texts.reversed().map{String($0.prefix(500))}.suffix(12))
-            if !state.jobs.isEmpty {
-                let previous=state.jobs[0]
-                for text in texts {
-                    if let range=text.range(of:"(?i)total\\s+(?:tracks|songs)\\s*:\\s*[1-9][0-9]{0,5}",options:.regularExpression),
-                       let count=Int(text[range].filter(\.isNumber)),count>0 {state.jobs[0].expected=max(state.jobs[0].expected ?? 0,count)}
-                    if text.trimmingCharacters(in:.whitespacesAndNewlines).range(of:"(?i)^(finished|completed|done)[.!]?$",options:.regularExpression) != nil{state.jobs[0].finished=true}
-                }
-                if state.jobs[0] != previous{save()}
+            let inline=job.link.hasPrefix("Telegram · ")
+            let valid=rows.filter{row in
+                guard let id=TelegramValue.integer(row["id"]) else{return false}
+                let permitted=row["is_outgoing"].bool != true || (inline && botID != nil && TelegramValue.integer(row["via_bot_user_id"])==botID)
+                return permitted && seen.insert(id).inserted
             }
-            if !audio.isEmpty {
-                let expected=state.jobs.first?.expected.map{"/"+String($0)} ?? ""
-                status="\(audio.count)\(expected) audios recibidos · \(state.staged.count) preparados"
+            audio=valid.compactMap{TelegramAudio($0,allowOutgoing:inline)}.sorted{$0.id<$1.id}
+            // A click applies to the entire keyboard of that message.
+            let answeredMessages=Set(state.pressed.compactMap{Int64($0.split(separator:"|").first ?? "")})
+            callbacks=valid.flatMap(TelegramCallback.from).filter{!answeredMessages.contains($0.message) && !state.pressed.contains($0.id)}
+            messages=Array(valid.reversed().map{TelegramBatchEvidence.text($0)}.filter{!$0.isEmpty}.map{String($0.prefix(500))}.suffix(12))
+            let outcome=TelegramBatchEvidence(rows:valid,audioIDs:Set(audio.map(\.id)),expected:job.expected,finished:job.finished==true)
+            evidence=outcome
+            let previous=state.jobs[0]
+            state.jobs[0].expected=outcome.expected
+            if outcome.finished{state.jobs[0].finished=true}
+            if previous.evidenceSignature != outcome.signature{state.jobs[0].evidenceSignature=outcome.signature;state.jobs[0].evidenceAt=Date()}
+            if state.jobs[0] != previous{save()}
+            if !audio.isEmpty || outcome.missing>0 {
+                let expected=outcome.expected.map{"/"+String($0)} ?? ""
+                status="\(audio.count)\(expected) audios recibidos · \(state.staged.count) preparados"+(outcome.missing>0 ? " · \(outcome.missing) no encontrados":"")
             }
-        }catch{if generation==epoch{status=error.localizedDescription}}
+            if !complete{status="Historial incompleto del bot. No se finalizará automáticamente."}
+            else if job.link.contains("/album/"),!outcome.complete(playlist:false),let since=state.jobs[0].evidenceAt,Date().timeIntervalSince(since)>180,!audio.isEmpty{status+=" · Sin respuesta reciente. Comprueba los faltantes antes de finalizar."}
+        }catch{if generation==epoch{completeHistory=false;status=error.localizedDescription}}
     }
     func press(_ item:TelegramCallback){
         guard owner,!busy,ready,model?.isOffline==false,let key=session,let chat,callbacks.contains(item) else{return}
@@ -358,7 +420,7 @@ final class TelegramStoreCoordinator:ObservableObject {
             do{
                 _ = try await api.request(key,"getCallbackQueryAnswer",["chat_id":.number(Double(chat)),"message_id":.number(Double(item.message)),"payload":.object(["@type":.string("callbackQueryPayloadData"),"data":.string(item.data)])])
                 guard generation==epoch else{return}
-                state.pressed.insert(item.id);callbacks.removeAll{$0.id==item.id};save()
+                state.pressed.insert(item.id);callbacks.removeAll{$0.message==item.message};save()
             }catch{if generation==epoch{status=error.localizedDescription}}
         }
     }
@@ -398,18 +460,30 @@ final class TelegramStoreCoordinator:ObservableObject {
                     guard file.path.hasPrefix(root.path+"/"),generation==epoch else{throw NoiseError.invalidFile}
                     while model.importer.adding {try await Task.sleep(for:.milliseconds(250));guard generation==epoch else{throw NoiseError.changedAccount}}
                     let prior=Set(model.importer.queue.jobs.map(\.id))
-                    model.importer.choose([file],pauseBefore:!authorizedAutoImport)
+                    let automatic=state.jobs.first?.autoImport==true
+                    model.importer.choose([file],pauseBefore:!automatic)
                     while model.importer.adding {try await Task.sleep(for:.milliseconds(250));guard generation==epoch else{throw NoiseError.changedAccount}}
                     let next=Set(model.importer.queue.jobs.map(\.id))
-                    guard next != prior else{
+                    var submitted=next.subtracting(prior)
+                    if submitted.isEmpty {
+                        // Ingestion can skip an identical audio already staged.
+                        // Only recognize an identifiable match, never equate a
+                        // generic import error with success.
+                        let known=model.importer.queue.jobs.filter{$0.title.folded==item.title.folded && $0.artist.folded==item.artist.folded && item.duration>0 && abs($0.duration-item.duration)<=2}
+                        if known.count==1{submitted.insert(known[0].id)}
+                    }
+                    guard !submitted.isEmpty else{
                         status="No se agregó "+item.title+" · "+model.importer.status
-                        // Do not repeatedly download the same ambiguous duplicate.
                         if !state.jobs.isEmpty {state.jobs[0].autoImport=false;save()}
                         continue
                     }
-                    state.staged.insert(item.id);save()
+                    if !state.jobs.isEmpty{
+                        state.jobs[0].importIDs=(state.jobs[0].importIDs ?? []).union(submitted)
+                    }
+                    state.staged.insert(item.id)
+                    guard save() else{state.jobs[0].autoImport=false;return}
                     _ = try? await api.request(key,"deleteFile",["file_id":.number(Double(item.fileID))])
-                    if state.jobs.first?.autoImport==true || authorizedAutoImport {model.importer.pause(false)}
+                    if automatic && state.jobs.first?.autoImport==true {model.importer.pause(false)}
                 }catch{
                     if generation==epoch {
                         status=error.localizedDescription
@@ -421,7 +495,7 @@ final class TelegramStoreCoordinator:ObservableObject {
             }
         }
     }
-    func pause(){operation?.cancel();if !state.jobs.isEmpty{state.jobs[0].autoImport=false;save()};status="Transferencia pausada. Se conservan los archivos y la cola."}
+    func pause(){operation?.cancel();stopBatch();status="Transferencia pausada. Se conservan los archivos y la cola."}
     func unlink(){
         guard !busy,let vault,let disk else{return}
         let generation=epoch,key=session
@@ -440,7 +514,7 @@ final class TelegramStoreCoordinator:ObservableObject {
                 let root=disk.root.appendingPathComponent("telegram")
                 if FileManager.default.fileExists(atPath:root.path){try FileManager.default.removeItem(at:root)}
                 credentials=nil;configured=false;session=nil;chat=nil;botID=nil;ready=false;authorization="";loop?.cancel();loop=nil;found=[];moreResults=false
-                state.jobs.removeAll{$0.after != nil};state.chat=nil;state.frontier=nil;state.staged=[];state.pressed=[]
+                state.jobs.removeAll{$0.after != nil};state.autoAdvance=false;state.chat=nil;state.frontier=nil;state.staged=[];state.pressed=[]
                 audio=[];callbacks=[];messages=[];save();status="Telegram desvinculado."
             }catch{if generation==epoch{status=error.localizedDescription}}
         }
@@ -502,6 +576,8 @@ struct TelegramStoreView:View {
                     }
                     HStack {
                         Button("Enviar siguiente"){service.sendNext()}.buttonStyle(.borderedProminent).disabled(service.active || !service.ready || service.busy || !authorized || model.isOffline)
+                        if service.batchActive{Button("Pausar cola"){service.stopBatch()}}
+                        else{Button("Procesar cola"){service.startBatch()}.disabled(!authorized || !service.configured || service.busy || !model.importer.permission)}
                         if service.active {Button("Actualizar"){Task{await service.refresh()}}.disabled(service.busy || model.isOffline);Button("Finalizar solicitud"){finish=true}.disabled(service.busy)}
                         if service.busy,service.progress != nil{Button("Pausar transferencia"){service.pause()}}
                     }

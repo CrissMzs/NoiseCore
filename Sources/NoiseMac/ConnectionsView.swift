@@ -157,7 +157,7 @@ struct ConnectionsView:View{
             let distance=max(base,CGFloat(count)*separation/(2*CGFloat.pi))*CGFloat(spacing)
             for (index,node) in children.enumerated(){
                 let left=start+Double(index)*sector,right=left+sector,angle=(left+right)/2
-                result[node.id]=CGPoint(x:center.x+cos(angle)*distance,y:center.y+sin(angle)*distance)
+                result[node.id]=CGPoint(x:center.x+CGFloat(cos(angle))*distance,y:center.y+CGFloat(sin(angle))*distance)
                 layout(parent:node.id,start:left,end:right,level:level+1)
             }
         }

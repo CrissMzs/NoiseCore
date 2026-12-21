@@ -3,7 +3,7 @@
 Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 "Implementado" significa código inicial escrito, no validado en hardware real.
 
-Estado consolidado en 0.65.0 (compilación por verificar). La cobertura escrita no equivale a paridad 1:1.
+Estado consolidado en 0.66.0. La cobertura escrita no equivale a paridad 1:1.
 Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren otra comparación.
 
 | Área | Estado | Implementación nativa / validación restante |
@@ -12,9 +12,9 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 | Cuenta, catálogo y bibliotecas | Implementado | Email, Keychain, renovación, páginas R2, deduplicación, diario de operaciones local, favoritos, marcadores y playlists sincronizadas, privacidad, fijación y recientes. Falta prueba simultánea con PWA y dos cuentas. |
 | Portadas y compartir | Parcial avanzado | Portadas personalizadas, collage, referencias, enlaces, canciones y playlists públicas, caché. Falta validación entre dispositivos. |
 | Inicio | Implementado | Módulos configurables, recientes por origen, top, selección diaria y olvidadas, tarjeta mensual, paleta por carátula. Falta comparación de animaciones y diseño. |
-| Búsqueda y tienda | Parcial avanzado | Índice local, ranking, selección temporal, Spotify/Deezer, colecciones, previews y coincidencias. Importación Spotify con PKCE y páginas reanudables. Telegram TDLib nativo reutiliza API ID/hash con nueva sesión, cola de enlaces y preparación autorizada de faltantes desde Spotify/Deezer. Búsqueda inline del bot incluida. Faltan QA OAuth y Telegram real. |
+| Búsqueda y tienda | Parcial avanzado | Índice local, ranking, selección temporal, Spotify/Deezer, colecciones, previews y coincidencias. Importación Spotify con PKCE y páginas reanudables. Telegram TDLib nativo reutiliza API ID/hash con nueva sesión, cola de enlaces y preparación autorizada de faltantes desde Spotify/Deezer. Búsqueda inline del bot y cola autorizada automática por evidencia y subidas confirmadas incluidas. Faltan QA OAuth y Telegram real. |
 | Reproductor básico y modo local | Implementado | AVPlayer, prioridad al archivo disponible, caché de audio, cola restaurable, controles macOS y carpeta sin sesión. Falta QA de hardware, permisos y volumen externo. |
-| Audio avanzado | Parcial | PCM con AVAudioEngine, EQ, normalización, crossfade, gapless, mezcla de voz Nøise K con ONNX opcional y cola. Falta procesamiento durante streaming sin archivo preparado, mediciones; intercambio temporal Nøise K conectado al Worker existente, pendiente comprobar con dos dispositivos. |
+| Audio avanzado | Parcial | PCM con AVAudioEngine, EQ, normalización, crossfade, gapless, mezcla de voz Nøise K con ONNX opcional y cola. Nøise K permite descargar la pista por petición y continuar en cola al tener archivo permanente; no procesa directamente el stream, faltan mediciones; intercambio temporal Nøise K conectado al Worker existente, pendiente comprobar con dos dispositivos. |
 | Mix Mode | Parcial avanzado | Editor de marcas/curvas, vista de ondas, persistencia, precarga condicionada, reloj PCM y mezcla de carátulas ligada a frames. Falta prueba de entrega física, latencia, sleep/wake y red lenta. |
 | Descargas y offline | Implementado | Manifiesto, calidad, rango/ETag, reglas automáticas, límite inteligente, cola reanudable, detección de red, almacenamiento por categoría. Falta validar Worker y recuperación real. |
 | Letras | Implementado | LRC, roles, Kanji, sincronización, archivo local, barra al arrastrar, selección para compartir. Falta contraste visual y prueba de casos límite. |
@@ -106,3 +106,5 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 - 0.64.1 · Búsqueda directa de Telegram con paginación, selección autorizada y recuperación de solicitudes; conteo de audios esperados. Pendiente validación con una sesión real.
 
 - 0.65.0 · Marcadores musicales con CAS, enlaces temporales por posición y página nativa, atmósfera Moments continua con constelaciones, ondas PCM Flow y DJ, tarjeta panorámica integral, árbol Song DNA, Connections por sectores y ajustes ES/EN con diccionario original. Quedan validación real de servicios, traducciones dinámicas y comparación en Mac.
+
+- 0.66.0 · Corrige la inferencia trigonométrica de Connections, añade cola Telegram autorizada con detección de faltantes y finalización por prueba de entrega, recepción inline del bot y seguimiento de subidas. Nøise K permite descargar y preparar canciones remotas de forma persistente y activar el PCM local bajo petición.

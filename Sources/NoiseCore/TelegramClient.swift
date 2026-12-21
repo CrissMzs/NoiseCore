@@ -39,8 +39,8 @@ public struct TelegramFailure:LocalizedError,Sendable {
 }
 public struct TelegramAudio:Identifiable,Equatable,Sendable {
     public let id:Int64,fileID:Int32,title:String,artist:String,name:String,size:Int64,duration:Double
-    public init?(_ message:JSONValue) {
-        guard let id=TelegramValue.integer(message["id"]),id>0,message["is_outgoing"].bool != true else{return nil}
+    public init?(_ message:JSONValue,allowOutgoing:Bool=false) {
+        guard let id=TelegramValue.integer(message["id"]),id>0,allowOutgoing || message["is_outgoing"].bool != true else{return nil}
         let content=message["content"],type=content["@type"].string ?? ""
         let media=type=="messageAudio" ? content["audio"]:content["document"]
         let ext=URL(fileURLWithPath:media["file_name"].string ?? "").pathExtension.lowercased()

@@ -14,6 +14,8 @@ final class KaraokeCoordinator:ObservableObject {
     private var processing:String?
     private var disk:OfflineStore?
     var resolve:((String)->URL?)?
+    var requestSource:((String)->Bool)?
+    var retrySource:((String)->Void)?
     var onPreparedChange:(()->Void)?
     private var backing:URL?
     private var file = URL(fileURLWithPath:"/")
@@ -76,7 +78,7 @@ final class KaraokeCoordinator:ObservableObject {
                 installed=true
                 status="Modelo disponible sin conexión."
             } catch { if ticket == id { status=error.localizedDescription } }
-            if ticket == id { operation=nil;installing=false }
+            if ticket == id { operation=nil;installing=false;pump() }
         }
     }
     func enqueue(_ song:Track) {
@@ -97,6 +99,7 @@ final class KaraokeCoordinator:ObservableObject {
         commit(copy)
     }
     func retry(_ id:String) {
+        retrySource?(id)
         var copy=queue
         copy.mark(id,failed:false)
         commit(copy)
@@ -108,18 +111,23 @@ final class KaraokeCoordinator:ObservableObject {
             pump()
         } catch { status=error.localizedDescription }
     }
+    func sourceCancelled(_ id:String){
+        guard queue.jobs.contains(where:{$0.id==id}),resolve?(id)==nil else{return}
+        var copy=queue;copy.mark(id,failed:true);commit(copy)
+    }
     func pump() {
-        guard installed, operation==nil, let job=queue.next else { return }
-        guard let source=resolve?(job.id) else {
-            status="No se encuentra el archivo local de "+job.title
-            var copy=queue
-            copy.mark(job.id,failed:true)
-            commit(copy)
-            return
+        guard installed,operation==nil,!queue.paused else{return}
+        var deferred=false
+        for job in queue.jobs where !job.failed {
+            if let source=resolve?(job.id) {
+                if ready(source){drop(job.id);return}
+                processing=job.id;prepare(source,title:job.title);return
+            }
+            if requestSource?(job.id)==true{deferred=true;continue}
+            status="No se encuentra el archivo de "+job.title
+            var copy=queue;copy.mark(job.id,failed:true);commit(copy);return
         }
-        if ready(source) { drop(job.id); return }
-        processing=job.id
-        prepare(source,title:job.title)
+        if deferred{status="Esperando a que el audio esté descargado. La cola se conserva sin conexión."}
     }
     private func prepare(_ source:URL,title:String) {
         guard installed, operation == nil else { return }
@@ -184,7 +192,8 @@ struct KaraokePanel:View {
             } else if let source,let song=player.track {
                 Text(song.title).lineLimit(1)
                 if ready {
-                    Toggle("Separar voz",isOn:Binding(get:{service.active==source},set:{ _ in service.toggle(source) }))
+                    Toggle("Separar voz",isOn:Binding(get:{service.active==source},set:{ _ in service.toggle(source);player.activateLocalVoiceProcessing() }))
+                        .disabled(model.share.active)
                     if service.active==source {
                         HStack {
                             Text("Voz")
@@ -200,16 +209,24 @@ struct KaraokePanel:View {
                     Button(service.progress == nil ? "Preparar instrumental" : "Añadir a la cola") { service.enqueue(song) }
                     KaraokeReceiveButton(model:model,relay:model.karaokeRelay,song:song)
                 }
+            } else if let song=player.track,!song.isLocal,song.duration>0,song.duration<=360 {
+                Text("Nøise K necesita una copia local para conservar el instrumental sin conexión.").font(.callout).foregroundStyle(.secondary)
+                if !service.queue.jobs.contains(where:{$0.id==song.id}) {
+                    Button("Descargar y preparar"){service.enqueue(song)}.buttonStyle(.borderedProminent).disabled(model.share.active)
+                }else{
+                    Text("En espera de la descarga").font(.caption).foregroundStyle(.secondary)
+                    if let job=model.downloadJob(song.id),job.phase == .failed{Button("Reintentar descarga"){model.retryDownload(song.id);service.retry(song.id)}}
+                }
             } else {
-                Text("Selecciona una canción local o descargada.").font(.callout)
+                Text("Selecciona una canción local o descargada de hasta seis minutos.").font(.callout)
             }
             if let value=service.progress { ProgressView(value:value) }
             if !service.status.isEmpty { Text(service.status).font(.caption).foregroundStyle(.secondary) }
             if service.installing { Button("Cancelar") { service.cancel() } }
             if !service.queue.jobs.isEmpty { KaraokeJobs(service:service) }
         }
-        .task(id:(player.track?.id ?? "")+String(model.downloadIDs.count)+String(service.installed)+String(service.completed)) {
-            source = player.track.flatMap { model.localAudio($0) }
+        .task(id:(player.track?.id ?? "")+String(model.downloadIDs.contains(player.track?.id ?? ""))+String(service.installed)+String(service.completed)) {
+            source = player.track.flatMap { model.karaokeSource($0) }
             ready = source.map { service.ready($0) } ?? false
         }
     }

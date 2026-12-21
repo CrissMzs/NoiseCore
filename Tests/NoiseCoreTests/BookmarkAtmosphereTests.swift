@@ -39,4 +39,20 @@ final class BookmarkAtmosphereTests:XCTestCase {
         XCTAssertEqual(midnight.stars,1)
         XCTAssertNotEqual(MomentAtmosphere(minute:359).top,MomentAtmosphere(minute:360).top)
     }
+    func testTelegramBatchCompletesAlbumsByDistinctSlotsAndPlaylistsByFinished() {
+        func row(_ id:Int,_ text:String)->JSONValue {
+            .object(["id":.number(Double(id)),"content":.object(["caption":.object(["text":.string(text)])])])
+        }
+        let rows=[row(1,"Album: Example\nTotal tracks: 3"),row(2,"Track 1/3"),row(3,"Track 1/3"),row(4,"Track 2/3 - Track not found"),row(5,"Track 3/3")]
+        let evidence=TelegramBatchEvidence(rows:rows,audioIDs:[2,3,5],expected:nil,finished:false)
+        XCTAssertEqual(evidence.expected,3)
+        XCTAssertEqual(evidence.received,2)
+        XCTAssertEqual(evidence.missing,1)
+        XCTAssertTrue(evidence.complete(playlist:false))
+        XCTAssertFalse(evidence.complete(playlist:true))
+        let completed=TelegramBatchEvidence(rows:rows+[row(6,"Finished")],audioIDs:[2,3,5],expected:nil,finished:false)
+        XCTAssertTrue(completed.complete(playlist:true))
+        XCTAssertTrue(TelegramBatchEvidence.autoButton("Get All"))
+        XCTAssertFalse(TelegramBatchEvidence.autoButton("Get All ZIP"))
+    }
 }

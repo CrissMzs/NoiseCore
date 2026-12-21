@@ -145,3 +145,5 @@ Objetivo: paridad visual y funcional con CrissMzs/sonora (a7a5750bf42ef2a9b13ebb
 - 0.64.1 · Búsqueda directa de Telegram con paginación, selección autorizada y recuperación de solicitudes; conteo de audios esperados. Pendiente validación con una sesión real.
 
 - 0.65.0 · Marcadores musicales con CAS, enlaces temporales por posición y página nativa, atmósfera Moments continua con constelaciones, ondas PCM Flow y DJ, tarjeta panorámica integral, árbol Song DNA, Connections por sectores y ajustes ES/EN con diccionario original. Quedan validación real de servicios, traducciones dinámicas y comparación en Mac.
+
+- 0.66.0 · Corrige la inferencia trigonométrica de Connections, añade cola Telegram autorizada con detección de faltantes y finalización por prueba de entrega, recepción inline del bot y seguimiento de subidas. Nøise K permite descargar y preparar canciones remotas de forma persistente y activar el PCM local bajo petición.
