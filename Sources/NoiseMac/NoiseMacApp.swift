@@ -6,16 +6,17 @@ import NoiseCore
 @MainActor
 struct NoiseMacApp: App {
     @StateObject private var model = AppModel()
+    @NSApplicationDelegateAdaptor(MenuBarLifecycle.self) private var lifecycle
     @AppStorage("noiseLanguage") private var language="es"
     var body: some Scene {
-        WindowGroup("Nøise") {
+        Window("Nøise", id: MenuBarLifecycle.windowID) {
             MainView(model: model)
                 .frame(minWidth: 820, minHeight: 530)
                 .preferredColorScheme(model.theme == .light ? .light : model.theme == .system ? nil : .dark)
                 .tint(model.color)
                 .environment(\.locale,Locale(identifier:language=="en" ? "en":"es"))
-                .task { await model.startup() }
-                .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in model.share.rememberAbandon();model.flushListening()}
+                .background(MenuBarWindowProbe(lifecycle:lifecycle))
+                .onAppear { lifecycle.start(model) }
         }
         .defaultSize(width: 1180, height: 780)
         .commands {
@@ -32,5 +33,12 @@ struct NoiseMacApp: App {
                 Button("Actualizar catálogo") { model.refresh() }.keyboardShortcut("r", modifiers: .command)
             }
         }
+        MenuBarExtra {
+            NoiseTrayMenu(lifecycle: lifecycle)
+        } label: {
+            Image(nsImage: MenuBarLifecycle.statusIcon())
+                .accessibilityLabel("Nøise")
+        }
+        .menuBarExtraStyle(.menu)
     }
 }

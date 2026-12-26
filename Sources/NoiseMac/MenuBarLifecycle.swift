@@ -1,0 +1,121 @@
+import SwiftUI
+import AppKit
+
+/// The application (including its player and downloads) outlives its window.
+/// Only an explicit quit terminates the process.
+@MainActor
+final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
+    static let windowID = "noise-main"
+    private weak var model: AppModel?
+    private weak var mainWindow: NSWindow?
+    private var started = false
+    private var closingToTray = false
+    private var terminating = false
+
+    func start(_ model: AppModel) {
+        self.model = model
+        guard !started else { return }
+        started = true
+        // This task is owned by the process, not the disposable window view.
+        Task { await model.startup() }
+    }
+
+    func trackWindow(_ window: NSWindow) {
+        guard mainWindow !== window else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+        mainWindow = window
+        closingToTray = false
+        NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
+                                               name: NSWindow.willCloseNotification, object: window)
+    }
+
+    @objc private func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        mainWindow = nil
+        guard !terminating else { return }
+        closingToTray = true
+        // Let SwiftUI finish closing this window before removing the Dock icon.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.closingToTray, !self.terminating else { return }
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    func show(openWindow: () -> Void) {
+        closingToTray = false
+        NSApp.setActivationPolicy(.regular)
+        if let window = mainWindow {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func quit() {
+        // Same termination path as Cmd-Q, including the existing offline
+        // listening-statistics and Share abandonment persistence.
+        NSApp.terminate(nil)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        terminating = true
+        closingToTray = false
+        model?.share.rememberAbandon()
+        model?.flushListening()
+    }
+
+    static func statusIcon() -> NSImage {
+        // Nøise's five-bar mark, rendered as a native monochrome template.
+        let image = NSImage(size: NSSize(width: 19, height: 16), flipped: false) { _ in
+            NSColor.black.setFill()
+            let heights: [CGFloat] = [5, 9, 14, 9, 5]
+            for (index, height) in heights.enumerated() {
+                let rect = NSRect(x: 2 + CGFloat(index) * 3.6, y: (16 - height) / 2, width: 1.8, height: height)
+                NSBezierPath(roundedRect: rect, xRadius: 0.9, yRadius: 0.9).fill()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}
+
+/// Identify only the main SwiftUI window without replacing its native delegate
+/// or intercepting the close/minimize buttons.
+@MainActor
+struct MenuBarWindowProbe: NSViewRepresentable {
+    let lifecycle: MenuBarLifecycle
+    final class Probe: NSView {
+        weak var lifecycle: MenuBarLifecycle?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { lifecycle?.trackWindow(window) }
+        }
+    }
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.lifecycle = lifecycle
+        return view
+    }
+    func updateNSView(_ view: Probe, context: Context) {}
+}
+
+@MainActor
+struct NoiseTrayMenu: View {
+    let lifecycle: MenuBarLifecycle
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("noiseLanguage") private var language = "es"
+
+    var body: some View {
+        Button { lifecycle.show { openWindow(id: MenuBarLifecycle.windowID) } } label: {
+            Text(verbatim: language == "en" ? "Show" : "Mostrar")
+        }
+        Button { lifecycle.quit() } label: {
+            Text(verbatim: language == "en" ? "Quit" : "Cerrar")
+        }
+    }
+}

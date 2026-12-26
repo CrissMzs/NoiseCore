@@ -3,12 +3,12 @@
 Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 "Implementado" significa código inicial escrito, no validado en hardware real.
 
-Estado consolidado en 0.71.0. La columna de implementación no deduce avance por revisiones manuales. La validación externa se registra por separado. La cobertura escrita no equivale a una certificación 1:1.
+Estado consolidado en 0.72.0. La columna de implementación no deduce avance por revisiones manuales. La validación externa se registra por separado. La cobertura escrita no equivale a una certificación 1:1.
 Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren otra comparación.
 
 | Área | Estado del código | Implementación nativa / condiciones externas |
 |---|---|---|
-| Shell, identidad y aspecto | Implementado | SwiftUI, navegación lateral, transporte fijo superior, expansión explícita, temas OLED/dinámicos, Liquid Glass nativo en macOS 26, hover y movimiento reducido. Composición nativa, selector de idioma y ajustes por pestañas; falta comparación visual en Mac. |
+| Shell, identidad y aspecto | Implementado | SwiftUI, navegación lateral, transporte fijo superior, expansión explícita, temas OLED/dinámicos, Liquid Glass nativo en macOS 26, hover y movimiento reducido. Barra de menús de macOS con Mostrar/Cerrar, vida del proceso independiente de la ventana; composición nativa, selector de idioma y ajustes por pestañas; falta comparación visual en Mac. |
 | Cuenta, catálogo y bibliotecas | Implementado | Email, Keychain, renovación, páginas R2, deduplicación, diario de operaciones local, favoritos, marcadores y playlists sincronizadas, privacidad, fijación y recientes. Falta prueba simultánea con PWA y dos cuentas. |
 | Portadas y compartir | Implementado | Portadas personalizadas, mosaicos de 2–4, cabeceras inmersivas y diseños anteriores, referencias, enlaces, canciones y playlists públicas, caché. Falta validación entre dispositivos. |
 | Inicio | Implementado | Módulos configurables, recientes por origen, top, selección diaria y olvidadas, tarjeta mensual, paleta por carátula. Falta comparación de animaciones y diseño. |
@@ -118,3 +118,5 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 - 0.70.0 · Índice de géneros y ADN reanudable con Spotify y Deezer, sincronización al importar y preparación de audio Nøise K sin descargar permanentemente. La revisión externa queda fuera del avance de implementación.
 
 - 0.71.0 · Procesamiento de audio nativo en streaming progresivo compatible mediante MediaToolbox: ecualización, normalización y amplitud visual sin descargar la pista de nuevo. Se conserva la reproducción cuando el formato no admite el tap.
+
+- 0.72.0 · Cierre de ventana a la barra de menús, recuperación de ventana única, reproducción y colas en segundo plano, persistencia al cerrar explícitamente.

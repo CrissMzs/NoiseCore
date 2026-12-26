@@ -1,4 +1,4 @@
-# NøiseCore · 0.71.0
+# NøiseCore · 0.72.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.72.0
+
+Icono nativo de Nøise en la barra de menús: cerrar la ventana principal deja la reproducción y las tareas de la aplicación en segundo plano y oculta el icono del Dock; Mostrar reabre la ventana, Cerrar termina el proceso. El cierre explícito conserva los datos pendientes.
 
 ## Novedades 0.71.0
 
