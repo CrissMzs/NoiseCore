@@ -40,10 +40,10 @@ No se necesita Node ni Docker. Para Telegram y Nøise K completos utiliza el paq
 ```bash
 git clone https://github.com/CrissMzs/NoiseCore.git
 cd NoiseCore
-open Package.swift
+open NoiseCore.xcworkspace
 ```
 
-En Xcode selecciona el esquema **NoiseMac** y ejecuta con ⌘R.
+El workspace raíz reúne los esquemas **NoiseMac** y **NoiseiOS**. En Xcode selecciona el esquema **NoiseMac** y ejecuta con ⌘R.
 Alternativamente, compila y empaqueta de forma local:
 
 ```bash
@@ -456,6 +456,6 @@ Consulta [el avance por función](docs/PARITY.md) y [contratos y validación](do
 
 ## Cliente nativo iOS (desarrollo)
 
-Abre `Apps/NoiseiOS/NoiseiOS.xcodeproj` y selecciona el esquema **NoiseiOS**.
+Abre `NoiseCore.xcworkspace` desde la raíz del repositorio y selecciona el esquema **NoiseiOS**. También se admite abrir `Apps/NoiseiOS/NoiseiOS.xcodeproj` directamente.
 La versión iOS 0.3.1 es independiente de la versión macOS y comparte el paquete
 NoiseCore. Consulta [alcance y configuración](Apps/NoiseiOS/README.md).

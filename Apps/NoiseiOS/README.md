@@ -10,8 +10,18 @@ la PWA. El ejecutable `NoiseMac` mantiene su propio flujo de compilación.
 Desde la raíz del repo:
 
 ```bash
-open Apps/NoiseiOS/NoiseiOS.xcodeproj
+open NoiseCore.xcworkspace
 ```
+
+El workspace raíz incluye el paquete compartido y el proyecto iOS; selecciona NoiseMac o NoiseiOS desde el mismo selector de esquemas. También se
+puede abrir `Apps/NoiseiOS/NoiseiOS.xcodeproj` directamente: su referencia local
+`../..` resuelve al mismo `Package.swift`. No copies la carpeta iOS fuera del repo.
+
+El target iOS utiliza la resolución implícita de módulos Swift como medida de
+compatibilidad con el escáner de dependencias de versiones recientes de Xcode;
+no modifica el paquete ni el target macOS. Si aparece un error de módulos de
+una compilación previa, cierra Xcode, abre el workspace y limpia la compilación
+(Product → Clean Build Folder).
 
 Elige el esquema **NoiseiOS** y un simulador iPhone, después Run (⌘R).
 Para un iPhone físico, selecciona tu equipo de desarrollo en Signing &
