@@ -7,7 +7,8 @@ import NoiseCore
 
 @MainActor
 struct SettingsView: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
+    @State private var modelRevision=0
     @Environment(\.dismiss) private var dismiss
     @State private var supabase = ""
     @State private var key = ""
@@ -32,6 +33,7 @@ struct SettingsView: View {
     @AppStorage("noiseLanguage") private var language="es"
     @AppStorage("noiseReferenceBase") private var referenceBase="https://crissmzs.github.io/sonora/"
     var body: some View {
+        let _=modelRevision
         HStack(spacing:0){
             VStack(alignment:.leading,spacing:7){
                 HStack(spacing:8){
@@ -56,7 +58,7 @@ struct SettingsView: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(tab==entry.0 ? .isSelected:[])
                 }
                 Spacer()
-                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.76.1")).font(.caption).foregroundStyle(colors.muted).padding(10)
+                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.77.0")).font(.caption).foregroundStyle(colors.muted).padding(10)
             }.padding(14).frame(width:200).background(colors.panel).animation(motion,value:tab)
             Rectangle().fill(colors.line).frame(width:1)
             VStack(alignment:.leading,spacing:0){
@@ -74,14 +76,7 @@ struct SettingsView: View {
                     if tab=="Audio"{
                         // Direct lazy children, not an eager stack inside an
                         // animated transition. Offscreen cards mount as needed.
-                        LazyVStack(alignment:.leading,spacing:16){
-                            settingsCard{AudioSettingsPanel(player:model.player)}
-                            settingsCard{OfflineSettingsPanel(model:model)}
-                            settingsCard{LyricSettingsPanel(model:model)}
-                            settingsCard{AutoplaySettingsPanel(model:model)}
-                            settingsCard{KaraokePanel(model:model,player:model.player,service:model.karaoke)}
-                            settingsCard{KaraokeRelaySettings(model:model,relay:model.karaokeRelay)}
-                        }.frame(maxWidth:.infinity,alignment:.leading).padding(20)
+                        SettingsAudioContent(model:model,colors:colors).equatable().padding(20)
                     }else{
                     VStack(alignment:.leading,spacing:16){
                         if tab=="General"{generalTab}
@@ -109,6 +104,13 @@ struct SettingsView: View {
             ActivityAttentionOverlay(model:model,telegram:model.telegram,anchor:anchor,onNavigate:{dismiss()})
         }
         .onAppear { populate();loginStatus=SMAppService.mainApp.status }
+        // The aggregate model broadcasts download, recommendation and
+        // listening progress. Audio cards subscribe only to their own data.
+        .onReceive(model.objectWillChange.throttle(for:.milliseconds(250),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main)){_ in
+            if tab != "Audio"{modelRevision+=1}
+        }
+        .onReceive(model.$theme.removeDuplicates()){_ in modelRevision+=1}
+        .onReceive(model.$paletteID.removeDuplicates()){_ in modelRevision+=1}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in loginStatus=SMAppService.mainApp.status}
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
             do {
@@ -151,7 +153,7 @@ struct SettingsView: View {
                 Text("Instala la aplicación en Aplicaciones para activar el inicio automático.").font(.caption).foregroundStyle(colors.muted)
             }
         }
-        if model.annualPreviewOwner && AnnualWindow.previewAllowed(){settingsCard{Label("Pruebas",systemImage:"testtube.2").font(.headline);Toggle("Mostrar Wrapped anual",isOn:$model.annualPreview)}}
+        if model.annualPreviewOwner && AnnualWindow.previewAllowed(){settingsCard{Label("Pruebas",systemImage:"testtube.2").font(.headline);Toggle("Mostrar Wrapped anual",isOn:Binding(get:{model.annualPreview},set:{model.annualPreview=$0;modelRevision+=1}))}}
         }
     }
     private var accountTab: some View {
@@ -256,7 +258,7 @@ struct SettingsView: View {
                 CollectionDesignSettings()
                 HomeSettings(model:model)
             }else if appearanceSection=="Animaciones"{
-                Toggle("Portadas animadas",isOn:$model.animatedArtworkEnabled)
+                Toggle("Portadas animadas",isOn:Binding(get:{model.animatedArtworkEnabled},set:{model.animatedArtworkEnabled=$0;modelRevision+=1}))
                 PlayerAppearance(section:"Animaciones")
             }else{
                 PlayerAppearance(section:"Reproducción")
@@ -276,4 +278,38 @@ struct SettingsView: View {
     }
     private func saveConfig() throws { try model.configure(Deployment(supabaseUrl: supabase, supabaseKey: key, workerUrl: worker, ownerId: owner)) }
     private func populate() { if let c = model.config { supabase = c.supabaseUrl; key = c.supabaseKey; worker = c.workerUrl; owner = c.ownerId } }
+}
+
+
+/// An identity-stable subtree; progress updates above the sheet cannot rebuild
+/// six audio cards or restart their disk scans.
+@MainActor
+private struct SettingsAudioContent:View,Equatable{
+    let model:AppModel
+    let colors:NoiseColors
+    nonisolated let identity:ObjectIdentifier
+    nonisolated let styleKey:String
+    init(model:AppModel,colors:NoiseColors){
+        self.model=model;self.colors=colors;identity=ObjectIdentifier(model)
+        styleKey=model.theme.rawValue+"|"+model.paletteID+"|"+String(colors.dark)
+    }
+    nonisolated static func ==(lhs:Self,rhs:Self)->Bool {
+        lhs.identity==rhs.identity && lhs.styleKey==rhs.styleKey
+    }
+    var body:some View{
+        LazyVStack(alignment:.leading,spacing:16){
+            card{AudioSettingsPanel(player:model.player)}
+            card{OfflineSettingsPanel(model:model)}
+            card{LyricSettingsPanel(model:model)}
+            card{AutoplaySettingsPanel(model:model)}
+            card{KaraokePanel(model:model,player:model.player,service:model.karaoke)}
+            card{KaraokeRelaySettings(model:model,relay:model.karaokeRelay)}
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private func card<Content:View>(@ViewBuilder content:()->Content)->some View{
+        VStack(alignment:.leading,spacing:13,content:content)
+            .frame(maxWidth:.infinity,alignment:.leading).padding(16)
+            .background(colors.raised,in:RoundedRectangle(cornerRadius:14))
+            .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(colors.line,lineWidth:1))
+    }
 }

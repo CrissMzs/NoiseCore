@@ -186,7 +186,7 @@ struct TrackRow: View {
     var body: some View {
         HStack(spacing: 11) {
             Button {
-                model.play(song, in: context)
+                model.play(song, in: context, playlistID:removableFrom)
             } label: {
                 HStack(spacing: 10) {
                     if showNumber { Text(song.trackNumber.map { String($0) } ?? "—").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 23) }

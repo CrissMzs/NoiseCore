@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
@@ -15,7 +16,9 @@ struct CollectionCover: View {
 
 @MainActor
 struct StorageUsageView:View {
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var root:URL?
+    @State private var markColor:Color = .secondary
     @State private var report:StorageReport?
     @State private var revision=0
     @State private var measuredRoot:URL?
@@ -31,7 +34,7 @@ struct StorageUsageView:View {
                 Button{revision+=1}label:{Image(systemName:"arrow.clockwise")}.help("Volver a calcular").disabled(measuring)
             }
             if let report {
-                let rows:[(String,Int64,Color)]=[("Descargas",report.audio,model.color),("Portadas",report.artwork,.teal),("Portadas animadas",report.animation,.indigo),("Precarga de audio",report.playback,.orange),("Biblioteca, letras guardadas y ajustes",report.state,.secondary),("Subidas pendientes",report.imports,.pink),("Nøise K",report.karaoke,.purple),("Caché de letras",report.lyricsCache,.mint)]
+                let rows:[(String,Int64,Color)]=[("Descargas",report.audio,markColor),("Portadas",report.artwork,.teal),("Portadas animadas",report.animation,.indigo),("Precarga de audio",report.playback,.orange),("Biblioteca, letras guardadas y ajustes",report.state,.secondary),("Subidas pendientes",report.imports,.pink),("Nøise K",report.karaoke,.purple),("Caché de letras",report.lyricsCache,.mint)]
                 GeometryReader{g in
                     HStack(spacing:0){
                         ForEach(rows.indices,id:\.self){i in
@@ -44,11 +47,16 @@ struct StorageUsageView:View {
                 }.font(.callout)
                 Text("Solo incluye datos de esta cuenta. Los archivos de tu carpeta de música quedan fuera del cálculo.").font(.caption).foregroundStyle(.secondary)
             } else {ProgressView().controlSize(.small)}
-        }.task(id:model.store.root.path+"|"+String(revision)+"|"+String(model.downloadIDs.count)){
+        }.onAppear{root=model.store.root;markColor=model.color}
+        .onReceive(model.$account.receive(on:RunLoop.main)){_ in root=model.store.root}
+        .onReceive(model.$theme.removeDuplicates().receive(on:RunLoop.main)){_ in markColor=model.color}
+        .onReceive(model.$paletteID.removeDuplicates().receive(on:RunLoop.main)){_ in markColor=model.color}
+        .task(id:(root?.path ?? "")+"|"+String(revision)){
+            guard root != nil else{return}
             let store=model.store
             if measuredRoot != store.root {report=nil;measuredRoot=store.root}
-            // Coalesce rapid completions; keep the previous report on screen.
-            if report != nil {do{try await Task.sleep(for:.milliseconds(750))}catch{return}}
+            // Measure once per account/explicit refresh instead of walking
+            // thousands of files after every completed download.
             measuring=true
             let job=Task.detached(priority:.utility){try await StorageReport.measure(store)}
             let result=await withTaskCancellationHandler(operation:{try? await job.value},onCancel:{job.cancel()})

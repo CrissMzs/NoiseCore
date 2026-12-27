@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 // The center observes the coordinators themselves, not just the current page.
@@ -44,7 +45,8 @@ private struct ActivityEntry: Identifiable {
 
 @MainActor
 struct ActivityCloudButton: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
+    @State private var modelRevision=0
     @ObservedObject private var importer: NativeImporter
     @ObservedObject private var telegram: TelegramStoreCoordinator
     @ObservedObject private var karaoke: KaraokeCoordinator
@@ -158,6 +160,7 @@ struct ActivityCloudButton: View {
     }
 
     var body: some View {
+        let _=modelRevision
         // Avoid allocating/sorting a full activity list for every player
         // tick. Only materialize rows while the popover is actually open.
         let rows = showing ? entries : []
@@ -180,6 +183,7 @@ struct ActivityCloudButton: View {
             }
         }
         .buttonStyle(.plain)
+        .onReceive(model.objectWillChange.throttle(for:.milliseconds(250),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main)){_ in modelRevision+=1}
         .accessibilityIdentifier("noise.activityCloud")
         .accessibilityLabel("Centro de actividad")
         .accessibilityValue(attention ? "Requiere atención" : "\(count) procesos y colas")
@@ -239,7 +243,7 @@ struct ActivityCloudButton: View {
 // clicking elsewhere cannot dismiss it while the coordinator still needs attention.
 @MainActor
 struct ActivityAttentionOverlay: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     @ObservedObject var telegram: TelegramStoreCoordinator
     let anchor: Anchor<CGRect>?
     var onNavigate: (() -> Void)? = nil

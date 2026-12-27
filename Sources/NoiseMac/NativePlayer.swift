@@ -82,7 +82,7 @@ final class NativePlayer: ObservableObject {
     func applyRemoteDisplay(song:Track?,state:DeviceTransport,position:Double){
         let entering = !remoteDisplay
         if entering{
-            onListenBoundary?(.pause);generation=UUID();flight?.cancel();flight=nil;wantsPlay=false;clearItem();remoteDisplay=true
+            onListenBoundary?(.pause);generation=UUID();flight?.cancel();flight=nil;wantsPlay=false;clearItem();activeMix=nil;remoteDisplay=true
             flowMode=false;djMode=false;momentsMode=false;automaticIDs=[];originPlaylist=nil;originAlbum=nil
         }
         if entering || track?.id != song?.id{track=song;queue=song.map{[$0]} ?? [];index=0}
@@ -97,7 +97,7 @@ final class NativePlayer: ObservableObject {
         guard remoteDisplay else{return}
         remoteDisplay=false;playing=false;wantsPlay=false;publishNowPlaying()
     }
-    func toggleShuffle(){if remoteGate?("shuffle",nil,0)==true{return};shuffle.toggle()}
+    func toggleShuffle(){if remoteGate?("shuffle",nil,0)==true{return};if activeMix != nil{return};shuffle.toggle()}
     func cycleRepeat(){if remoteGate?("repeat",nil,0)==true{return};let all=RepeatMode.allCases;if let i=all.firstIndex(of:repeatMode){repeatMode=all[(i+1)%all.count]}}
     func playCommand(){if remoteGate?("play",nil,0)==true{return};if !wantsPlay{toggle()}}
     func pauseCommand(){if remoteGate?("pause",nil,0)==true{return};if wantsPlay{toggle()}}
@@ -120,6 +120,33 @@ final class NativePlayer: ObservableObject {
             if oldValue.crossfade != audioPreferences.crossfade || oldValue.gapless != audioPreferences.gapless {updateLookahead(resetCommitted:true)}
             onAudioPreferencesChanged?(audioPreferences.normalized)
         }
+    }
+    private struct ActiveMix:Equatable {
+        let next:Int
+        let plan:MixPlan
+    }
+    @Published private var activeMix:ActiveMix?
+    private var mixForCurrent:ActiveMix? {
+        guard !remoteDisplay,!shareSession,!shareBarrier,repeatMode != .one,!shuffle,
+              let originPlaylist,let next=sequentialNext(),next != index,
+              queue.indices.contains(index),queue.indices.contains(next),
+              let plan=mixPlanProvider?(originPlaylist,queue,index,next) else{return nil}
+        if let url=resolvedLocal,vocals?(url) != nil{return nil}
+        return ActiveMix(next:next,plan:plan)
+    }
+    var mixPlaybackWindow:MixPlan.Window? {
+        guard let mix=activeMix,queue.indices.contains(mix.next),duration>0 else{return nil}
+        return mix.plan.window(outDuration:duration,inDuration:queue[mix.next].duration)
+    }
+    var timelineDuration:Double{mixPlaybackWindow?.outStart ?? duration}
+    var timelinePosition:Double{min(max(0,position),timelineDuration)}
+    func seekTimeline(_ seconds:Double){
+        guard seconds.isFinite else{return}
+        let target=min(timelineDuration,max(0,seconds))
+        if !usingPCM,!remoteDisplay,let track,let mix=activeMix,queue.indices.contains(mix.next),
+           localURL?(track) != nil,localURL?(queue[mix.next]) != nil {
+            load(track,offset:target,play:wantsPlay,continuation:true)
+        }else{seek(target)}
     }
     var originPlaylist:String?
     var originAlbum:String?
@@ -154,6 +181,8 @@ final class NativePlayer: ObservableObject {
     private var itemObservation: NSKeyValueObservation?
     private var statusObservation: NSKeyValueObservation?
     private var flight: Task<Void, Never>?
+    private var promotionTask:Task<Void,Never>?
+    private var promotionAttempt:UUID?
     private var generation = UUID()
     private var wantsPlay = false
     private var started = false
@@ -198,7 +227,7 @@ final class NativePlayer: ObservableObject {
         }
         pcm.setVolume(volume)
         pcm.onPosition = {[weak self] value,playing,loading in self?.pcmPosition(value,playing:playing,loading:loading)}
-        pcm.onEnd = {[weak self] in self?.advance(automatic:true)}
+        pcm.onEnd = {[weak self] in if let self,self.usingPCM{self.advance(automatic:true)}}
         pcm.onError = {[weak self] _ in
             guard let self,self.usingPCM,let song=self.track else{return}
             self.load(song,offset:self.position,play:self.wantsPlay,preferPCM:false,continuation:true)
@@ -218,6 +247,7 @@ final class NativePlayer: ObservableObject {
         duration = song.duration; volume = saved.volume.isFinite ? max(0,min(1,saved.volume)) : 0.9
         shuffle = djMode ? false:saved.shuffle; repeatMode = djMode ? .off:(RepeatMode(rawValue: saved.repeatMode) ?? .off)
         loading = false; wantsPlay = false; started = false; error = nil
+        updateLookahead(resetCommitted:false)
         publishNowPlaying()
     }
     func saveSnapshot(force: Bool = false) {
@@ -250,6 +280,7 @@ final class NativePlayer: ObservableObject {
         track = song; position = max(0, offset); duration = song.duration
         let heldForShare=shareBarrier && play && !continuation
         wantsPlay = play && !heldForShare; loading = true; error = nil; started = false
+        let initialMix=mixForCurrent;if activeMix != initialMix{activeMix=initialMix}
         if heldForShare{onShareStart?(song,position)}
         saveSnapshot(force: true)
         flight = Task(priority:.userInitiated) { [weak self] in
@@ -264,7 +295,10 @@ final class NativePlayer: ObservableObject {
                 if preferPCM,url.isFileURL {
                     usingPCM=true;resolvedLocal=url
                     do {
-                        try await pcm.start(url:url,index:index,offset:offset,play:wantsPlay)
+                        let actualMix=mixForCurrent;if activeMix != actualMix{activeMix=actualMix}
+                        let next=nextPreparation()
+                        try await pcm.start(url:url,index:index,offset:offset,play:wantsPlay,
+                                            nextURL:next?.url,nextIndex:next?.index,nextPlan:next?.plan)
                         guard generation==epoch else{return}
                         pcm.setPlaying(wantsPlay)
                         return
@@ -374,6 +408,7 @@ final class NativePlayer: ObservableObject {
         }
     }
     private func clearItem() {
+        promotionTask?.cancel();promotionTask=nil;promotionAttempt=nil
         recoveryTask?.cancel();recoveryTask=nil
         streamEffectTask?.cancel();streamEffectTask=nil;streamEffects=nil
         coverBlend=nil;usingPCM=false;pcm.stop();resolvedLocal=nil;audibleSegment=nil;seeking=false;currentLocal=false
@@ -387,7 +422,8 @@ final class NativePlayer: ObservableObject {
         load(track,offset:position,play:true,continuation:true)
     }
     func activateLocalVoiceProcessing(){
-        guard !remoteDisplay,!shareSession,let track,let local=localURL?(track),!usingPCM || resolvedLocal != local else{return}
+        guard !remoteDisplay,!shareSession,let track,let local=localURL?(track) else{return}
+        if usingPCM,resolvedLocal==local {refreshMix();return}
         load(track,offset:position,play:wantsPlay,continuation:true)
     }
     func pauseForPreview() { if wantsPlay { toggle() } }
@@ -395,7 +431,7 @@ final class NativePlayer: ObservableObject {
         if remoteGate?("toggle",nil,0)==true{return}
         guard let track else { return }
         if waitingContinuation{waitingContinuation=false;if position>=max(0,duration-0.2){load(track);return}}
-        if wantsPlay {onListenBoundary?(.pause)}else{onPlaybackIntent?()}
+        if wantsPlay {onListenBoundary?(.pause);if promotionTask != nil{promotionTask?.cancel();promotionTask=nil;pcm.stop()}}else{onPlaybackIntent?()}
         if usingPCM,pcm.active {
             wantsPlay.toggle();pcm.setPlaying(wantsPlay);playing=pcm.playing;loading=false
         } else if wantsPlay {
@@ -416,6 +452,7 @@ final class NativePlayer: ObservableObject {
     func seek(_ seconds: Double) {
         if remoteGate?("seek",nil,seconds)==true{return}
         guard seconds.isFinite, track != nil else { return }
+        if promotionTask != nil {promotionTask?.cancel();promotionTask=nil;pcm.stop()}
         let value = max(0, min(duration > 0 ? duration : seconds, seconds))
         onListenBoundary?(.seek);position = value
         if usingPCM,let track {
@@ -483,8 +520,57 @@ final class NativePlayer: ObservableObject {
         let previous=Array(queue.prefix(index+1)),remaining=queue.dropFirst(index+1).filter{!automaticIDs.contains($0.id)}
         queue=previous+remaining;automaticIDs.subtract(removed);updateLookahead(resetCommitted:true);saveSnapshot(force:true)
     }
-    /// Do not restart or seek an active song when a speculative transfer finishes.
-    func refreshPreparedAudio(){updateLookahead(resetCommitted:false)}
+    /// Prepare PCM while AVPlayer is still audible. Switch at a future
+    /// source position only if both local files and the graph are ready.
+    /// A slow graph or cache never stops the stream to wait for a mix.
+    func refreshPreparedAudio(){
+        updateLookahead(resetCommitted:false)
+        guard !usingPCM,!currentLocal,wantsLocalPlayback,playing,!loading,!seeking,flight==nil,
+              promotionTask==nil,promotionAttempt != generation,let song=track,let mix=activeMix,
+              queue.indices.contains(mix.next),let current=localURL?(song),let next=localURL?(queue[mix.next]),
+              let window=mixPlaybackWindow,window.outStart-position>4 else{return}
+        let epoch=generation,oldIndex=index
+        promotionAttempt=epoch
+        promotionTask=Task{[weak self] in
+            guard let self else{return}
+            defer{if generation==epoch{promotionTask=nil;if !usingPCM{pcm.stop()}}}
+            do{
+                for lead in [0.9,1.8]{
+                    try Task.checkCancellation()
+                    let now=player.currentTime().seconds
+                    guard now.isFinite,let window=mixPlaybackWindow,now+lead+1<window.outStart else{return}
+                    let target=now+lead
+                    try await pcm.start(url:current,index:oldIndex,offset:target,play:false,nextURL:next,nextIndex:mix.next,nextPlan:mix.plan)
+                    let deadline=Date().addingTimeInterval(4)
+                    while !Task.isCancelled,generation==epoch,wantsPlay,activeMix==mix,!seeking,!remoteDisplay,!shareSession,Date()<deadline{
+                        let at=player.currentTime().seconds
+                        if !at.isFinite || at>target+0.06{break}
+                        if pcm.isPrepared,at>=target-0.015{
+                            // Ignore AVPlayer's queued status callbacks from
+                            // here on, but keep the same listening-session ID.
+                            usingPCM=true;resolvedLocal=current;currentLocal=true
+                            itemObservation?.invalidate();itemObservation=nil
+                            if let finished{NotificationCenter.default.removeObserver(finished)};finished=nil
+                            recoveryTask?.cancel();recoveryTask=nil
+                            streamEffectTask?.cancel();streamEffectTask=nil;streamEffects=nil
+                            player.pause();player.replaceCurrentItem(with:nil)
+                            pcm.setPlaying(true);saveSnapshot(force:true)
+                            return
+                        }
+                        try await Task.sleep(for:.milliseconds(15))
+                    }
+                    guard generation==epoch,wantsPlay,activeMix==mix,!seeking,!Task.isCancelled else{return}
+                }
+            }catch{}
+        }
+    }
+    var mixPreparationTracks:[Track] {
+        guard let mix=activeMix,queue.indices.contains(mix.next),let track,
+              wantsLocalPlayback,playing,!loading,let w=mixPlaybackWindow,w.outStart-position>3 else{return []}
+        // The ordinary stream buffer check is shared with speculativeNext.
+        guard usingPCM || speculativeNext != nil else{return []}
+        return usingPCM ? [queue[mix.next]] : [track,queue[mix.next]]
+    }
     var speculativeNext:Track?{
         guard !shareBarrier,wantsLocalPlayback,playing,!loading,!shuffle,repeatMode != .one,queue.indices.contains(index) else{return nil}
         // A remote item must have a substantial buffer before competing for bandwidth.
@@ -506,7 +592,12 @@ final class NativePlayer: ObservableObject {
         if let old=track,let replacement=updates[old.id]{track=replacement}
         saveSnapshot(force:true)
     }
-    func refreshMix(){updateLookahead(resetCommitted:true)}
+    func refreshMix(){
+        if let id=originPlaylist,shuffle,let next=sequentialNext(),mixPlanProvider?(id,queue,index,next) != nil {shuffle=false}
+        updateLookahead(resetCommitted:false)
+        onMixPreparationRequested?()
+    }
+    var onMixPreparationRequested:(()->Void)?
     private func pcmPosition(_ value:PCMClockSpan.Position,playing:Bool,loading:Bool) {
         guard usingPCM,queue.indices.contains(value.index) else{return}
         let blend = value.incomingIndex.map { CoverBlend(index:$0,progress:value.coverProgress) }
@@ -514,7 +605,9 @@ final class NativePlayer: ObservableObject {
         let changed=audibleSegment != value.segment
         if changed {
             if audibleSegment != nil {onListenBoundary?(.switchTrack);listenEntry=UUID()}
-            audibleSegment=value.segment;index=value.index;track=queue[index];started=false
+            if audibleSegment != nil || track?.id != queue[value.index].id{started=false}
+            audibleSegment=value.segment;index=value.index
+            if track?.id != queue[index].id{track=queue[index];resolvedLocal=localURL?(queue[index])}
             if track?.id==partyNext{partyNext=nil}
         }
         // One position update, not four unconditional ObservableObject sends
@@ -529,28 +622,34 @@ final class NativePlayer: ObservableObject {
         publishNowPlaying(force:changed);saveSnapshot(force:changed)
         if changed{updateLookahead(resetCommitted:false)}
     }
-    private func updateLookahead(resetCommitted:Bool) {
-        guard usingPCM,pcm.active,queue.indices.contains(index) else{return}
-        if resetCommitted,pcm.hasCommittedNext,let track {
-            load(track,offset:position,play:wantsPlay,continuation:true);return
-        }
-        guard !pcm.hasCommittedNext else{return}
-        if shareBarrier{pcm.setNext(url:nil,index:nil,plan:nil);return}
-        // Avoid choosing an arbitrary shuffle successor ahead of its actual
-        // automatic advance; deterministic sequential and repeat modes only.
+    private func nextPreparation()->(url:URL?,index:Int,plan:MixPlan?)? {
+        guard !shareBarrier,queue.indices.contains(index) else{return nil}
         let next:Int?
         if repeatMode == .one {next=index}
         else if shuffle{next=nil}
         else{next=sequentialNext()}
-        guard let next else{pcm.setNext(url:nil,index:nil,plan:nil);return}
+        guard let next else{return nil}
         let p=audioPreferences.normalized
-        var plan:MixPlan?
-        if !shareSession,next != index,let originPlaylist {plan=mixPlanProvider?(originPlaylist,queue,index,next)}
-        if plan==nil,p.crossfade>0,next != index {
+        var plan=activeMix?.next == next ? activeMix?.plan:nil
+        if plan==nil,p.crossfade>0,next != index,!shareSession {
             var m=MixPlan();m.duration=p.crossfade;plan=m
         }
-        guard p.gapless || plan != nil else{pcm.setNext(url:nil,index:nil,plan:nil);return}
-        pcm.setNext(url:localURL?(queue[next]),index:next,plan:plan)
+        guard p.gapless || plan != nil else{return nil}
+        return (localURL?(queue[next]),next,plan)
+    }
+    private func updateLookahead(resetCommitted:Bool) {
+        let newMix=mixForCurrent
+        if activeMix != newMix{activeMix=newMix}
+        guard usingPCM,pcm.active,queue.indices.contains(index) else{return}
+        if resetCommitted,pcm.hasCommittedNext,let track {
+            // Already scheduled samples must finish; edits apply to subsequent
+            // transitions rather than interrupting audio currently audible.
+            if coverBlend == nil {load(track,offset:position,play:wantsPlay,continuation:true)}
+            return
+        }
+        guard !pcm.hasCommittedNext else{return}
+        let preparation=nextPreparation()
+        pcm.setNext(url:preparation?.url,index:preparation?.index,plan:preparation?.plan)
     }
     func addNext(_ song: Track) {
         if remoteGate?("enqueue",song,0)==true{return}
@@ -575,7 +674,7 @@ final class NativePlayer: ObservableObject {
     func stop() {
         onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
-        remoteDisplay=false;partyNext=nil;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
+        activeMix=nil;remoteDisplay=false;partyNext=nil;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
         lastNowPlaying=nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }

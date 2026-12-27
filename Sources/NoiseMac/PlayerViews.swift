@@ -43,34 +43,34 @@ struct PlayerTimeline: View {
     @State private var file:URL?
     @State private var editingID:String?
     var body: some View {
-        let current=dragging ? scrubbed:player.position
+        let current=dragging ? scrubbed:player.timelinePosition
         VStack(spacing:0){
         if !compact {
-            PlaybackWaveform(file:file,progress:current/max(1,player.duration),accent:accent)
+            PlaybackWaveform(file:file,progress:current/max(0.001,player.timelineDuration),accent:accent,sourceFraction:player.timelineDuration/max(0.001,player.duration))
                 .task(id:(player.track?.id ?? "")+String(model.downloadIDs.contains(player.track?.id ?? ""))){
                     file=player.track.flatMap{model.localAudio($0)}
                 }
         }
         HStack(spacing: 8) {
-            if !compact {Text(durationLabel(dragging ? scrubbed : player.position)).frame(width:39,alignment:.trailing)}
-            Slider(value: Binding(get: { dragging ? scrubbed : min(player.position, max(1, player.duration)) }, set: {
+            if !compact {Text(durationLabel(dragging ? scrubbed : player.timelinePosition)).frame(width:39,alignment:.trailing)}
+            Slider(value: Binding(get: { dragging ? scrubbed : min(player.timelinePosition, max(0.001, player.timelineDuration)) }, set: {
                 scrubbed = $0
-                if !dragging { player.seek($0) }
-            }), in: 0...max(1, player.duration), onEditingChanged: { editing in
-                if editing { if model.lyricsTrackID != player.track?.id { model.loadLyrics(for:player.track) }; editingID=player.track?.id; scrubbed = player.position; dragging = true }
-                else { if dragging,editingID==player.track?.id {player.seek(scrubbed)}; dragging = false;editingID=nil }
-            }).tint(accent).disabled(player.track == nil || player.duration <= 0)
-            if !compact {Text(durationLabel(player.duration)).frame(width:39,alignment:.leading)}
+                if !dragging { player.seekTimeline($0) }
+            }), in: 0...max(0.001, player.timelineDuration), onEditingChanged: { editing in
+                if editing { if model.lyricsTrackID != player.track?.id { model.loadLyrics(for:player.track) }; editingID=player.track?.id; scrubbed = player.timelinePosition; dragging = true }
+                else { if dragging,editingID==player.track?.id {player.seekTimeline(scrubbed)}; dragging = false;editingID=nil }
+            }).tint(accent).disabled(player.track == nil || player.timelineDuration <= 0)
+            if !compact {Text(durationLabel(player.timelineDuration)).frame(width:39,alignment:.leading)}
         }.font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
-        if !compact,let id=player.track?.id,player.duration>0 {
-            let bookmarks=model.bookmarks.filter{$0.track==id && $0.time<player.duration}
+        if !compact,let id=player.track?.id,player.timelineDuration>0 {
+            let bookmarks=model.bookmarks.filter{$0.track==id && $0.time<player.timelineDuration}
             if !bookmarks.isEmpty {
                 GeometryReader {geo in
                     ZStack(alignment:.leading){
                         ForEach(bookmarks){bookmark in
-                            Button{player.seek(bookmark.time)}label:{Capsule().fill(accent.opacity(0.92)).frame(width:3,height:9).padding(.horizontal,4)}
+                            Button{player.seekTimeline(bookmark.time)}label:{Capsule().fill(accent.opacity(0.92)).frame(width:3,height:9).padding(.horizontal,4)}
                                 .buttonStyle(.plain).help((bookmark.label.isEmpty ? "Marcador":bookmark.label)+" · "+durationLabel(bookmark.time))
-                                .position(x:max(5,min(geo.size.width-5,geo.size.width*bookmark.time/player.duration)),y:5)
+                                .position(x:max(5,min(geo.size.width-5,geo.size.width*bookmark.time/player.timelineDuration)),y:5)
                         }
                     }
                 }.padding(.horizontal,47).frame(height:10)
@@ -158,9 +158,9 @@ private struct DesktopTimelineStrip:View{
     let colors:NoiseColors
     var body:some View{
         HStack(spacing:10){
-            Text(durationLabel(player.position)).frame(width:40,alignment:.trailing)
+            Text(durationLabel(player.timelinePosition)).frame(width:40,alignment:.trailing)
             PlayerTimeline(model:model,player:player,accent:colors.accent,compact:true)
-            Text(durationLabel(player.duration)).frame(width:40,alignment:.leading)
+            Text(durationLabel(player.timelineDuration)).frame(width:40,alignment:.leading)
         }.font(.system(size:10,weight:.medium,design:.monospaced)).foregroundStyle(colors.muted)
     }
 }

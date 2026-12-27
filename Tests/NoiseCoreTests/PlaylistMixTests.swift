@@ -45,4 +45,26 @@ final class PlaylistMixTests:XCTestCase {
         XCTAssertNil(MixPlan.parseTime("1:60"))
         XCTAssertEqual(MixPlan.label(152.25),"2:32.25")
     }
+    func testSavedPwaPairPlaybackUsesOriginalMark() throws {
+        let ids=["a","b","c"]
+        let pair=PlaylistMix.key("b","c")
+        // A transition saved in the PWA, from 234 of 250 source seconds.
+        let raw:JSONValue = .object(["enabled":.bool(true),"pairs":.object([
+            pair:.object(["duration":.number(6),"outOffset":.number(10),"inOffset":.number(34),
+                          "outRate":.number(1),"inRate":.number(1)])
+        ])])
+        let mix=PlaylistMix(raw:raw,tracks:ids)
+        let plan=try XCTUnwrap(mix.playbackPlan(from:"b",to:"c",tracks:ids))
+        let window=plan.window(outDuration:250,inDuration:180)
+        XCTAssertEqual(window.outStart,234,accuracy:0.000001)
+        XCTAssertEqual(window.inStart,34,accuracy:0.000001)
+        XCTAssertEqual(window.duration,6,accuracy:0.000001)
+        XCTAssertEqual(mix.playbackPlan(from:"a",to:"b",tracks:ids),MixPlan())
+        XCTAssertNil(mix.playbackPlan(from:"b",to:"b",tracks:ids))
+        XCTAssertNil(mix.playbackPlan(from:"b",to:"outside",tracks:ids))
+        var disabled=mix;disabled.enabled=false
+        XCTAssertNil(disabled.playbackPlan(from:"b",to:"c",tracks:ids))
+        XCTAssertEqual(disabled.pairs[pair],plan)
+        XCTAssertEqual(MixPlan(.object(["duration":.number(0)])).duration,6)
+    }
 }

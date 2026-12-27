@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
@@ -87,13 +88,27 @@ struct DownloadQueuePanel:View{
 }
 @MainActor
 struct OfflineSettingsPanel:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    private struct Snapshot:Equatable {
+        let prefs:OfflinePreferences
+        let account:Bool,all:Bool,automatic:Bool,offline:Bool
+        let status:String
+        let limit:Int
+        @MainActor init(_ model:AppModel){
+            prefs=model.offlinePrefs;account=model.account != nil;all=model.automaticDownloads.all
+            automatic=model.automaticEnabled;offline=model.isOffline
+            status=automatic ? model.automaticStatus:"";limit=model.downloadLimit
+        }
+    }
+    @State private var snapshot:Snapshot?
+    private var state:Snapshot{snapshot ?? Snapshot(model)}
+    private func refresh(){let next=Snapshot(model);if snapshot != next{snapshot=next}}
     var body:some View{
         VStack(alignment:.leading,spacing:12){
             Text("Descargas y calidad").font(.headline)
-            if model.account != nil{
-                Toggle("Descargar toda la música",isOn:Binding(get:{model.automaticDownloads.all},set:{model.setAutomaticAll($0)}))
-                if model.automaticEnabled{Text(model.automaticStatus).font(.caption).foregroundStyle(.secondary)}
+            if state.account{
+                Toggle("Descargar toda la música",isOn:Binding(get:{state.all},set:{model.setAutomaticAll($0)}))
+                if state.automatic{Text(state.status).font(.caption).foregroundStyle(.secondary)}
                 Text("Incluye las nuevas canciones de las colecciones activadas.").font(.caption).foregroundStyle(.secondary)
             }
             Picker("Calidad de descarga",selection:binding(\.downloadQuality)){
@@ -103,23 +118,26 @@ struct OfflineSettingsPanel:View{
                 ForEach(AudioQuality.allCases){Text($0.label).tag($0)}
             }
             Toggle("Procesos de bajo consumo",isOn:binding(\.lowConsumption))
-            Toggle("Ajuste inteligente",isOn:Binding(get:{model.offlinePrefs.adaptive != false},set:{ value in
+            Toggle("Ajuste inteligente",isOn:Binding(get:{state.prefs.adaptive != false},set:{ value in
                 var prefs=model.offlinePrefs
                 prefs.adaptive=value
                 model.setOfflinePreferences(prefs)
             }))
-            if model.offlinePrefs.adaptive != false {
+            if state.prefs.adaptive != false {
                 Text("Reduce las descargas nuevas si hay presión de memoria, exceso de temperatura o ahorro de energía.").font(.caption).foregroundStyle(.secondary)
             }
-            Text("Máximo de \(model.downloadLimit) descargas simultáneas. Los archivos locales siempre tienen prioridad.").font(.caption).foregroundStyle(.secondary)
+            Text("Máximo de \(state.limit) descargas simultáneas. Los archivos locales siempre tienen prioridad.").font(.caption).foregroundStyle(.secondary)
             Toggle("Modo sin conexión",isOn:binding(\.offlineOnly))
             Divider()
-            if model.isOffline && !model.offlinePrefs.offlineOnly{Text("Sin red. La sincronización volverá automáticamente cuando haya conexión.").font(.caption).foregroundStyle(.secondary)}
+            if state.offline && !state.prefs.offlineOnly{Text("Sin red. La sincronización volverá automáticamente cuando haya conexión.").font(.caption).foregroundStyle(.secondary)}
             StorageUsageView(model:model)
-        }
+        }.onAppear{refresh()}
+        .onReceive(model.$offlinePrefs.removeDuplicates().receive(on:RunLoop.main)){_ in refresh()}
+        .onReceive(model.$automaticDownloads.removeDuplicates().receive(on:RunLoop.main)){_ in refresh()}
+        .onReceive(model.objectWillChange.throttle(for:.seconds(1),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main)){_ in refresh()}
     }
     private func binding<Value>(_ key:WritableKeyPath<OfflinePreferences,Value>)->Binding<Value>{
-        Binding(get:{model.offlinePrefs[keyPath:key]},set:{value in
+        Binding(get:{state.prefs[keyPath:key]},set:{value in
             var prefs=model.offlinePrefs;prefs[keyPath:key]=value;model.setOfflinePreferences(prefs)
         })
     }

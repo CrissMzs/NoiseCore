@@ -31,21 +31,23 @@ struct FlowLaunchCard:View{
 }
 @MainActor
 struct AutoplaySettingsPanel:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var prefs:AutoplayTuning
+    init(model:AppModel){self.model=model;_prefs=State(initialValue:model.autoplayTuning)}
     var body:some View{
         VStack(alignment:.leading,spacing:10){
             Text("Reproducir a continuación").font(.headline)
-            Toggle("Reproducción automática",isOn:Binding(get:{model.autoplayTuning.enabled},set:{value in var t=model.autoplayTuning;t.enabled=value;model.setAutoplayTuning(t)}))
+            Toggle("Reproducción automática",isOn:Binding(get:{prefs.enabled},set:{value in var t=model.autoplayTuning;t.enabled=value;model.setAutoplayTuning(t)}))
             tuning("Similitud artística",key:\.artistSimilarity)
             tuning("Similitud de género",key:\.genreSimilarity)
             tuning("Continuidad",key:\.continuity)
             tuning("Variedad",key:\.variety)
             tuning("Descubrimiento",key:\.discovery)
             Button("Restablecer ajustes"){var t=AutoplayTuning();t.enabled=model.autoplayTuning.enabled;model.setAutoplayTuning(t)}.buttonStyle(.bordered)
-        }
+        }.onReceive(model.$autoplayTuning.removeDuplicates()){prefs=$0}
     }
     private func tuning(_ label:String,key:WritableKeyPath<AutoplayTuning,Double>)->some View{
-        TuningSlider(label:label,value:model.autoplayTuning[keyPath:key]){value in
+        TuningSlider(label:label,value:prefs[keyPath:key]){value in
             var t=model.autoplayTuning;t[keyPath:key]=value;model.setAutoplayTuning(t)
         }
     }

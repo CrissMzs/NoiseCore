@@ -245,6 +245,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var journal = LibraryJournal(){
         didSet{
             let snapshot=journal.view
+            let origin=player.originPlaylist
+            let previous=libraryView
+            let prior=origin.flatMap{id in previous.playlists.first{$0.id==id}}
             libraryView=snapshot
             favoriteIDs=Set(snapshot.favorites)
             orderedPlaylists=snapshot.playlists.enumerated().sorted { a,b in
@@ -253,7 +256,11 @@ final class AppModel: ObservableObject {
                 let y=b.element.pinned ? (b.element.raw["libraryOrder"]["pinAt"].number ?? 0):b.element.lastPlayed
                 return x != y ? x>y:a.offset<b.offset
             }.map(\.element)
-            automaticWantedCache=nil
+            if previous.favorites != snapshot.favorites || previous.playlists.map({$0.id}) != snapshot.playlists.map({$0.id}) || previous.playlists.map({$0.trackIDs}) != snapshot.playlists.map({$0.trackIDs}) {automaticWantedCache=nil}
+            if let origin {
+                let current=snapshot.playlists.first{$0.id==origin}
+                if prior?.raw["mix"] != current?.raw["mix"] || prior?.trackIDs != current?.trackIDs {player.refreshMix()}
+            }
         }
     }
     private var libraryView=LibrarySnapshot()
@@ -306,6 +313,7 @@ final class AppModel: ObservableObject {
     private var downloadJobsByID:[String:DownloadJob]=[:]
     @Published private(set) var automaticDownloads=AutomaticDownloads(){didSet{automaticWantedCache=nil}}
     @Published private(set) var downloadProgress:[String:Double]=[:]
+    private var downloadProgressUpdate:[String:TimeInterval]=[:]
     @Published private(set) var offlinePrefs=OfflinePreferences()
     private let networkMonitor=NWPathMonitor()
     private let pressure=DispatchSource.makeMemoryPressureSource(eventMask:[.normal,.warning,.critical],queue:.main)
@@ -519,7 +527,7 @@ final class AppModel: ObservableObject {
         player.localURL={[weak self] track in self?.localAudio(track)}
         player.mixPlanProvider={[weak self] id,rows,index,next in self?.mixPlan(id:id,rows:rows,index:index,next:next)}
         player.onAudioPreferencesChanged={[weak self] prefs in
-            guard let self else{return};try? self.store.write(prefs,name:"audio-preferences")
+            self?.enqueueState(prefs,name:"audio-preferences")
         }
         player.onListenSample={[weak self] track,entry,position,duration,rate,local in
             guard let self else{return}
@@ -532,6 +540,7 @@ final class AppModel: ObservableObject {
             guard let self else{return}
             let deltas=self.listenTracker.boundary(reason);self.recordListening(deltas)
         }
+        player.onMixPreparationRequested={[weak self] in self?.prepareNextAudio()}
         player.onStarted = { [weak self] song in self?.recordRecent(song);self?.refillRecommendations();self?.prepareNextAudio() }
         player.onNeedRecommendations={[weak self] in self?.refillRecommendations()}
         player.onPlaybackIntent={[weak self] in self?.preview.stop(resume:false)}
@@ -780,7 +789,7 @@ final class AppModel: ObservableObject {
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false;spotify=nil;spotifyID="";provider = .automatic
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;librarySyncWorking=false;spotifyImportActivity=nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
-        downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
+        downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];downloadProgressUpdate=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
         coverColors=[];playlistCoverBusy=[];imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
         tracks=[];stagedIDs=[];byID=[:];albumCache=[:];artistCache=[:];downloadManifest = [];manifestByID=[:]
         player.stop();closeExpandedPlayer();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
@@ -1351,7 +1360,6 @@ final class AppModel: ObservableObject {
         do {
             try store.write(updated, name: "library")
             journal = updated
-            if operation.target==player.originPlaylist,[.mixEnabled,.mixPair,.removeMixPair,.removeTrack,.deletePlaylist].contains(operation.action){player.refreshMix()}
             if account != nil { syncStatus = isOffline ? "Cambios pendientes · sin conexión":"Cambios pendientes"; sync(); if [.favorite,.playlistAutomatic,.addTrack,.addTracks,.removeTrack,.deletePlaylist].contains(operation.action){pumpDownloads()} }
         } catch { notification = "No se pudo guardar el cambio: " + error.localizedDescription }
     }
@@ -1668,17 +1676,18 @@ final class AppModel: ObservableObject {
         do{try store.removeState(name:"local-folder")}catch{notification="No se pudo desvincular la carpeta.";return}
         folderTask?.cancel(); player.stop(); scanningFolder = false; local = []; folderName = ""; rebuildIndex()
     }
-    func play(_ song: Track, in rows: [Track]) {
+    func play(_ song: Track, in rows: [Track], playlistID:String?=nil) {
         let playable=isOffline ? rows.filter{$0.isLocal || availableLocally($0.id)}:rows
         guard playable.contains(where:{$0.id==song.id})else{notification="Esta canción no está descargada. Desactiva el modo sin conexión para reproducirla.";return}
         var origin:String?
-        if case .playlist(let id) = route, playlist(id)?.trackIDs.contains(song.id) == true {
+        if let playlistID,playlist(playlistID)?.trackIDs.contains(song.id)==true{origin=playlistID; if playlist(playlistID)?.mix.enabled==true{player.shuffle=false}}
+        else if case .playlist(let id) = route, playlist(id)?.trackIDs.contains(song.id) == true {
             origin=id
             if playlist(id)?.mix.enabled==true{player.shuffle=false}
         }
         cancelRecommendations();cancelDJWork();if dj.active{dj.active=false;persistDJ()}
         let queueRows: [Track]
-        switch route{case .home,.search:queueRows=[song];default:queueRows=playable}
+        if origin != nil{queueRows=playable}else{switch route{case .home,.search:queueRows=[song];default:queueRows=playable}}
         let albumOrigin:String?
         if case .album(let key)=route,key==song.albumKey{albumOrigin=key}else{albumOrigin=nil}
         player.start(queueRows,at:song.id,originPlaylist:origin,originAlbum:albumOrigin)
@@ -1689,8 +1698,7 @@ final class AppModel: ObservableObject {
     func setAutoplayTuning(_ tuning:AutoplayTuning){
         let next=tuning.normalized
         guard next != autoplayTuning else{return}
-        do{try store.write(next,name:"autoplay-tuning");autoplayTuning=next}
-        catch{notification="No se pudo guardar la configuración de reproducción automática.";return}
+        autoplayTuning=next;enqueueState(next,name:"autoplay-tuning")
         if !player.flowMode && !player.djMode{cancelRecommendations();player.clearAutomaticUpcoming();refillRecommendations()}
     }
     private var discoveryPool:[Track]{
@@ -1963,14 +1971,10 @@ final class AppModel: ObservableObject {
         }
     }
     private func mixPlan(id:String,rows:[Track],index:Int,next:Int)->MixPlan? {
-        guard let p=playlist(id),p.mix.enabled,rows.indices.contains(index),rows.indices.contains(next),p.trackIDs.contains(rows[index].id),p.trackIDs.contains(rows[next].id),index != next else{return nil}
-        let from=rows[index],to=rows[next],mix=p.mix,plan=mix.plan(from.id,to.id)
-        let floor:Double
-        if index>0,p.trackIDs.contains(rows[index-1].id) {
-            let prior=mix.plan(rows[index-1].id,from.id)
-            floor=prior.incomingFloor(prior.window(outDuration:rows[index-1].duration,inDuration:from.duration))
-        }else{floor=0}
-        return try? plan.constrained(outDuration:from.duration,inDuration:to.duration,outgoingFloor:floor)
+        guard let p=playlist(id),rows.indices.contains(index),rows.indices.contains(next),index != next else{return nil}
+        // Persisted PWA offsets are authoritative. Chain validation belongs to
+        // editing, not replaying an already saved pair from the middle of a playlist.
+        return p.mix.playbackPlan(from:rows[index].id,to:rows[next].id,tracks:p.trackIDs)
     }
     func recordRecent(_ track: Track) {
         var next = recentIDs.filter { $0 != track.id }; next.insert(track.id, at: 0)
@@ -2056,10 +2060,10 @@ final class AppModel: ObservableObject {
         stageTask?.cancel();stageKey=nil
     }
     private func prepareNextAudio(){
-        guard account != nil,!isOffline,!catalogMutation,!constrainedMemory,preview.item==nil,downloadTasks.isEmpty,let client,
-              let track=player.speculativeNext,track.localPath==nil,
-              let source=offlinePrefs.streamQuality.source(for:track),
-              permanentAudio(track)==nil,stagedAudio(track)==nil else{if stageTask != nil{cancelStage()};return}
+        guard account != nil,!isOffline,!catalogMutation,!constrainedMemory,preview.item==nil,downloadTasks.isEmpty,let client else{if stageTask != nil{cancelStage()};return}
+        let targets=player.mixPreparationTracks + [player.speculativeNext].compactMap{$0}
+        guard let track=targets.first(where:{$0.localPath==nil && offlinePrefs.streamQuality.source(for:$0) != nil && localAudio($0)==nil}),
+              let source=offlinePrefs.streamQuality.source(for:track) else{if stageTask != nil{cancelStage()};return}
         let key=track.id+"|"+source
         if stageKey==key{return}
         guard stageTask==nil else{cancelStage();return}
@@ -2072,18 +2076,37 @@ final class AppModel: ObservableObject {
             defer{if let self,self.generation==epoch,self.stageEpoch==request{self.stageKey=nil;self.stageTask=nil}}
             do{
                 // Leave space for at most one 32 MiB speculative download.
-                guard try cache.trimAudioCache(to:96*1024*1024,protect:protected) else{return}
+                let trim=Task.detached(priority:.utility){try cache.trimAudioCache(to:96*1024*1024,protect:protected)}
+                guard try await trim.value else{return}
+                try Task.checkCancellation()
                 let signed=try await client.sign(source)
                 try Task.checkCancellation()
                 _=try await cache.download(track,url:signed,source:source,maxBytes:32*1024*1024)
                 try Task.checkCancellation()
                 guard let self,self.generation==epoch,self.stageEpoch==request,self.stageKey==key else{return}
+                self.stageKey=nil;self.stageTask=nil
                 self.player.refreshPreparedAudio()
+                self.prepareNextAudio()
             }catch{
                 guard let self,self.generation==epoch,!Task.isCancelled else{return}
                 self.stageRetry[key]=Date().addingTimeInterval(90)
             }
         }
+    }
+    /// Work files are scoped to an editor session, never added to Downloads or
+    /// shared. Resolve through the same authenticated library as playback.
+    func mixEditorAudio(_ track:Track,cache:OfflineStore) async throws -> URL {
+        if let local=localAudio(track){return local}
+        guard account != nil,!isOffline,let client,let source=offlinePrefs.streamQuality.source(for:track),
+              self.track(track.id) != nil,track.visible != false else{throw NoiseError.missingAudio}
+        let epoch=generation
+        let url=try await client.sign(source)
+        try Task.checkCancellation()
+        guard generation==epoch,!isOffline else{throw CancellationError()}
+        let file=try await cache.download(track,url:url,source:source,maxBytes:32*1024*1024)
+        try Task.checkCancellation()
+        guard generation==epoch else{throw CancellationError()}
+        return file
     }
     func recapURL(_ track:Track)async throws->URL{
         guard account != nil,track.visible != false,self.track(track.id) != nil else{throw NoiseError.missingAudio}
@@ -2121,11 +2144,12 @@ final class AppModel: ObservableObject {
         catch{notification="No se pudo guardar la cola de descargas.";return false}
     }
     func setOfflinePreferences(_ preferences:OfflinePreferences){
-        let previous=isOffline
-        cancelStage()
-        do{try store.write(preferences,name:"offline-preferences");offlinePrefs=preferences}
-        catch{notification="No se pudieron guardar los ajustes.";return}
-        applyConnectivity(changedOffline:previous != isOffline)
+        guard preferences != offlinePrefs else{return}
+        let previous=isOffline,old=offlinePrefs
+        if preferences.streamQuality != old.streamQuality || preferences.offlineOnly != old.offlineOnly{cancelStage()}
+        offlinePrefs=preferences;enqueueState(preferences,name:"offline-preferences")
+        if previous != isOffline{applyConnectivity(changedOffline:true)}
+        else{pumpDownloads()}
     }
     private func applyConnectivity(changedOffline:Bool){
         if isOffline{
@@ -2171,8 +2195,8 @@ final class AppModel: ObservableObject {
         return "\(done) de \(total) canciones descargadas"
     }
     private func saveAutomatic(_ state:AutomaticDownloads)->Bool{
-        do{try store.write(state,name:"automatic-downloads");automaticDownloads=state;return true}
-        catch{notification="No se pudieron guardar las reglas de descarga.";return false}
+        guard state != automaticDownloads else{return true}
+        automaticDownloads=state;enqueueState(state,name:"automatic-downloads");return true
     }
     func setAutomaticAll(_ enabled:Bool){
         var state=automaticDownloads;state.setAll(enabled)
@@ -2288,7 +2312,7 @@ final class AppModel: ObservableObject {
             defer{
                 if generation==epoch{
                     if Task.isCancelled,downloadJob(id)==nil{currentStore.discardPartial(job.track,source:job.source)}
-                    downloadTasks[id]=nil;downloadProgress[id]=nil;pumpDownloads()
+                    downloadTasks[id]=nil;downloadProgress[id]=nil;downloadProgressUpdate[id]=nil;pumpDownloads()
                 }
             }
             do{
@@ -2298,8 +2322,11 @@ final class AppModel: ObservableObject {
                     Task{@MainActor in
                         guard let self,self.generation==epoch,self.downloadJob(id)?.phase == .active else{return}
                         if let value {
-                            if value>=1 || abs((self.downloadProgress[id] ?? -1)-value)>=0.01 { self.downloadProgress[id]=value }
-                        } else { self.downloadProgress[id]=nil }
+                            let now=ProcessInfo.processInfo.systemUptime
+                            if self.downloadProgress[id] != value && (value>=1 || ((self.downloadProgressUpdate[id] ?? 0)+0.15<=now && abs((self.downloadProgress[id] ?? -1)-value)>=0.01)) {
+                                self.downloadProgressUpdate[id]=now;self.downloadProgress[id]=value
+                            }
+                        } else if self.downloadProgress[id] != nil { self.downloadProgress[id]=nil }
                     }
                 })
                 guard generation==epoch else{return}
@@ -2451,8 +2478,8 @@ final class AppModel: ObservableObject {
         return imageMemory.object(forKey: key as NSString) ?? data.flatMap { NSImage(data: $0) }
     }
     func setLyricsPreferences(_ prefs:LyricPreferences){
-        do{try store.write(prefs,name:"lyric-preferences");lyricPrefs=prefs}
-        catch{notification="No se pudieron guardar los ajustes de letras.";return}
+        guard prefs != lyricPrefs else{return}
+        lyricPrefs=prefs;enqueueState(prefs,name:"lyric-preferences")
         if lyricsTrackID != nil{loadLyrics(for:player.track)}
     }
     func toggleDownloadedLyrics(){

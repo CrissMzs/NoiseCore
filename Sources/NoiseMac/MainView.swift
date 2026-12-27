@@ -294,7 +294,7 @@ struct MainView: View {
                 HStack {
                     Button {
                         model.edit(LibraryOperation(.mixEnabled,target:id,flag:!playlist.mix.enabled))
-                    } label: { Label("Mezclas",systemImage: "record.circle").foregroundStyle(playlist.mix.enabled ? model.color : .secondary) }
+                    } label: { Label(playlist.mix.enabled ? "Mezclas activadas":"Mezclas",systemImage: "record.circle").foregroundStyle(playlist.mix.enabled ? model.color : .secondary) }
                         .buttonStyle(.bordered)
                     Button{addToPlaylist=playlist}label:{Label("Agregar canciones",systemImage:"plus")}.buttonStyle(.bordered).disabled(playlist.trackIDs.count>=999)
                     Button{reorderPlaylist=playlist}label:{Label("Reordenar",systemImage:"line.3.horizontal")}.buttonStyle(.bordered).disabled(playlist.trackIDs.count<2)
@@ -622,11 +622,15 @@ struct MainView: View {
         default:return nil
         }
     }
+    private var mixCollectionEnabled:Bool{
+        if case .playlist(let id)=model.route{return model.playlist(id)?.mix.enabled==true}
+        return false
+    }
     private func collectionActions(_ rows: [Track],showDownload:Bool=true) -> some View {
         let playable = model.isOffline ? rows.filter { $0.isLocal || model.availableLocally($0.id) } : rows
         return HStack(spacing: 10) {
             Button { if let first = playable.first { model.player.shuffle = false; model.play(first, in: rows) } } label: { Label("Reproducir", systemImage: "play.fill") }.buttonStyle(.borderedProminent).controlSize(.large).disabled(playable.isEmpty)
-            Button { if let first = playable.randomElement() { model.player.shuffle = true; model.play(first, in: rows) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large).disabled(playable.isEmpty)
+            if !mixCollectionEnabled {Button { if let first = playable.randomElement() { model.player.shuffle = true; model.play(first, in: rows) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large).disabled(playable.isEmpty)}
             if model.account != nil,showDownload,rows.contains(where:{!$0.isLocal}){
                 let complete=rows.allSatisfy{$0.isLocal || model.downloadIDs.contains($0.id)}
                 Button{if case .playlist(let id)=model.route,let playlist=model.playlist(id){model.cachePlaylistArtwork(playlist)};if complete{model.navigate(.downloads)}else{model.enqueueDownloads(rows)}}label:{

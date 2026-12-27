@@ -14,7 +14,8 @@ public struct MixPlan: Codable, Equatable, Sendable {
     public var inOffset: Double
     public var outVolume: [MixPoint], inVolume: [MixPoint], outBass: [MixPoint], inBass: [MixPoint]
     public init(_ raw: JSONValue = .null) {
-        duration = Self.clamp(raw["duration"].number ?? 6, 1, 25)
+        let requested=raw["duration"].number ?? 6
+        duration = Self.clamp(requested == 0 ? 6:requested, 1, 25)
         outRate = Self.rate(raw["outRate"].number ?? 1); inRate = Self.rate(raw["inRate"].number ?? 1)
         outOffset = Self.offset(raw["outOffset"].number ?? 0, min: -32)
         inOffset = Self.offset(raw["inOffset"].number ?? 0, min: -25)

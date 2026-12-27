@@ -1,4 +1,4 @@
-# NøiseCore · 0.76.1
+# NøiseCore · 0.77.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,12 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.77.0 · Mezclas y rendimiento macOS
+
+- Mezclas existentes de PWA: pares y marcas originales sincronizados; extensión visual de la barra hasta la marca de salida, sin cambiar el reloj de audio. Preparación local anticipada y alternativa de reproducción normal si una fuente no está lista.
+- Editor nativo basado en el editor de Nøise: dos ondas, curvas de volumen y bajos, marcas, duración, velocidad, previsualización, presets y guardado. Archivos locales primero; fuentes de biblioteca autenticada se preparan temporalmente solo si faltan.
+- Tarjetas de Audio y descargas aisladas del modelo global, actualización de progreso acotada, medición de almacenamiento a demanda y preferencias en la cola de escritura.
 
 ## 0.76.1 · Rendimiento macOS
 

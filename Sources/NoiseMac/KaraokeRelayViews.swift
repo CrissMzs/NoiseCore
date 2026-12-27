@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
@@ -186,28 +187,35 @@ final class KaraokeRelayCoordinator:ObservableObject {
 }
 @MainActor
 struct KaraokeRelaySettings:View {
-    @ObservedObject var model:AppModel
+    let model:AppModel
     @ObservedObject var relay:KaraokeRelayCoordinator
+    @State private var signedIn=false
     var body:some View {
-        if model.account != nil {
+        Group{if signedIn {
             Toggle("Compartir copias temporales de Nøise K",isOn:Binding(get:{relay.enabled},set:{relay.setEnabled($0)}))
             Text("Solo instrumentales ya preparados de canciones descargadas. Las copias se envían al solicitante y se eliminan al confirmar la recepción.").font(.caption).foregroundStyle(.secondary)
             if relay.enabled{Text("\(relay.preparedCount) pistas disponibles").font(.caption).foregroundStyle(.secondary)}
             if relay.delivering{ProgressView("Enviando instrumental…").controlSize(.small)}
             if !relay.status.isEmpty{Text(relay.status).font(.caption).foregroundStyle(.secondary)}
-        }
+        }}.onReceive(model.$account){signedIn=$0 != nil}
     }
 }
 @MainActor
 struct KaraokeReceiveButton:View {
-    @ObservedObject var model:AppModel
+    let model:AppModel
     @ObservedObject var relay:KaraokeRelayCoordinator
     let song:Track
+    @State private var signedIn=false
+    @State private var offline=false
     var body:some View {
-        if model.account != nil,!song.isLocal {
+        Group{if signedIn,!song.isLocal {
             if relay.receiving {ProgressView("Buscando copia…").controlSize(.small);Button("Cancelar solicitud"){relay.cancelReceive()}}
-            else {Button("Buscar copia compartida"){relay.receive(song)}.disabled(model.isOffline)}
+            else {Button("Buscar copia compartida"){relay.receive(song)}.disabled(offline)}
             if !relay.status.isEmpty {Text(relay.status).font(.caption).foregroundStyle(.secondary)}
-        }
+        }}.onReceive(model.$account){signedIn=$0 != nil}
+            .onAppear{offline=model.isOffline}
+            .onReceive(model.objectWillChange.throttle(for:.seconds(1),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main)){_ in
+                if offline != model.isOffline{offline=model.isOffline}
+            }
     }
 }

@@ -43,6 +43,10 @@ final class LocalPCMTransport {
     private var lastMeasurement:Double=0
     private var source:Source?
     private var candidate:Candidate?
+    private struct NextRequest:Equatable {let segment:UUID;let url:URL;let index:Int;let plan:MixPlan?}
+    private var nextRequest:NextRequest?
+    private var pendingMark:Double?
+    private var pendingUntil=Date.distantPast
     private var queue:[PCMClockSpan]=[]
     private var scheduled:Int64=0
     private var completed:Int64=0
@@ -71,7 +75,7 @@ final class LocalPCMTransport {
     var onPosition:((PCMClockSpan.Position,Bool,Bool)->Void)?
     var onEnd:(()->Void)?
     var onError:((Error)->Void)?
-    func start(url:URL,index:Int,offset:Double,play:Bool) async throws {
+    func start(url:URL,index:Int,offset:Double,play:Bool,nextURL:URL?=nil,nextIndex:Int?=nil,nextPlan:MixPlan?=nil) async throws {
         stop()
         let generation=epoch
         let reader=try await Task.detached(priority:.userInitiated){try PCMFileReader(url:url)}.value
@@ -101,6 +105,7 @@ final class LocalPCMTransport {
                 self.fail(NoiseError.invalidFile)
             }
         }
+        setNext(url:nextURL,index:nextIndex,plan:nextPlan)
         pump()
     }
     func setNormalization(_ enabled:Bool){
@@ -150,7 +155,7 @@ final class LocalPCMTransport {
         if let routeObserver{NotificationCenter.default.removeObserver(routeObserver)};routeObserver=nil
         node?.stop();engine?.stop();node?.removeTap(onBus:0);engine=nil;node=nil;eq=nil
         normalizerUnit=nil;meter=nil;normalizer.reset();normalizerSegment=nil;meterClock=0;lastMeasurement=0
-        source=nil;candidate=nil;queue=[];scheduled=0;completed=0;rendered=0;audibleSegment=nil
+        source=nil;candidate=nil;nextRequest=nil;pendingMark=nil;queue=[];scheduled=0;completed=0;rendered=0;audibleSegment=nil
         wantsPlay=false;ready=false;ended=false;finishing=false;failed=false
     }
     /// Resolve and prepare separately from the active decoder. If an upstream
@@ -158,10 +163,22 @@ final class LocalPCMTransport {
     /// normally, rather than jumping back or emitting an unfinished mix.
     func setNext(url:URL?,index:Int?,plan:MixPlan?){
         guard let outgoing=source,!hasCommittedNext,!finishing else{return}
-        prepareTask?.cancel();candidate=nil;let revision=UUID();lookaheadEpoch=revision
-        guard let url,let index,url.isFileURL else{return}
+        let request:NextRequest?
+        if let url,let index,url.isFileURL {request=NextRequest(segment:outgoing.segment,url:url,index:index,plan:plan)}
+        else{request=nil}
+        guard request != nextRequest else{return}
+        nextRequest=request
+        prepareTask?.cancel();prepareTask=nil;candidate=nil;pendingMark=nil
+        let revision=UUID();lookaheadEpoch=revision
+        guard let request else{return}
+        let url=request.url,index=request.index,plan=request.plan
+        if let plan {
+            let mark=plan.window(outDuration:outgoing.duration,inDuration:.infinity).outStart
+            if mark>=outgoing.position-1/rate{pendingMark=mark;pendingUntil=Date().addingTimeInterval(2)}
+        }
         let generation=epoch,rate=rate
         prepareTask=Task { [weak self] in
+            defer{if let self,self.lookaheadEpoch==revision,self.epoch==generation{self.pendingMark=nil;self.prepareTask=nil;self.pump()}}
             do{
                 let reader=try await Task.detached(priority:.utility){try PCMFileReader(url:url)}.value
                 guard let self,self.epoch==generation,self.lookaheadEpoch==revision,!Task.isCancelled,self.source?.segment==outgoing.segment else{return}
@@ -169,7 +186,8 @@ final class LocalPCMTransport {
                 var prepared:PCMTransitionRenderer.Prepared?,mapping:TransitionFrames?
                 if let plan {
                     let frames=try TransitionFrames(plan:plan,outDuration:outgoing.duration,inDuration:incoming.duration,sampleRate:rate)
-                    if frames.window.outStart >= (self.source?.position ?? .infinity) {
+                    if frames.window.outStart >= (self.source?.position ?? .infinity)-1/rate {
+                        self.pendingMark=frames.window.outStart
                         let work=Task.detached(priority:.userInitiated){try PCMTransitionRenderer.prepare(outgoing:outgoing.url,incoming:url,plan:plan,sampleRate:rate)}
                         do{prepared=try await withTaskCancellationHandler(operation:{try await work.value},onCancel:{work.cancel()});mapping=frames}catch{if Task.isCancelled{return}}
                     }
@@ -223,7 +241,7 @@ final class LocalPCMTransport {
                             guard let next else{break}
                             self.schedule(PCMBlock(prepared.audio),mapping:.transition(outgoing:current.index,outgoingSegment:current.segment,incoming:next.source.index,incomingSegment:next.source.segment,frames:frames))
                             var incoming=next.source;incoming.position=prepared.incomingContinuation
-                            self.source=incoming;self.candidate=nil
+                            self.source=incoming;self.candidate=nil;self.nextRequest=nil;self.pendingMark=nil
                             continue
                         }
                         if remaining<(-1) {
@@ -232,7 +250,7 @@ final class LocalPCMTransport {
                     }
                     if current.position>=current.duration-0.0000001 {
                         if let next {
-                            self.source=next.source;self.candidate=nil;continue
+                            self.source=next.source;self.candidate=nil;self.nextRequest=nil;self.pendingMark=nil;continue
                         }
                         // Do not stall waiting for a download; AVPlayer handles
                         // the next network item via the normal end callback.
@@ -243,6 +261,15 @@ final class LocalPCMTransport {
                     var frames=8192
                     if let target=next?.frames?.window.outStart,next?.prepared != nil,target>current.position {
                         frames=min(frames,max(1,Int(((target-current.position)*self.rate).rounded(.down))))
+                    }
+                    if next?.prepared == nil,let mark=self.pendingMark {
+                        let remaining=(mark-current.position)*self.rate
+                        if remaining<=1 {
+                            // Allow a bounded initial preparation at a seeked
+                            // boundary, but never starve an audible stream.
+                            if (!self.ready && Date()<self.pendingUntil) || (self.scheduled-self.rendered>Int64(self.rate*0.35)) {break}
+                            self.pendingMark=nil
+                        }else{frames=min(frames,max(1,Int(remaining.rounded(.down))))}
                     }
                     let oldPosition=current.position
                     let decoded=try await current.reader.read(at:oldPosition,maxFrames:frames,outputRate:self.rate)

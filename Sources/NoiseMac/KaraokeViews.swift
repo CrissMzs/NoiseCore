@@ -209,7 +209,9 @@ struct KaraokeButton:View {
 
 @MainActor
 struct KaraokePanel:View {
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var environmentRevision=0
+    @State private var environmentKey=""
     let player:NativePlayer
     @ObservedObject var service:KaraokeCoordinator
     @State private var song:Track?
@@ -221,7 +223,9 @@ struct KaraokePanel:View {
     }
     @State private var source:URL?
     @State private var ready=false
+    private var sourceKey:String{(song?.id ?? "")+String(model.downloadIDs.contains(song?.id ?? ""))+String(service.installed)+String(service.completed)+model.karaokeSourceRevision.uuidString}
     var body:some View {
+        let _=environmentRevision
         VStack(alignment:.leading,spacing:10) {
             Text("Nøise K").font(.title3.bold())
             if service.checkingInstallation && !ready{
@@ -273,7 +277,11 @@ struct KaraokePanel:View {
         }
         .onReceive(player.$track.removeDuplicates()){song=$0}
         .onReceive(player.$usingPCM.removeDuplicates()){usingPCM=$0}
-        .task(id:(song?.id ?? "")+String(model.downloadIDs.contains(song?.id ?? ""))+String(service.installed)+String(service.completed)+model.karaokeSourceRevision.uuidString) {
+        .onReceive(model.objectWillChange.throttle(for:.seconds(1),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main)){_ in
+            let next=sourceKey+String(model.isOffline)+String(model.share.active)
+            if next != environmentKey{environmentKey=next;environmentRevision+=1}
+        }
+        .task(id:sourceKey) {
             source = song.flatMap { model.karaokeSource($0) }
             ready = source.map { service.ready($0) } ?? false
         }

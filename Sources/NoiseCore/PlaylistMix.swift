@@ -23,6 +23,10 @@ public struct PlaylistMix: Equatable, Sendable {
         }
     }
     public func plan(_ from: String, _ to: String) -> MixPlan { pairs[Self.key(from,to)] ?? MixPlan() }
+    public func playbackPlan(from:String,to:String,tracks:[String])->MixPlan? {
+        guard enabled,from != to,tracks.contains(from),tracks.contains(to) else{return nil}
+        return plan(from,to)
+    }
     public var raw: JSONValue { .object(["enabled":.bool(enabled), "pairs":.object(pairs.mapValues(\.raw))]) }
 }
 public extension Playlist { var mix: PlaylistMix { PlaylistMix(raw: raw["mix"], tracks: trackIDs) } }

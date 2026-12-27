@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 /// Word wrapping uses the provider's exact spacing. The highlight is a clipped
@@ -108,7 +109,9 @@ struct SyncedLyricsView:View{
 }
 @MainActor
 struct LyricSettingsPanel:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var prefs:LyricPreferences
+    init(model:AppModel){self.model=model;_prefs=State(initialValue:model.lyricPrefs)}
     var body:some View{
         VStack(alignment:.leading,spacing:12){
             Text("Letras").font(.headline)
@@ -116,10 +119,10 @@ struct LyricSettingsPanel:View{
             Toggle("Lyrics Sync",isOn:binding(\.wordSync))
             Picker("Proveedor",selection:binding(\.provider)){
                 ForEach(LyricProvider.allCases){Text($0.label).tag($0)}
-            }.disabled(!model.lyricPrefs.wordSync)
-        }
+            }.disabled(!prefs.wordSync)
+        }.onReceive(model.$lyricPrefs.removeDuplicates()){prefs=$0}
     }
     private func binding<Value>(_ key:WritableKeyPath<LyricPreferences,Value>)->Binding<Value>{
-        Binding(get:{model.lyricPrefs[keyPath:key]},set:{value in var prefs=model.lyricPrefs;prefs[keyPath:key]=value;model.setLyricsPreferences(prefs)})
+        Binding(get:{prefs[keyPath:key]},set:{value in var prefs=model.lyricPrefs;prefs[keyPath:key]=value;model.setLyricsPreferences(prefs)})
     }
 }
