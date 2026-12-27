@@ -240,7 +240,7 @@ struct MainView: View,Equatable {
         case .library: libraryPage
         case .bookmarks: BookmarkPage(model:model)
         case .favorites: heading("Favoritas", "\(model.favorites.count) canciones"); collectionActions(model.favorites); TrackList(model: model, tracks: model.favorites)
-        case .downloads: heading("Descargadas", "\(model.downloaded.count) canciones disponibles sin internet"); DownloadQueuePanel(model:model); collectionActions(model.downloaded,showDownload:false); TrackList(model: model, tracks: model.downloaded)
+        case .downloads: DownloadsCenterView(model:model,rows:model.downloaded)
         case .storage: storagePage
         case .album(let key):
             let rows = model.album(key)
@@ -269,7 +269,7 @@ struct MainView: View,Equatable {
             if !highlights.shown.isEmpty{SectionTitle(title:highlights.title);TrackList(model:model,tracks:highlights.shown,playbackContext:rows)}
             if rows.count>5{Button("Mostrar más"){model.navigate(.artistTracks(key))}.buttonStyle(.bordered)}
             let albums=ArtistLibrary.split(rows,artist:key)
-            if !albums.own.isEmpty{SectionTitle(title:"Álbumes");artistAlbumCards(albums.own)}
+            ArtistDiscographyView(model:model,artist:model.artistName(key,rows:rows),local:albums.own,scope:model.globalCatalogScope)
             if !albums.appears.isEmpty{SectionTitle(title:"También aparece en");artistAlbumCards(albums.appears)}
         case .artistTracks(let key):
             let rows=model.artist(key)

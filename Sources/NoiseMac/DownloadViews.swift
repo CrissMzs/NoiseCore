@@ -41,43 +41,126 @@ struct DownloadStatusButton:View{
     }
 }
 @MainActor
+struct DownloadsCenterView:View{
+    let model:AppModel
+    let rows:[Track]
+    @State private var albumID:String?
+    @State private var playlistID:String?
+    private var saved:Set<String>{Set(rows.map(\.id))}
+    private var selected:[Track]{
+        if let albumID{return rows.filter{$0.albumKey==albumID}}
+        if let playlistID,let playlist=model.playlist(playlistID){let ids=saved;return model.items(playlist).filter{ids.contains($0.id)}}
+        return rows
+    }
+    var body:some View{
+        VStack(alignment:.leading,spacing:20){
+            VStack(alignment:.leading,spacing:5){
+                Text("Centro de descargas").font(.system(size:31,weight:.bold))
+                Text("\(rows.count) canciones disponibles sin internet").font(.callout).foregroundStyle(.secondary)
+            }
+            if model.account != nil{
+                HStack{
+                    Label("Descargas",systemImage:"arrow.down.circle").font(.headline)
+                    Button("Subidas"){model.navigate(.imports)}.buttonStyle(.bordered)
+                    Spacer()
+                    Button{model.settings=true}label:{Label("Ajustes",systemImage:"gearshape")}.buttonStyle(.bordered)
+                }
+                DownloadQueuePanel(model:model)
+            }
+            if albumID != nil || playlistID != nil{
+                Button{albumID=nil;playlistID=nil}label:{Label("Todas las descargas",systemImage:"chevron.left")}.buttonStyle(.plain)
+                SectionTitle(title:playlistID.flatMap{model.playlist($0)?.name} ?? selected.first?.albumLabel ?? "Descargas")
+            }else{
+                let ids=saved
+                let playlists=model.playlists.filter{$0.trackIDs.contains(where:{ids.contains($0)})}
+                if !playlists.isEmpty{
+                    SectionTitle(title:"Playlists descargadas")
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:14)],alignment:.leading,spacing:18){
+                        ForEach(playlists){playlist in
+                            let available=model.items(playlist).filter{ids.contains($0.id)}
+                            CoverCard(model:model,song:available.first,title:playlist.name,subtitle:"\(available.count) de \(playlist.trackIDs.count) guardadas",personalCover:playlist.cover,collection:available){
+                                playlistID=playlist.id;albumID=nil
+                            }
+                        }
+                    }
+                }
+                let albums=ArtistLibrary.groups(rows)
+                if !albums.isEmpty{
+                    SectionTitle(title:"Álbumes descargados")
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:14)],alignment:.leading,spacing:18){
+                        ForEach(albums){album in
+                            CoverCard(model:model,song:album.tracks.first,title:album.title,subtitle:"\(album.tracks.count) guardadas"){
+                                albumID=album.id;playlistID=nil
+                            }
+                        }
+                    }
+                }
+                SectionTitle(title:"Canciones descargadas")
+            }
+            HStack{
+                Button{if let first=selected.first{model.play(first,in:selected)}}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent).disabled(selected.isEmpty)
+                Button{let shuffled=selected.shuffled();if let first=shuffled.first{model.play(first,in:shuffled)}}label:{Label("Aleatorio",systemImage:"shuffle")}.buttonStyle(.bordered).disabled(selected.isEmpty)
+            }
+            TrackList(model:model,tracks:selected)
+        }
+    }
+}
+@MainActor
 struct DownloadQueuePanel:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var queue=DownloadQueue()
+    @State private var progress:[String:Double]=[:]
     @State private var expanded=true
+    private func metrics(_ title:String,_ count:Int,_ icon:String,_ color:Color)->some View{
+        VStack(alignment:.leading,spacing:7){
+            Label(title,systemImage:icon).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Text(String(count)).font(.title2.bold().monospacedDigit()).foregroundStyle(color)
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(12)
+            .background(.secondary.opacity(0.08),in:RoundedRectangle(cornerRadius:10))
+    }
     var body:some View{
         if model.account != nil{
             VStack(alignment:.leading,spacing:12){
                 HStack{
                     VStack(alignment:.leading,spacing:4){
                         Text("Descargas").font(.title3.bold())
-                        Text(model.downloadQueue.paused ? "Cola pausada":model.isOffline ? "Modo sin conexión":"\(model.downloadQueue.jobs.count) pendientes o en proceso")
+                        Text(queue.paused ? "Cola pausada":model.isOffline ? "Modo sin conexión":"\(queue.jobs.count) pendientes o en proceso")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Toggle("Sin conexión",isOn:Binding(get:{model.offlinePrefs.offlineOnly},set:{value in
                         var prefs=model.offlinePrefs;prefs.offlineOnly=value;model.setOfflinePreferences(prefs)
                     })).toggleStyle(.switch).controlSize(.small)
-                    Button(model.downloadQueue.paused ? "Reanudar":"Pausar"){
-                        model.pauseDownloads(!model.downloadQueue.paused)
-                    }.buttonStyle(.bordered).disabled(model.downloadQueue.jobs.isEmpty)
+                    Button(queue.paused ? "Reanudar":"Pausar"){
+                        model.pauseDownloads(!queue.paused)
+                    }.buttonStyle(.bordered).disabled(queue.jobs.isEmpty)
                 }
-                if !model.downloadQueue.jobs.isEmpty{
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:115),spacing:8)],spacing:8){
+                    metrics("Activas",queue.jobs.filter{$0.phase == .active}.count,"arrow.down.circle",model.color)
+                    metrics("Pendientes",queue.jobs.filter{$0.phase == .pending}.count,"clock",.primary)
+                    metrics("Fallidas",queue.jobs.filter{$0.phase == .failed}.count,"exclamationmark.triangle",.orange)
+                    metrics("Guardadas",model.downloadIDs.count,"checkmark.circle",.primary)
+                }
+                if queue.jobs.isEmpty{
+                    Label("Nada descargando",systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                }
+                if !queue.jobs.isEmpty{
                     DisclosureGroup("Cola de descargas",isExpanded:$expanded){
                         ScrollView{
                             LazyVStack(spacing:10){
-                                ForEach(model.downloadQueue.jobs){job in
+                                ForEach(queue.jobs){job in
                                     HStack(spacing:10){
                                         SongArt(model:model,track:job.track,radius:7).frame(width:40,height:40)
                                         VStack(alignment:.leading,spacing:5){
                                             Text(job.track.title).font(.callout.weight(.semibold)).lineLimit(1)
                                             switch job.phase{
                                             case .active:
-                                                if let value=model.downloadProgress[job.id]{
+                                                if let value=progress[job.id]{
                                                     ProgressView(value:value).tint(model.color)
                                                     Text("\(Int(value*100)) %").font(.caption2).foregroundStyle(.secondary)
                                                 }else{Text("Descargando…").font(.caption).foregroundStyle(.secondary)}
                                             case .pending:
-                                                Text(job.error == nil ? "En cola":"En cola · reintento pendiente").font(.caption).foregroundStyle(.secondary)
+                                                Text(queue.paused ? "En pausa":model.isOffline ? "Esperando conexión":job.error == nil ? "En cola":"En cola · reintento pendiente").font(.caption).foregroundStyle(.secondary)
                                             case .failed:
                                                 Text(job.error ?? "No se pudo descargar").font(.caption).foregroundStyle(.orange).lineLimit(2)
                                             }
@@ -92,6 +175,9 @@ struct DownloadQueuePanel:View{
                     }
                 }
             }.padding(15).background(.secondary.opacity(0.07),in:RoundedRectangle(cornerRadius:14))
+            .onAppear{queue=model.downloadQueue;progress=model.downloadProgress}
+            .onReceive(model.$downloadQueue.removeDuplicates().receive(on:RunLoop.main)){queue=$0}
+            .onReceive(model.$downloadProgress.removeDuplicates().throttle(for:.milliseconds(150),scheduler:RunLoop.main,latest:true)){progress=$0}
         }
     }
 }

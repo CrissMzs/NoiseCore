@@ -1,4 +1,4 @@
-# NøiseCore · 0.78.2
+# NøiseCore · 0.79.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,12 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.79.0 · macOS · Discografía y centro de descargas
+
+- Catálogo integrado de artistas por páginas de Spotify o Deezer, conservando las colecciones locales y distinguiendo álbumes, EP, sencillos y lanzamientos sin clasificar.
+- Centro de descargas con mosaicos, estado de cola y colecciones offline. Las listas de estas colecciones solo contienen canciones guardadas.
+- Diagnóstico de recepción de Telegram: distingue mensajes repetidos, archivos distintos y excedentes sin conciliar. El aviso persistente presenta las opciones de la última respuesta que requiere atención; los menús de pistas tienen estado neutro. Sin cambios en la automatización del bot. La transferencia Telegram con sesión real sigue sin validarse.
 
 ## 0.78.2 · Toolchain de macOS
 - El empaquetado requiere Xcode completo, selecciona automáticamente la instalación estándar si estaban activadas las Command Line Tools y ejecuta Swift mediante xcrun. Comprueba Xcode y SDK antes de instalar dependencias o compilar; evita los errores de macros SwiftUI causados por CLT.

@@ -136,6 +136,7 @@ public actor SpotifyCatalog {
         }
         var url = URLComponents(string:"https://api.spotify.com/v1/" + path)!
         var params = [URLQueryItem(name:"limit",value:path == "search" ? "10":"50"), URLQueryItem(name:"offset",value:String(max(index,0)))]
+        if context?.kind == .artist {params.append(.init(name:"include_groups",value:"album,single"))}
         if path == "search" {
             params.append(.init(name:"type",value:kind.rawValue))
             params.append(.init(name:"q",value:String(query.prefix(150))))

@@ -90,9 +90,9 @@ struct ActivityCloudButton: View {
         if importer.adding { rows.append(.init(id:"import-add",title:"Importación",detail:"Preparando archivos",symbol:"doc.badge.plus",phase:.running,route:.imports)) }
         if telegram.owner {
             if telegram.active || telegram.busy || !telegram.callbacks.isEmpty {
-                let needsReply = !telegram.callbacks.isEmpty
+                let needsReply = telegram.prompt.needsAttention
                 let phase: ActivityPhase = needsReply ? .attention : telegram.busy ? .running : model.isOffline ? .paused : .pending
-                let detail = needsReply ? "Solicitud de respuesta pendiente" : telegram.busy ? "Comunicación con Telegram" : "Esperando respuesta del servicio"
+                let detail = needsReply ? "Respuesta del usuario pendiente" : telegram.busy ? "Comunicación con Telegram" : telegram.prompt.trackMenu ? "Menú de pistas recibido" : "Esperando respuesta del servicio"
                 rows.append(.init(id:"telegram-current",title:"Telegram",detail:detail,symbol:"paperplane",phase:phase,progress:phase == .running ? telegram.progress : nil,route:.telegram))
             }
             let waiting = max(0,telegram.links.count-(telegram.active ? 1 : 0))
@@ -164,7 +164,7 @@ struct ActivityCloudButton: View {
         // Avoid allocating/sorting a full activity list for every player
         // tick. Only materialize rows while the popover is actually open.
         let rows = showing ? entries : []
-        let attention = telegram.owner && !telegram.callbacks.isEmpty
+        let attention = telegram.owner && telegram.prompt.needsAttention
         let count = showing ? rows.filter{$0.phase != .failed}.count : pendingCount
         let failed = showing ? rows.contains{$0.phase == .failed} : hasFailed
         Button { showing.toggle() } label: {
@@ -248,16 +248,24 @@ struct ActivityAttentionOverlay: View {
     let anchor: Anchor<CGRect>?
     var onNavigate: (() -> Void)? = nil
     var body: some View {
-        if telegram.owner && !telegram.callbacks.isEmpty, let anchor {
+        if telegram.owner && telegram.prompt.needsAttention, let anchor {
             GeometryReader { geometry in
                 let rect = geometry[anchor]
                 let width = min(280.0,max(0,geometry.size.width-16))
                 let x = min(max(8,rect.maxX-width),max(8,geometry.size.width-width-8))
                 VStack(alignment:.leading,spacing:8) {
-                    Label("Telegram requiere atención",systemImage:"exclamationmark.bubble.fill")
+                    Label("Respuesta de Telegram",systemImage:"bubble.left.and.bubble.right.fill")
                         .font(.callout.bold()).foregroundStyle(.orange)
-                    Text("\(telegram.callbacks.count) opciones pendientes. El aviso permanece hasta que se resuelva la solicitud.")
-                        .font(.caption).foregroundStyle(.primary).fixedSize(horizontal:false,vertical:true)
+                    Text("Opciones disponibles").font(.caption).foregroundStyle(.secondary)
+                    ScrollView{
+                        VStack(alignment:.leading,spacing:5){
+                            ForEach(telegram.prompt.options,id:\.self){label in
+                                Text(label).font(.callout).frame(maxWidth:.infinity,alignment:.leading)
+                                    .padding(6).background(.secondary.opacity(0.10),in:RoundedRectangle(cornerRadius:5))
+                            }
+                        }
+                    }.frame(maxHeight:120)
+                    Text("Responde desde la solicitud. Este aviso permanece mientras siga pendiente.").font(.caption).foregroundStyle(.secondary)
                     Button("Ver solicitud") {
                         onNavigate?()
                         model.closeExpandedPlayer()

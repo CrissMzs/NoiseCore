@@ -43,6 +43,7 @@ final class TelegramStoreCoordinator:ObservableObject {
     @Published private(set) var status=""
     @Published private(set) var audio:[TelegramAudio]=[]
     @Published private(set) var callbacks:[TelegramCallback]=[]
+    var prompt:TelegramPromptPresentation{.init(callbacks)}
     @Published private(set) var messages:[String]=[]
     @Published private(set) var links:[String]=[]
     @Published private(set) var active=false
@@ -431,8 +432,8 @@ final class TelegramStoreCoordinator:ObservableObject {
             if previous.evidenceSignature != outcome.signature{state.jobs[0].evidenceSignature=outcome.signature;state.jobs[0].evidenceAt=Date()}
             if state.jobs[0] != previous{save()}
             if !audio.isEmpty || outcome.missing>0 {
-                let expected=outcome.expected.map{"/"+String($0)} ?? ""
-                status="\(audio.count)\(expected) audios recibidos · \(state.staged.count) preparados"+(outcome.missing>0 ? " · \(outcome.missing) no encontrados":"")
+                let receipt=TelegramReceiptSummary(fileIDs:audio.map(\.fileID),expected:outcome.expected)
+                status=receipt.label+" · \(state.staged.count) preparados"+(outcome.missing>0 ? " · \(outcome.missing) no encontrados":"")
             }
             if !complete{status="Historial incompleto del bot. No se finalizará automáticamente."}
             else if job.link.contains("/album/"),!outcome.complete(playlist:false),let since=state.jobs[0].evidenceAt,Date().timeIntervalSince(since)>180,!audio.isEmpty{status+=" · Sin respuesta reciente. Comprueba los faltantes antes de finalizar."}

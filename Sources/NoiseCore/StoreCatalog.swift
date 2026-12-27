@@ -7,6 +7,8 @@ public struct StoreItem:Identifiable,Sendable,Hashable{
     public let id:String,kind:StoreKind,title:String,artist:String,album:String,albumID:String?
     public let duration:Double,cover:URL?,preview:URL?,explicit:Bool
     public let trackCount:Int?
+    public let releaseYear:Int?,releaseKind:ArtistReleaseKind
+    public let artistIDs:[String]
     public var remoteID:String{String(id.dropFirst())}
     public init?(_ raw:JSONValue,kind:StoreKind,context:StoreItem?=nil){
         func identifier(_ value:JSONValue)->String?{
@@ -25,6 +27,9 @@ public struct StoreItem:Identifiable,Sendable,Hashable{
         preview=kind == .track ? raw["preview"].string.flatMap(Self.publicMedia):nil
         explicit=raw["explicit_lyrics"].bool ?? false
         trackCount=raw["nb_tracks"].number.flatMap{$0.isFinite && (0...1_000_000).contains($0) ? Int($0):nil}
+        releaseYear=raw["release_date"].string.flatMap{Int($0.prefix(4))}
+        releaseKind=ArtistReleaseKind.classify(type:raw["record_type"].string,title:title,count:trackCount)
+        artistIDs=[raw["artist"]["id"]].compactMap(identifier)
     }
     public static func publicMedia(_ raw:String)->URL?{
         guard let c=URLComponents(string:raw),c.scheme?.lowercased()=="https",c.user==nil,c.password==nil,c.port==nil,
@@ -94,6 +99,9 @@ extension StoreItem {
         preview = nil
         let count = raw["total_tracks"].number ?? raw["items"]["total"].number ?? raw["tracks"]["total"].number
         trackCount = count.flatMap { (0...1_000_000).contains($0) ? Int($0) : nil }
+        releaseYear=raw["release_date"].string.flatMap{Int($0.prefix(4))}
+        releaseKind=ArtistReleaseKind.classify(type:raw["album_type"].string ?? raw["album_group"].string,title:title,count:trackCount,spotify:true)
+        artistIDs=(raw["artists"].array ?? []).compactMap{key($0["id"])}
     }
 }
 

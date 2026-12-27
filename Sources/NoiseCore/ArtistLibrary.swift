@@ -3,6 +3,76 @@ import Foundation
 public struct ArtistAlbumGroup:Identifiable,Sendable{
     public let id:String,title:String,year:Int,tracks:[Track]
 }
+/// Release classification mirrors the web catalog. Partial local albums are not
+/// inferred to be singles just because only one track is available.
+public enum ArtistReleaseKind:String,CaseIterable,Sendable {
+    case album,ep,single,unknown
+    public static func classify(type:String?,title:String,count:Int?,spotify:Bool=false)->Self{
+        let raw=(type ?? "").folded.trimmingCharacters(in:.whitespacesAndNewlines)
+        let name=title.folded.trimmingCharacters(in:.whitespacesAndNewlines)
+        let ep=name.range(of:"(^|[\\s(–—-])ep[)\\s]*$",options:.regularExpression) != nil
+        let single=name.range(of:"(^|[\\s(–—-])(single|sencillo)[)\\s]*$",options:.regularExpression) != nil
+        switch raw{
+        case "ep","extended play":return .ep
+        case "album","compilation":return .album
+        case "single":return ep || (spotify && (4...6).contains(count ?? 0)) ? .ep:.single
+        default:if ep{return .ep};if single{return .single}
+        }
+        if count==1{return .single}
+        if (count ?? 0)>=7{return .album}
+        return .unknown
+    }
+    public static func local(_ group:ArtistAlbumGroup)->Self{
+        for track in group.tracks{
+            let kind=classify(type:track.releaseType,title:group.title,count:track.releaseTrackCount,spotify:track.releaseTypeFromSpotify==true)
+            if kind != .unknown{return kind}
+        }
+        return classify(type:nil,title:group.title,count:group.tracks.count>=7 ? group.tracks.count:nil)
+    }
+}
+public struct ArtistReleaseCard:Identifiable,Sendable {
+    public let local:ArtistAlbumGroup?, remote:StoreItem?
+    public var id:String{local.map{"local:"+$0.id} ?? "remote:"+(remote?.id ?? "")}
+    public var title:String{remote?.title ?? local?.title ?? ""}
+    public var year:Int{remote?.releaseYear ?? local?.year ?? 0}
+    public var kind:ArtistReleaseKind{
+        if let remote,remote.releaseKind != .unknown{return remote.releaseKind}
+        return local.map(ArtistReleaseKind.local) ?? .unknown
+    }
+    public var completeLocal:Bool{
+        guard let local,let count=remote?.trackCount,count>0 else{return remote==nil && local != nil}
+        return local.tracks.count==count
+    }
+    /// Match only an unambiguous same-title, same-artist release. Keep local
+    /// editions and remote variants separate when their years conflict.
+    public static func merge(local:[ArtistAlbumGroup],remote:[StoreItem],artist:String)->[Self]{
+        var used=Set<String>(),seen=Set<String>()
+        let releases=remote.filter{$0.kind == .album && seen.insert($0.id).inserted}
+        let byTitle=Dictionary(grouping:releases,by:{identity($0.title)})
+        var cards=local.map{group -> Self in
+            let candidates=(byTitle[identity(group.title)] ?? []).filter{
+                !used.contains($0.id) && ($0.artist.isEmpty || identity($0.artist)==identity(artist)) &&
+                ($0.releaseYear==nil || group.year==0 || $0.releaseYear==group.year)
+            }
+            let match=candidates.count==1 ? candidates.first:nil
+            if let match{used.insert(match.id)}
+            return .init(local:group,remote:match)
+        }
+        cards += releases.filter{!used.contains($0.id)}.map{.init(local:nil,remote:$0)}
+        return cards.sorted{a,b in
+            if a.year != b.year{return a.year>b.year}
+            let order=a.title.localizedStandardCompare(b.title)
+            return order == .orderedSame ? a.id<b.id:order == .orderedAscending
+        }
+    }
+    public static func identity(_ text:String)->String{
+        text.precomposedStringWithCompatibilityMapping.folded
+            .replacingOccurrences(of:"[\\u200B-\\u200D\\uFEFF]",with:"",options:.regularExpression)
+            .replacingOccurrences(of:"[‘’]",with:"'",options:.regularExpression)
+            .replacingOccurrences(of:"[–—]",with:"-",options:.regularExpression)
+            .split(whereSeparator:{$0.isWhitespace}).joined(separator:" ")
+    }
+}
 public enum ArtistLibrary{
     public static func albumYear(_ rows:[Track])->Int{
         var counts:[Int:Int]=[:]

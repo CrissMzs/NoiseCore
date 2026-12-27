@@ -46,6 +46,9 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
     public var visible: Bool?
     public var localPath: String?
     public var audioMetadata:TrackAudioMetadata?
+    public var releaseType:String?
+    public var releaseTypeFromSpotify:Bool?
+    public var releaseTrackCount:Int?
 
     public init(id: String, title: String, artist: String, album: String? = nil, duration: Double, sources: [String: String] = [:], localPath: String? = nil) {
         self.id = id; self.title = title; self.artist = artist; self.album = album
@@ -67,7 +70,15 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
         tags=remote["tags"].array?.compactMap(\.string)
         year = Self.integer(remote["year"]); explicit_lyrics = remote["explicit_lyrics"].bool ?? remote["explicit_content_lyrics"].bool
         visible = remote["visible"].bool
+        mergeReleaseMetadata(remote)
         var meta=TrackAudioMetadata();meta.merge(remote);audioMetadata=meta
+    }
+    mutating func mergeReleaseMetadata(_ raw:JSONValue){
+        for row in [raw["musicMetadata"],raw]{
+            if let type=row["record_type"].string{releaseType=type;releaseTypeFromSpotify=false}
+            else if let type=row["album_type"].string ?? row["album_group"].string{releaseType=type;releaseTypeFromSpotify=true}
+            if let count=Self.integer(row["track_count"]) ?? Self.integer(row["total_tracks"]) ?? Self.integer(row["nb_tracks"]){releaseTrackCount=count}
+        }
     }
     private static func integer(_ value: JSONValue) -> Int? {
         guard let n = value.number, n.isFinite, n >= 0, n < Double(Int32.max) else { return nil }; return Int(n)
@@ -107,6 +118,7 @@ public struct CatalogAccumulator {
             if let m = metadata[track.id]?["metadata"] {
                 if let y = m["year"].number, y.isFinite, y >= 0, y < 10000 { track.year = Int(y) }
                 track.explicit_lyrics = m["explicit_lyrics"].bool ?? m["explicit_content_lyrics"].bool ?? track.explicit_lyrics
+                track.mergeReleaseMetadata(m)
                 var meta=track.audioMetadata ?? TrackAudioMetadata();meta.merge(m);track.audioMetadata=meta
             }
             if byID[track.id]?.quality != "128" || track.quality == "128" { byID[track.id] = track }

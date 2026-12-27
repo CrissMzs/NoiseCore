@@ -29,9 +29,20 @@ assert '.overlayPreferenceValue(ActivityCloudAnchor.self)' in main
 settings=(sources/'SettingsView.swift').read_text()
 assert 'ActivityCloudButton(' in settings and '.overlayPreferenceValue(ActivityCloudAnchor.self)' in settings
 activity=(sources/'ActivityCenter.swift').read_text()
-assert 'telegram.owner && !telegram.callbacks.isEmpty' in activity
+assert 'telegram.owner && telegram.prompt.needsAttention' in activity
+assert 'ForEach(telegram.prompt.options' in activity
 assert 'service.press(' not in activity and 'telegram.press(' not in activity
 print('Activity cloud: global placements and state-driven attention guard.')
+discography=(sources/'ArtistDiscographyView.swift').read_text()
+assert 'model.storeCollection(item,index:offset)' in discography
+assert 'offset+=page.advance' in discography
+assert all(label in discography for label in ['Álbumes','EP','Sencillos','Sin clasificar'])
+assert 'DownloadsCenterView(model:model,rows:model.downloaded)' in main
+assert 'ArtistDiscographyView(model:model' in main
+downloads=(sources/'DownloadViews.swift').read_text()
+assert 'LazyVGrid' in downloads and 'queue.jobs.filter' in downloads
+assert 'model.$downloadProgress.removeDuplicates().throttle' in downloads
+print('Artist catalog: paginated metadata; downloads: dashboard and offline collection mosaics.')
 audio=(sources/'AudioSettingsPanel.swift').read_text()
 assert '@ObservedObject var player' not in audio
 assert 'player.$audioPreferences.removeDuplicates()' in audio

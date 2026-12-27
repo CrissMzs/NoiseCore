@@ -62,3 +62,36 @@ public struct TelegramBatchEvidence:Sendable,Equatable {
         return (index,total)
     }
 }
+
+/// Presentation-only diagnostics: the number of messages is not evidence that
+/// those files are distinct tracks or belong to the active request.
+public struct TelegramReceiptSummary:Equatable,Sendable{
+    public let messages:Int,uniqueFiles:Int,expected:Int?
+    public var duplicateMessages:Int{max(0,messages-uniqueFiles)}
+    public var excessFiles:Int{expected.map{max(0,uniqueFiles-$0)} ?? 0}
+    public init(fileIDs:[Int32],expected:Int?){
+        messages=fileIDs.count;uniqueFiles=Set(fileIDs).count
+        self.expected=expected.flatMap{$0>0 ? $0:nil}
+    }
+    public var label:String{
+        var parts=["\(uniqueFiles) archivos distintos recibidos"]
+        if let expected{parts.append("\(expected) previstos")}
+        if duplicateMessages>0{parts.append("\(duplicateMessages) mensajes repetidos")}
+        if excessFiles>0{parts.append("\(excessFiles) adicionales sin conciliar")}
+        return parts.joined(separator:" · ")
+    }
+}
+
+/// Display the latest unresolved keyboard, not the sum of historical buttons.
+public struct TelegramPromptPresentation:Equatable,Sendable{
+    public let options:[String]
+    public let trackMenu:Bool
+    public var needsAttention:Bool{!options.isEmpty && !trackMenu}
+    public init(_ callbacks:[TelegramCallback]){
+        guard let latest=callbacks.map(\.message).max() else{options=[];trackMenu=false;return}
+        let labels=callbacks.filter{$0.message==latest}.map(\.label)
+        trackMenu=labels.contains(where:TelegramBatchEvidence.autoButton) || labels.contains(where:TelegramBatchEvidence.singleAlbumButton)
+        var seen=Set<String>()
+        options=labels.filter{seen.insert($0).inserted}
+    }
+}
