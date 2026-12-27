@@ -155,6 +155,11 @@ final class NativePlayer: ObservableObject {
     private var generation = UUID()
     private var wantsPlay = false
     private var started = false
+    private var recoveryTask:Task<Void,Never>?
+    private var recoveryAttempts=0
+    private var streamOpenedAt=Date.distantPast
+    private var lastProgressAt=Date.distantPast
+    private var lastProgressPosition=0.0
     private var remoteCommands: [(MPRemoteCommand, Any)] = []
     init() {
         player.volume = Float(volume)
@@ -163,6 +168,7 @@ final class NativePlayer: ObservableObject {
             Task { @MainActor in
                 guard let self,!self.usingPCM,self.player.currentItem != nil else { return }
                 if time.seconds.isFinite { self.position = max(0, time.seconds) }
+                if abs(self.position-self.lastProgressPosition)>0.45{self.lastProgressAt=Date();self.lastProgressPosition=self.position;self.recoveryAttempts=0}
                 if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
                 if self.playing,!self.seeking,let song=self.track{
                     self.onListenSample?(song,self.listenEntry,self.position,self.duration,1,self.currentLocal)
@@ -226,7 +232,10 @@ final class NativePlayer: ObservableObject {
         load(tracks[initial],offset:offset,play:play)
         onNeedRecommendations?()
     }
-    func load(_ song: Track, offset: Double = 0, play: Bool = true, preferPCM:Bool=true,continuation:Bool=false) {
+    func load(_ song: Track, offset: Double = 0, play: Bool = true, preferPCM:Bool=true,continuation:Bool=false,recovering:Bool=false) {
+        if !recovering{recoveryAttempts=0}
+        recoveryTask?.cancel();recoveryTask=nil
+        lastProgressAt=Date();lastProgressPosition=offset
         if play{onPlaybackIntent?()}
         onListenBoundary?(continuation ? .seek:.switchTrack)
         if !continuation{listenEntry=UUID()}
@@ -246,7 +255,7 @@ final class NativePlayer: ObservableObject {
                 if let local=localURL?(song){url=local}else{url=try await resolve(song)}
                 try Task.checkCancellation()
                 guard generation == epoch else { return }
-                currentLocal=url.isFileURL
+                currentLocal=url.isFileURL;streamOpenedAt=Date()
                 if preferPCM,url.isFileURL {
                     usingPCM=true;resolvedLocal=url
                     do {
@@ -274,6 +283,7 @@ final class NativePlayer: ObservableObject {
                             let d = item.duration.seconds
                             if d.isFinite && d > 0 { self.duration = d }
                         case .failed:
+                            if self.recoverStreamIfNeeded(force:true){return}
                             self.wantsPlay = false; self.loading = false; self.playing = false
                             self.error = item.error?.localizedDescription ?? "No se pudo reproducir el audio."
                             self.onListenBoundary?(.failure)
@@ -293,13 +303,43 @@ final class NativePlayer: ObservableObject {
                     guard generation == epoch else { return }
                     seeking=false
                 }
-                if wantsPlay { player.play() } else { loading = false }
+                if wantsPlay { player.play();scheduleRecoveryWatch() } else { loading = false }
                 publishNowPlaying()
             } catch is CancellationError {
                 // A previous request must never replace the newly selected item.
             } catch {
                 guard generation == epoch else { return }
+                if recoverStreamIfNeeded(force:true){return}
                 self.error = error.localizedDescription; loading = false; wantsPlay = false;onListenBoundary?(.failure)
+            }
+        }
+    }
+    @discardableResult private func recoverStreamIfNeeded(force:Bool=false)->Bool{
+        guard wantsPlay,!remoteDisplay,!shareSession,!usingPCM,!seeking,let song=track,recoveryAttempts<2 else{return false}
+        guard force || Date().timeIntervalSince(lastProgressAt)>10 else{return false}
+        recoveryAttempts+=1
+        let at=position,token=generation,attempt=recoveryAttempts
+        recoveryTask?.cancel()
+        recoveryTask=Task{[weak self] in
+            if attempt>1{do{try await Task.sleep(for:.seconds(2))}catch{return}}
+            guard let self,self.generation==token,self.wantsPlay,!Task.isCancelled else{return}
+            self.load(song,offset:at,play:true,continuation:true,recovering:true)
+        }
+        return true
+    }
+    private func scheduleRecoveryWatch(){
+        recoveryTask?.cancel()
+        let token=generation
+        recoveryTask=Task{[weak self] in
+            while !Task.isCancelled{
+                do{try await Task.sleep(for:.seconds(2))}catch{return}
+                guard let self,self.generation==token,self.wantsPlay,!self.usingPCM,!self.remoteDisplay,!self.shareSession else{return}
+                if self.seeking{self.lastProgressAt=Date();continue}
+                if self.duration>0,self.position>=self.duration-0.5{return}
+                if self.recoverStreamIfNeeded(){return}
+                if self.recoveryAttempts>=2,Date().timeIntervalSince(self.lastProgressAt)>15{
+                    self.loading=false;self.wantsPlay=false;self.playing=false;self.player.pause();self.error="No se pudo recuperar el audio. Pulsa reproducir para reintentar.";self.publishNowPlaying();return
+                }
             }
         }
     }
@@ -329,6 +369,7 @@ final class NativePlayer: ObservableObject {
         }
     }
     private func clearItem() {
+        recoveryTask?.cancel();recoveryTask=nil
         streamEffectTask?.cancel();streamEffectTask=nil;streamEffects=nil
         coverBlend=nil;usingPCM=false;pcm.stop();resolvedLocal=nil;audibleSegment=nil;seeking=false;currentLocal=false
         player.pause(); playing = false; itemObservation?.invalidate(); itemObservation = nil
@@ -353,15 +394,17 @@ final class NativePlayer: ObservableObject {
         if usingPCM,pcm.active {
             wantsPlay.toggle();pcm.setPlaying(wantsPlay);playing=pcm.playing;loading=false
         } else if wantsPlay {
-            wantsPlay = false; player.pause(); loading = false
+            wantsPlay = false; recoveryTask?.cancel();recoveryTask=nil; player.pause(); loading = false
         } else if flight != nil,player.currentItem==nil {
             wantsPlay=true;loading=true
         } else if player.currentItem == nil || player.currentItem?.status == .failed {
             load(track, offset: duration>0 && position>=duration-0.1 ? 0:position)
+        } else if !currentLocal,(localURL?(track) != nil || Date().timeIntervalSince(streamOpenedAt)>300){
+            load(track,offset:position,play:true,continuation:true)
         } else {
-            wantsPlay = true
+            wantsPlay = true;lastProgressAt=Date();lastProgressPosition=position;recoveryAttempts=0
             if duration > 0 && position >= duration - 0.1 { seek(0) }
-            player.play()
+            player.play();scheduleRecoveryWatch()
         }
         publishNowPlaying(); saveSnapshot(force: true)
     }

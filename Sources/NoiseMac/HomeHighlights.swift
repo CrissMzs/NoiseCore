@@ -9,7 +9,7 @@ struct MonthlyHighlight:View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View {
         Group {
-            if let month=current,month.available,month.seconds>0 {
+            if let month=current,month.available {
                 Button {
                     model.flushListening()
                     presented=WrappedSummary(rows:model.listening.rows)
@@ -28,10 +28,13 @@ struct MonthlyHighlight:View {
                 }.buttonStyle(.plain).transition(.opacity)
             }
         }
-        .task(id:ListeningDay.key(Date())+String(model.listening.rows.count)+(model.account?.id ?? "")) {
+        .task(id:(model.account?.id ?? "")) {
+          while !Task.isCancelled {
             let rows=model.listening.rows
             let summary=await Task.detached(priority:.utility) { WrappedSummary(rows:rows) }.value
             if !Task.isCancelled { withAnimation(reduceMotion ? nil : .easeOut(duration:0.2)) { current=summary } }
+          do{try await Task.sleep(for:.seconds(60))}catch{return}
+          }
         }
         .sheet(item:$presented) { month in
             WrappedStoryView(model:model,summary:month,close:{presented=nil},capsule:{presented=nil;model.openCapsule(month)})
@@ -88,5 +91,28 @@ struct StatusBanner:View {
                     }.transition(reduceMotion ? .identity : .move(edge:.bottom).combined(with:.opacity))
             }
         }.padding(.bottom,18).animation(reduceMotion ? nil : .easeOut(duration:0.22),value:model.notification)
+    }
+}
+
+@MainActor
+struct AnnualHighlight:View{
+    @ObservedObject var model:AppModel
+    @State private var shown:AnnualWrapped?
+    var body:some View{
+        TimelineView(.periodic(from:Date(),by:60)){clock in
+            let preview=model.annualPreview && model.annualPreviewOwner
+            if AnnualWindow.visible(clock.date,preview:preview){
+                let window=AnnualWindow(now:clock.date,forcePreview:preview)
+                Button{model.flushListening();shown=AnnualWrapped(rows:model.listening.rows,now:clock.date,preview:preview)}label:{
+                    HStack(spacing:22){
+                        ZStack{ForEach(0..<3){i in Circle().stroke(.white.opacity(0.3),lineWidth:1.5).frame(width:CGFloat(75+i*20))};Text(String(window.year)).font(.title.bold())}.frame(width:130,height:130)
+                        VStack(alignment:.leading,spacing:5){Text("NØISE / WRAPPED ANUAL").font(.caption.bold()).tracking(2);Text("Un año. Tu universo.").font(.largeTitle.bold());Text(window.preview ? "Vista previa":"Tu historia en música").font(.callout)}
+                        Spacer();Image(systemName:"arrow.right").font(.title2)
+                    }.padding(22).foregroundStyle(.white).background(LinearGradient(colors:[.indigo,.purple.opacity(0.8),.black],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:20))
+                }.buttonStyle(.plain)
+            }
+        }.sheet(item:$shown){annual in
+            AnnualStoryDeck(summary:annual,artwork:{id in SongArt(model:model,track:model.track(id))},close:{shown=nil},capsule:{shown=nil;model.openCapsule(annual.recap)}).frame(width:540,height:700)
+        }
     }
 }

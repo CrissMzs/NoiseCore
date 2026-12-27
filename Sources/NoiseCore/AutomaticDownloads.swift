@@ -9,7 +9,7 @@ public struct AutomaticDownloads:Codable,Equatable,Sendable{
     public init(){}
     public var enabled:Bool{all || !rules.isEmpty}
     public static func validRule(_ rule:String)->Bool{
-        rule=="favorites" || (rule.hasPrefix("album:") && rule.count>6) || (rule.hasPrefix("artist:") && rule.count>7)
+        rule=="favorites" || (rule.hasPrefix("playlist:") && rule.count>9) || (rule.hasPrefix("album:") && rule.count>6) || (rule.hasPrefix("artist:") && rule.count>7)
     }
     public mutating func setRule(_ rule:String,enabled:Bool){
         guard Self.validRule(rule) else{return}

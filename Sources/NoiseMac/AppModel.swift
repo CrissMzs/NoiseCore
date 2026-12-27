@@ -248,6 +248,8 @@ final class AppModel: ObservableObject {
     private var momentsTask:Task<Void,Never>?
     private var momentLastSync=Date.distantPast
     @Published private(set) var capsule:WrappedSummary?
+    @Published var annualPreview=false
+    var annualPreviewOwner:Bool{account?.id.lowercased()==config?.ownerId && account != nil && approvals?.admin==true}
     @Published private(set) var selections:[String:SearchSelection]=[:]
     @Published private(set) var selectionBusy=Set<String>()
     @Published private(set) var selectionSaving=Set<String>()
@@ -1345,6 +1347,7 @@ final class AppModel: ObservableObject {
         guard !eligible.isEmpty else{return}
         var stats=listening,localSessions=sessions,history=moments
         for delta in eligible{stats.record(delta,allowLocal:localOnly);localSessions.record(delta,allowLocal:localOnly);history.record(delta,allowLocal:localOnly)}
+        stats.retainCurrentCycles()
         do{
             try store.write(stats,name:"listening");listening=stats
             try store.write(localSessions,name:"sessions");sessions=localSessions
@@ -1371,6 +1374,7 @@ final class AppModel: ObservableObject {
                     var updated=listening
                     if let snapshot=answer.snapshot{updated.integrate(snapshot:snapshot,version:answer.version)}
                     else{updated.acknowledge(sent:sent,version:answer.version)}
+                    updated.retainCurrentCycles()
                     try currentStore.write(updated,name:"listening");listening=updated
                     if listening.dirty.isEmpty || (answer.snapshot==nil && sent.count<250){break}
                 }
@@ -2103,8 +2107,8 @@ final class AppModel: ObservableObject {
         }
         pumpDownloads()
     }
-    var automaticEnabled:Bool{automaticDownloads.enabled || library.playlists.contains{$0.automaticDownload}}
-    var automaticWanted:[Track]{automaticDownloads.wanted(catalog:catalog,favorites:Set(library.favorites),playlistTracks:Set(library.playlists.filter(\.automaticDownload).flatMap(\.trackIDs)))}
+    var automaticEnabled:Bool{automaticDownloads.enabled}
+    var automaticWanted:[Track]{automaticDownloads.wanted(catalog:catalog,favorites:Set(library.favorites),playlistTracks:Set(library.playlists.filter{automaticDownloads.rules.contains("playlist:"+$0.id)}.flatMap(\.trackIDs)))}
     var automaticStatus:String{
         let rows=automaticWanted,total=rows.count,done=rows.filter{downloadIDs.contains($0.id)}.count
         if downloadQueue.jobs.contains(where:{$0.automatic==true && $0.phase == .failed}){return "En pausa por un error. Reintenta en Descargas."}
@@ -2125,6 +2129,10 @@ final class AppModel: ObservableObject {
         var state=automaticDownloads;let enabled = !state.rules.contains(rule);state.setRule(rule,enabled:enabled)
         guard saveAutomatic(state)else{return}
         if enabled{retryFailedAutomatic()};pumpDownloads()
+    }
+    func setPlaylistAutomatic(_ id:String,enabled:Bool){
+        var state=automaticDownloads;state.setRule("playlist:"+id,enabled:enabled)
+        guard saveAutomatic(state)else{return};if enabled{retryFailedAutomatic()};pumpDownloads()
     }
     private func retryFailedAutomatic(){
         var q=downloadQueue

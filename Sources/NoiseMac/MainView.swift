@@ -298,7 +298,7 @@ struct MainView: View {
                     Spacer()
                 }
                 if model.account != nil{
-                    Toggle(isOn:Binding(get:{model.playlist(id)?.automaticDownload ?? false},set:{model.edit(LibraryOperation(.playlistAutomatic,target:id,flag:$0))})){
+                    Toggle(isOn:Binding(get:{model.automaticDownloads.rules.contains("playlist:"+id)},set:{model.setPlaylistAutomatic(id,enabled:$0)})){
                         VStack(alignment:.leading,spacing:4){
                             Text("Descarga automática").font(.headline)
                             Text("Guarda nuevas canciones al agregarlas.").font(.caption).foregroundStyle(colors.muted)
@@ -343,6 +343,8 @@ struct MainView: View {
     @ViewBuilder private var home: some View {
         heading("Inicio")
         ReleaseStrip()
+        AnnualHighlight(model:model)
+        MonthlyHighlight(model:model)
         if model.tracks.isEmpty {
             VStack(spacing: 11) {
                 NoiseMark().frame(width: 76, height: 67).foregroundStyle(colors.accent)
@@ -370,7 +372,6 @@ struct MainView: View {
     @ViewBuilder private func homeModule(_ module:String) -> some View {
         switch module {
         case "recommendations":
-            MonthlyHighlight(model:model)
             HomeHero(model:model,player:model.player,colors:colors,activity:model.friendActivity)
         case "moments":
             MomentsLaunchCard(model:model,player:model.player)

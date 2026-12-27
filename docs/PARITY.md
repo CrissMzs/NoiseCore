@@ -137,3 +137,7 @@ para las áreas pendientes, requisitos de firma y pruebas de dispositivo.
 ### iOS 0.2.0
 
 Integración móvil de estadísticas, Flow, DJ, ADN, Moments, Connections/Universe, Sessions, Wrapped, Amigos/Chat/Blend, búsqueda Deezer/Spotify, Data, ondas de letras, modo carro, portadas animadas y DSP nativo de diez bandas. Crossfade y editor básico de mezclas. Ver README del target por limitaciones y validaciones pendientes; no se declara paridad visual ni funcional completa.
+
+### macOS 0.74.0
+
+Actualización respecto a PWA 4.3.3: Wrapped anual con 20 páginas, ventana de publicación y prueba administrativa de 2026, conservación de ciclos locales, Capsule mensual/anual hasta 50 canciones y entrada mensual independiente de recomendaciones; reglas locales de descarga de playlists, recuperación de AVPlayer con reintentos acotados y renovación en reanudación. Falta verificar compilación, comparación visual y comportamiento en hardware.

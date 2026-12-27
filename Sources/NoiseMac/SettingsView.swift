@@ -56,7 +56,7 @@ struct SettingsView: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(tab==entry.0 ? .isSelected:[])
                 }
                 Spacer()
-                Text("NøiseCore · 0.73.1").font(.caption).foregroundStyle(colors.muted).padding(10)
+                Text("NøiseCore · 0.74.0").font(.caption).foregroundStyle(colors.muted).padding(10)
             }.padding(14).frame(width:200).background(colors.panel)
             Rectangle().fill(colors.line).frame(width:1)
             VStack(alignment:.leading,spacing:0){
@@ -125,6 +125,7 @@ struct SettingsView: View {
             .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(colors.line,lineWidth:1))
     }
     private var generalTab:some View{
+        VStack(alignment:.leading,spacing:16){
         settingsCard{
             Label("Inicio y ventana",systemImage:"macwindow").font(.headline)
             Toggle("Abrir al iniciar",isOn:Binding(get:{loginStatus == .enabled || loginStatus == .requiresApproval},set:{enabled in
@@ -140,6 +141,8 @@ struct SettingsView: View {
             }else if loginStatus == .notFound{
                 Text("Instala la aplicación en Aplicaciones para activar el inicio automático.").font(.caption).foregroundStyle(colors.muted)
             }
+        }
+        if model.annualPreviewOwner && AnnualWindow.previewAllowed(){settingsCard{Label("Pruebas",systemImage:"testtube.2").font(.headline);Toggle("Mostrar Wrapped anual",isOn:$model.annualPreview)}}
         }
     }
     private var accountTab: some View {
@@ -256,7 +259,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.73.1 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.74.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             ReleaseStrip(permanent:true)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

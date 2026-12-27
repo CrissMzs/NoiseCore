@@ -29,16 +29,16 @@ public struct WrappedSummary:Sendable,Identifiable{
         guard let date=c.date(from:DateComponents(year:n[0],month:n[1],day:n[2])),ListeningDay.key(date,calendar:c)==day else{return nil}
         return Int(floor(date.timeIntervalSince1970/86400))
     }
-    public init(rows:[ListeningStat],now:Date=Date(),calendar:Calendar = .current){
-        through=ListeningDay.key(now,calendar:calendar);monthKey=String(through.prefix(7))
+    public init(rows:[ListeningStat],now:Date=Date(),calendar:Calendar = .current,annual:AnnualWindow?=nil){
+        through=annual?.through ?? ListeningDay.key(now,calendar:calendar);monthKey=annual?.id ?? String(through.prefix(7))
         let month=calendar.component(.month,from:now),year=calendar.component(.year,from:now)
         let labels=["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"]
         let abbreviations=["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"]
-        monthLabel=labels[max(0,min(11,month-1))]
-        capsuleName="Nøise Capsule "+abbreviations[max(0,min(11,month-1))]+". "+String(year)
-        available=calendar.component(.day,from:now)>=(calendar.range(of:.day,in:.month,for:now)?.count ?? 31)-6
-        let key=monthKey,end=through
-        let validDays=Set(Set(rows.map(\.day)).filter{$0.hasPrefix(key+"-") && $0<=end && Self.daysSinceEpoch($0) != nil})
+        monthLabel=annual.map{String($0.year)} ?? labels[max(0,min(11,month-1))]
+        capsuleName=annual.map{"Nøise Capsule "+String($0.year)+($0.preview ? " · Vista previa":"")} ?? ("Nøise Capsule "+abbreviations[max(0,min(11,month-1))]+". "+String(year))
+        available=annual != nil || calendar.component(.day,from:now)>=(calendar.range(of:.day,in:.month,for:now)?.count ?? 31)-7
+        let start=annual?.start ?? monthKey+"-01",end=through
+        let validDays=Set(Set(rows.map(\.day)).filter{$0>=start && $0<=end && Self.daysSinceEpoch($0) != nil})
         let selected=rows.filter{validDays.contains($0.day) && $0.seconds.isFinite && $0.seconds>0}
         var songs:[String:Rank]=[:],artists:[String:Rank]=[:],genres:[String:Rank]=[:]
         var songDays:[String:Set<String>]=[:],days:[String:Double]=[:],daySongs:[String:[String:Rank]]=[:],artistPeak:[String:Double]=[:]
@@ -78,7 +78,7 @@ public struct WrappedSummary:Sendable,Identifiable{
             }
         }
         artistCount=artists.count;songCount=songs.count
-        capsule=Array(sorted(Array(songs.values)).prefix(25))
+        capsule=Array(sorted(Array(songs.values),playFirst:true).prefix(50))
         topSongs=Array(sorted(Array(songs.values),playFirst:true).prefix(5))
         topArtists=Array(sorted(Array(artists.values)).prefix(5));topGenres=Array(sorted(Array(genres.values)).prefix(5))
         obsession=songs.values.sorted{a,b in

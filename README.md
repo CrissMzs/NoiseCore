@@ -1,4 +1,4 @@
-# NøiseCore · 0.73.1
+# NøiseCore · 0.74.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,11 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.74.0
+
+- Wrapped anual con calendario de México, entrada independiente y veinte historias; Capsule de 50 pistas.
+- Descarga automática de playlists por dispositivo. Recuperación acotada de reproducción estancada.
 
 ## Novedades 0.73.1
 

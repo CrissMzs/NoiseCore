@@ -178,7 +178,7 @@ public struct LibrarySnapshot: Codable, Equatable, Sendable {
                     fields["auto"] = .bool(false)
                 }
                 if operation.action == .createCapsule {
-                    var seen=Set<String>();fields["tracks"] = .array((operation.trackIDs ?? []).filter{seen.insert($0).inserted}.prefix(25).map(JSONValue.string))
+                    var seen=Set<String>();fields["tracks"] = .array((operation.trackIDs ?? []).filter{seen.insert($0).inserted}.prefix(50).map(JSONValue.string))
                     fields["description"] = .string("Tu música. Tu momento.")
                     fields["auto"] = .bool(false)
                 }
