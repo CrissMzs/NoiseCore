@@ -413,6 +413,8 @@ final class AppModel: ObservableObject {
     private let imageMemory = NSCache<NSString, NSImage>()
     private var imageJobs: [String: Task<Data?, Never>] = [:]
     private var generation = UUID()
+    @Published private(set) var librarySyncWorking=false
+    @Published var spotifyImportActivity: (id:UUID,detail:String)?
     private var syncTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var lyricsTask: Task<Void, Never>?
@@ -427,7 +429,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var karaokeSourceRevision=UUID()
     private var karaokeSourceIDs=Set<String>()
     private var karaokeSourceTask:Task<Void,Never>?
-    private var karaokeSourceID:String?
+    @Published private(set) var karaokeSourceID:String?
     private var karaokeSourceEpoch=UUID()
     private var autoSync: Task<Void, Never>?
     private var history: [Route] = []
@@ -738,7 +740,7 @@ final class AppModel: ObservableObject {
         approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil;bookmarkTrack=nil;linked=[];linkedBusy=false;linkedAt = .distantPast
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false;spotify=nil;spotifyID="";provider = .automatic
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
-        loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
+        loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;librarySyncWorking=false;spotifyImportActivity=nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
         coverColors=[];playlistCoverBusy=[];imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
         tracks=[];stagedIDs=[];byID=[:];downloadManifest = [];manifestByID=[:]
@@ -1316,9 +1318,10 @@ final class AppModel: ObservableObject {
     func sync() {
         guard account != nil, !isOffline, let client, syncTask == nil else { return }
         let epoch = generation, currentStore = store
+        librarySyncWorking=true
         syncTask = Task { [weak self] in
             guard let self else { return }
-            defer { if generation == epoch { syncTask = nil; if Task.isCancelled && !isOffline { sync() } } }
+            defer { if generation == epoch { syncTask = nil; librarySyncWorking=false; if Task.isCancelled && !isOffline { sync() } } }
             do {
                 repeat {
                     guard generation == epoch, !Task.isCancelled, !isOffline else { return }

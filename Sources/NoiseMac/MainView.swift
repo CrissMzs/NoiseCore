@@ -83,6 +83,9 @@ struct MainView: View {
             }
         }
         .overlay(alignment:.topTrailing){PreviewToast(preview:model.preview).padding(.top,88).padding(.trailing,18)}
+        .overlayPreferenceValue(ActivityCloudAnchor.self){anchor in
+            if !model.settings { ActivityAttentionOverlay(model:model,telegram:model.telegram,anchor:anchor) }
+        }
         .animation(reduceMotion ? nil:.easeInOut(duration:0.20),value:model.expandedPlayer)
         .onReceive(model.player.$track.map{$0?.id}.removeDuplicates()){id in
             paletteTrack=id

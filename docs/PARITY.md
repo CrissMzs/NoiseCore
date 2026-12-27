@@ -175,3 +175,9 @@ certificación de equivalencia gráfica. iOS no cambia.
 ### macOS 0.75.1
 
 Bloqueo de sesión Telegram que no coincida con la identidad previamente vinculada y desvinculación local explícita; comprobación de duración y formato de instrumentales locales antes de aplicarlos.
+
+
+### 0.76.0 · macOS · Centro de actividad
+- Nube fija global junto al transporte, también en reproductor expandido y Ajustes. Observa las colas y coordinadores existentes, muestra estados de espera/pausa/error, progreso real cuando se conoce y actividad indeterminada cuando no.
+- Aviso de atención a Telegram anclado a la nube; el estado de callbacks del coordinador determina su visibilidad, sin cierre por navegación. Acceso a la pantalla existente, sin duplicar acciones del bot. No cambia los servicios ni iOS.
+- Pendiente comprobar interacción y posicionamiento del aviso en una ventana real de macOS, incluidos cambios de pantalla y conexión.

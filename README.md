@@ -1,4 +1,4 @@
-# NøiseCore · 0.75.1
+# NøiseCore · 0.76.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,10 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.76.0 · Centro de actividad macOS
+
+- Nube fija en el transporte, reproductor expandido y Ajustes: estados reales de descargas locales, importaciones, sincronización, Nøise K y otros trabajos. Aviso persistente de solicitudes pendientes de Telegram, sin modificar el flujo de su servicio.
 
 ## Primer hito
 

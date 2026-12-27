@@ -42,6 +42,7 @@ final class ImportGenreCoordinator:ObservableObject{
             defer{if epoch==key{active=false;task=nil}}
             while epoch==key,!Task.isCancelled,!model.isOffline,!model.catalogMutation{
                 guard let index=jobs.firstIndex(where:{$0.failedAttempts<4 && ($0.retryAt ?? .distantPast)<=Date()})else{
+                    active=false
                     if let next=jobs.filter({$0.failedAttempts<4}).compactMap(\.retryAt).min(){
                         do{try await Task.sleep(for:.seconds(max(1,next.timeIntervalSinceNow)))}catch{return}
                         continue

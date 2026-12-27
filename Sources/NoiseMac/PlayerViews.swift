@@ -118,6 +118,7 @@ struct DesktopPlayerBar: View {
                     .fixedSize(horizontal:true,vertical:false)
                 Spacer(minLength:2)
                 HStack(spacing:0){
+                    ActivityCloudButton(model:model,color:colors.muted,anchorActive:!model.expandedPlayer)
                     IconButton(symbol:"quote.bubble",label:model.lyricsSidebar ? "Ocultar letras":"Mostrar letras",color:model.lyricsSidebar ? colors.accent:colors.muted){model.lyricsSidebar.toggle()}
                     IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted){model.navigate(.queue)}
                     if let song=player.track{
@@ -213,6 +214,7 @@ struct FullPlayer: View {
                         }
                     }else if model.share.active{Text(model.share.party == nil ? "Nøise Share":"Nøise Party").font(.headline)}else{ExpandedSessionTitle(model:model,player:player,accent:colors.accent)}
                     Spacer()
+                    ActivityCloudButton(model:model,color:.white)
                     if model.account != nil{ShareControlButton(model:model,share:model.share,color:.white)}
                     IconButton(symbol:"car",label:carMode ? "Salir de modo carro":"Modo carro",color:carMode ? colors.accent:.white,size:19){carMode.toggle();if carMode{showLyrics=true}}
                     IconButton(symbol:"quote.bubble",label:showLyrics ? "Ocultar letras":"Mostrar letras",color:showLyrics ? colors.accent:.white.opacity(0.65),size:19){

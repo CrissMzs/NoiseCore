@@ -13,7 +13,7 @@ final class KaraokeCoordinator:ObservableObject {
     @Published var voice = 0.0
     @Published private(set) var queue = KaraokeQueue()
     @Published private(set) var completed = 0
-    private var processing:String?
+    @Published private(set) var processing:String?
     private var disk:OfflineStore?
     var resolve:((String)->URL?)?
     var requestSource:((String)->Bool)?

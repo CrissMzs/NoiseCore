@@ -187,8 +187,13 @@ struct SpotifyImport: View {
         message = "Consultando Spotify…"
         guard resume?.playlist == nil || item != nil else { message = "Playlist no válida"; return }
         let tracks = model.catalog
+        let activityID=UUID()
+        model.spotifyImportActivity=(activityID,"Consultando Spotify")
         task = Task {
-            defer { if !Task.isCancelled { task = nil } }
+            defer {
+                if model.spotifyImportActivity?.id == activityID { model.spotifyImportActivity=nil }
+                if !Task.isCancelled { task = nil }
+            }
             do {
                 let index = await Task.detached(priority:.utility) { StoreMatchIndex(catalog:tracks) }.value
                 var offset = resume?.offset ?? 0, found = resume?.found ?? [], lists = [StoreItem]()
@@ -217,6 +222,7 @@ struct SpotifyImport: View {
                         checkpoint = saved
                     }
                     message = "\(offset) revisadas"
+                    if model.spotifyImportActivity?.id == activityID { model.spotifyImportActivity=(activityID,message) }
                     if !page.hasNext { break }
                 }
                 if library { choices = lists; message = "\(lists.count) playlists" }

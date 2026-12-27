@@ -56,7 +56,7 @@ struct SettingsView: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(tab==entry.0 ? .isSelected:[])
                 }
                 Spacer()
-                Text("NøiseCore · 0.74.0").font(.caption).foregroundStyle(colors.muted).padding(10)
+                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.76.0")).font(.caption).foregroundStyle(colors.muted).padding(10)
             }.padding(14).frame(width:200).background(colors.panel)
             Rectangle().fill(colors.line).frame(width:1)
             VStack(alignment:.leading,spacing:0){
@@ -66,6 +66,7 @@ struct SettingsView: View {
                         Text(tabSubtitle).font(.callout).foregroundStyle(colors.muted)
                     }
                     Spacer()
+                    ActivityCloudButton(model:model,color:colors.muted,onNavigate:{dismiss()})
                     IconButton(symbol:"xmark.circle.fill",label:"Cerrar",color:colors.muted){dismiss()}
                 }.padding(22)
                 Rectangle().fill(colors.line).frame(height:1)
@@ -99,6 +100,9 @@ struct SettingsView: View {
                 }.padding(15)
             }.background(colors.background)
         }.frame(width:760,height:570).foregroundStyle(colors.text).tint(colors.accent)
+        .overlayPreferenceValue(ActivityCloudAnchor.self){anchor in
+            ActivityAttentionOverlay(model:model,telegram:model.telegram,anchor:anchor,onNavigate:{dismiss()})
+        }
         .onAppear { populate();loginStatus=SMAppService.mainApp.status }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in loginStatus=SMAppService.mainApp.status}
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
