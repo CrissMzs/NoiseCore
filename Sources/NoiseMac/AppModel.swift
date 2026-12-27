@@ -240,9 +240,26 @@ final class AppModel: ObservableObject {
         preview.stop(resume:false);cancelStage();cancelRecommendations();cancelDJWork()
         if dj.active{dj.active=false;persistDJ()};player.leaveSpecialModesForShare()
     }
-    @Published private(set) var catalog: [Track] = []
+    @Published private(set) var catalog: [Track] = [] {didSet{automaticWantedCache=nil}}
     @Published private(set) var local: [Track] = []
-    @Published private(set) var journal = LibraryJournal()
+    @Published private(set) var journal = LibraryJournal(){
+        didSet{
+            let snapshot=journal.view
+            libraryView=snapshot
+            favoriteIDs=Set(snapshot.favorites)
+            orderedPlaylists=snapshot.playlists.enumerated().sorted { a,b in
+                if a.element.pinned != b.element.pinned { return a.element.pinned }
+                let x=a.element.pinned ? (a.element.raw["libraryOrder"]["pinAt"].number ?? 0):a.element.lastPlayed
+                let y=b.element.pinned ? (b.element.raw["libraryOrder"]["pinAt"].number ?? 0):b.element.lastPlayed
+                return x != y ? x>y:a.offset<b.offset
+            }.map(\.element)
+            automaticWantedCache=nil
+        }
+    }
+    private var libraryView=LibrarySnapshot()
+    private var favoriteIDs=Set<String>()
+    private var orderedPlaylists:[Playlist]=[]
+    private var automaticWantedCache:[Track]?
     @Published private(set) var listening=ListeningJournal()
     @Published private(set) var moments=MomentJournal()
     private var momentsTask:Task<Void,Never>?
@@ -283,8 +300,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var account: Member?
     @Published private(set) var config: Deployment?
     @Published private(set) var downloadIDs = Set<String>()
-    @Published private(set) var downloadQueue=DownloadQueue()
-    @Published private(set) var automaticDownloads=AutomaticDownloads()
+    @Published private(set) var downloadQueue=DownloadQueue(){
+        didSet{downloadJobsByID=Dictionary(downloadQueue.jobs.map{($0.id,$0)},uniquingKeysWith:{_,new in new})}
+    }
+    private var downloadJobsByID:[String:DownloadJob]=[:]
+    @Published private(set) var automaticDownloads=AutomaticDownloads(){didSet{automaticWantedCache=nil}}
     @Published private(set) var downloadProgress:[String:Double]=[:]
     @Published private(set) var offlinePrefs=OfflinePreferences()
     private let networkMonitor=NWPathMonitor()
@@ -408,6 +428,22 @@ final class AppModel: ObservableObject {
     private var client: CloudClient?
     private(set) var store: OfflineStore
     private var byID: [String: Track] = [:]
+    private var albumCache:[String:[Track]]=[:]
+    private var artistCache:[String:[Track]]=[:]
+    // Only immutable snapshots cross to this queue. One writer preserves
+    // order between listening ticks, sync acknowledgements and playback saves.
+    private let stateWriteQueue=DispatchQueue(label:"noise.state-writer",qos:.utility)
+    private func enqueueState<T:Encodable & Sendable>(_ value:T,name:String,store:OfflineStore?=nil){
+        let destination=store ?? self.store,epoch=generation
+        stateWriteQueue.async{[weak self] in
+            do{try destination.write(value,name:name)}
+            catch{Task{@MainActor in
+                guard let self,self.generation==epoch else{return}
+                self.notification="No se pudieron guardar los datos locales."
+            }}
+        }
+    }
+    func finishPendingStateWrites(){stateWriteQueue.sync{}}
     private var downloadManifest: [Track] = []
     private var manifestByID:[String:Track]=[:]
     private let imageMemory = NSCache<NSString, NSImage>()
@@ -509,7 +545,7 @@ final class AppModel: ObservableObject {
         }
         player.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
-            try? self.store.write(snapshot, name: "playback")
+            self.enqueueState(snapshot,name:"playback")
             self.prepareNextAudio()
         }
     }
@@ -617,7 +653,7 @@ final class AppModel: ObservableObject {
         let dark=theme == .dark || theme == .oled || (theme == .system && NSApp.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua)
         return Color(hex:appearance(dark:dark)?.accent ?? (dark ? 0xb5a3ff:0x7761cc))
     }
-    var library: LibrarySnapshot { journal.view }
+    var library: LibrarySnapshot { libraryView }
     private(set) var tracks: [Track] = []
     private(set) var stagedIDs = Set<String>()
     func availableLocally(_ id:String) -> Bool { downloadIDs.contains(id) || stagedIDs.contains(id) || karaokeSourceIDs.contains(id) }
@@ -628,14 +664,7 @@ final class AppModel: ObservableObject {
         graphCacheOffline=nil;discoveryRevision=UUID()
     }
     var favorites: [Track] { library.favorites.compactMap { byID[$0] } }
-    var playlists: [Playlist] {
-        library.playlists.enumerated().sorted { a,b in
-            if a.element.pinned != b.element.pinned { return a.element.pinned }
-            let x = a.element.pinned ? (a.element.raw["libraryOrder"]["pinAt"].number ?? 0) : a.element.lastPlayed
-            let y = b.element.pinned ? (b.element.raw["libraryOrder"]["pinAt"].number ?? 0) : b.element.lastPlayed
-            return x != y ? x > y : a.offset < b.offset
-        }.map(\.element)
-    }
+    var playlists: [Playlist] { orderedPlaylists }
     var downloaded: [Track] { tracks.filter { downloadIDs.contains($0.id) } }
     var recents: [Track] { recentIDs.compactMap { byID[$0] } }
     var canBack: Bool { !history.isEmpty }
@@ -643,13 +672,23 @@ final class AppModel: ObservableObject {
     func playlist(_ id: String) -> Playlist? { library.playlists.first { $0.id == id } }
     func items(_ playlist: Playlist) -> [Track] { playlist.trackIDs.compactMap { byID[$0] } }
     func album(_ key: String) -> [Track] {
-        tracks.filter { $0.albumKey == key }.sorted {
+        if let cached=albumCache[key]{return cached}
+        let result=tracks.filter { $0.albumKey == key }.sorted {
             if ($0.discNumber ?? 1) != ($1.discNumber ?? 1) { return ($0.discNumber ?? 1) < ($1.discNumber ?? 1) }
             if ($0.trackNumber ?? 0) != ($1.trackNumber ?? 0) { return ($0.trackNumber ?? 0) < ($1.trackNumber ?? 0) }
             return $0.title.localizedStandardCompare($1.title) == .orderedAscending
         }
+        if albumCache.count>=128{albumCache.removeAll(keepingCapacity:true)}
+        albumCache[key]=result
+        return result
     }
-    func artist(_ key: String) -> [Track] { tracks.filter { ([$0.artist] + ($0.artists ?? [])).contains { $0.folded == key } } }
+    func artist(_ key: String) -> [Track] {
+        if let cached=artistCache[key]{return cached}
+        let result=tracks.filter{([$0.artist]+($0.artists ?? [])).contains{$0.folded==key}}
+        if artistCache.count>=64{artistCache.removeAll(keepingCapacity:true)}
+        artistCache[key]=result
+        return result
+    }
     // Explicit desktop transport action only. Never invoke from play/restore,
     // navigation, artwork, track changes, or lyrics.
     func openExpandedPlayer() {
@@ -729,7 +768,7 @@ final class AppModel: ObservableObject {
         } catch { notification = error.localizedDescription }
     }
     private func resetWork() {
-        flushListening();listenTracker=ListeningTracker()
+        flushListening();finishPendingStateWrites();listenTracker=ListeningTracker()
         share.stop(markHost:true);friendActivity.stop();inbox.stop();importer.stop();importGenres.stop();telegram.suspend();karaokeRelay.stop()
         socialRefreshTask?.cancel();socialRefreshTask=nil;socialDirectory=nil;socialBusy=false;socialError=nil;socialFetched = .distantPast;socialPending=false
         generation = UUID()
@@ -743,7 +782,7 @@ final class AppModel: ObservableObject {
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;librarySyncWorking=false;spotifyImportActivity=nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
         coverColors=[];playlistCoverBusy=[];imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
-        tracks=[];stagedIDs=[];byID=[:];downloadManifest = [];manifestByID=[:]
+        tracks=[];stagedIDs=[];byID=[:];albumCache=[:];artistCache=[:];downloadManifest = [];manifestByID=[:]
         player.stop();closeExpandedPlayer();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
     }
     private func activate(_ member: Member, config: Deployment) {
@@ -831,6 +870,7 @@ final class AppModel: ObservableObject {
         } else { player.restore(saved,tracks:byID) }
     }
     private func rebuildIndex() {
+        albumCache=[:];artistCache=[:]
         graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID()
         if account == nil {
             tracks = local
@@ -1238,7 +1278,7 @@ final class AppModel: ObservableObject {
     private func reportCatalogProgress(_ count: Int, epoch: UUID) {
         if generation == epoch, !isOffline { syncStatus = "Catálogo · \(count) canciones" }
     }
-    func isLiked(_ song: Track) -> Bool { library.favorites.contains(song.id) }
+    func isLiked(_ song: Track) -> Bool { favoriteIDs.contains(song.id) }
     func toggleFavorite(_ song: Track) {
         let removed=isLiked(song)
         edit(LibraryOperation(.favorite,target:song.id,flag:!removed))
@@ -1351,12 +1391,12 @@ final class AppModel: ObservableObject {
         var stats=listening,localSessions=sessions,history=moments
         for delta in eligible{stats.record(delta,allowLocal:localOnly);localSessions.record(delta,allowLocal:localOnly);history.record(delta,allowLocal:localOnly)}
         stats.retainCurrentCycles()
-        do{
-            try store.write(stats,name:"listening");listening=stats
-            try store.write(localSessions,name:"sessions");sessions=localSessions
-            try store.write(history,name:"moments");moments=history
-            statsStatus=localOnly ? "Estadísticas locales":"Cambios pendientes"
-        }catch{notification="No se pudieron guardar las estadísticas locales."}
+        listening=stats;sessions=localSessions;moments=history
+        enqueueState(stats,name:"listening")
+        enqueueState(localSessions,name:"sessions")
+        enqueueState(history,name:"moments")
+        let status=localOnly ? "Estadísticas locales":"Cambios pendientes"
+        if statsStatus != status{statsStatus=status}
     }
     func flushListening(){let deltas=listenTracker.flush();recordListening(deltas)}
     func syncStats(){
@@ -1378,7 +1418,7 @@ final class AppModel: ObservableObject {
                     if let snapshot=answer.snapshot{updated.integrate(snapshot:snapshot,version:answer.version)}
                     else{updated.acknowledge(sent:sent,version:answer.version)}
                     updated.retainCurrentCycles()
-                    try currentStore.write(updated,name:"listening");listening=updated
+                    enqueueState(updated,name:"listening",store:currentStore);listening=updated
                     if listening.dirty.isEmpty || (answer.snapshot==nil && sent.count<250){break}
                 }
                 statsStatus=listening.dirty.isEmpty ? "Sincronizado":"Cambios pendientes"
@@ -1569,13 +1609,20 @@ final class AppModel: ObservableObject {
                     let sent=moments.patch,device=moments.device
                     let answer=try await client.syncMoments(device:device,rows:sent,expectedUID:uid)
                     guard generation==epoch,!Task.isCancelled else{return}
-                    var changed=moments;changed.acknowledge(sent:sent,others:answer);try store.write(changed,name:"moments");moments=changed;momentLastSync=Date()
+                    var changed=moments;changed.acknowledge(sent:sent,others:answer);enqueueState(changed,name:"moments");moments=changed;momentLastSync=Date()
                     if changed.patch.isEmpty{break}
                 }
             }catch{}
         }
     }
     func currentMoment(now:Date=Date())->MomentSelection{MomentSelection(catalog:discoveryPool,daily:listening.rows,hourly:moments.rows,now:now)}
+    func momentPreview(now:Date)async->MomentSelection?{
+        let epoch=generation,pool=discoveryPool,daily=listening,hourly=moments
+        let job=Task.detached(priority:.utility){MomentSelection(catalog:pool,daily:daily.rows,hourly:hourly.rows,now:now)}
+        let result=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
+        guard generation==epoch,!Task.isCancelled else{return nil}
+        return result
+    }
     func startMoment(){
         guard !share.active else{notification="Termina Nøise Share para iniciar Moments.";return}
         guard remoteDeviceLabel==nil else{notification="Transfiere la reproducción a este Mac primero.";return}
@@ -1849,7 +1896,7 @@ final class AppModel: ObservableObject {
     private func cancelDJWork(){djEpoch=UUID();djTask?.cancel();djTask=nil;djWorking=false;djStatus=""}
     func stopDJ(){
         cancelDJWork();dj.active=false;persistDJ()
-        if player.djMode{player.stop();try? store.removeState(name:"playback")}
+        if player.djMode{player.stop();finishPendingStateWrites();try? store.removeState(name:"playback")}
     }
     func answerDJAsk(_ yes:Bool){
         guard dj.awaitingAnswer==true,!djWorking else{return}
@@ -2068,7 +2115,7 @@ final class AppModel: ObservableObject {
             throw error
         }
     }
-    func downloadJob(_ id:String)->DownloadJob?{downloadQueue.jobs.first{$0.id==id}}
+    func downloadJob(_ id:String)->DownloadJob?{downloadJobsByID[id]}
     private func saveQueue(_ queue:DownloadQueue)->Bool{
         do{try store.write(queue,name:"download-queue");downloadQueue=queue;return true}
         catch{notification="No se pudo guardar la cola de descargas.";return false}
@@ -2111,12 +2158,16 @@ final class AppModel: ObservableObject {
         pumpDownloads()
     }
     var automaticEnabled:Bool{automaticDownloads.enabled}
-    var automaticWanted:[Track]{automaticDownloads.wanted(catalog:catalog,favorites:Set(library.favorites),playlistTracks:Set(library.playlists.filter{automaticDownloads.rules.contains("playlist:"+$0.id)}.flatMap(\.trackIDs)))}
+    var automaticWanted:[Track]{
+        if let cached=automaticWantedCache{return cached}
+        let wanted=automaticDownloads.wanted(catalog:catalog,favorites:favoriteIDs,playlistTracks:Set(library.playlists.filter{automaticDownloads.rules.contains("playlist:"+$0.id)}.flatMap(\.trackIDs)))
+        automaticWantedCache=wanted;return wanted
+    }
     var automaticStatus:String{
-        let rows=automaticWanted,total=rows.count,done=rows.filter{downloadIDs.contains($0.id)}.count
         if downloadQueue.jobs.contains(where:{$0.automatic==true && $0.phase == .failed}){return "En pausa por un error. Reintenta en Descargas."}
         if isOffline{return "Se reanudará al recuperar conexión"}
         if downloadQueue.paused{return "Descargas pausadas"}
+        let rows=automaticWanted,total=rows.count,done=rows.reduce(0){$0+(downloadIDs.contains($1.id) ? 1:0)}
         return "\(done) de \(total) canciones descargadas"
     }
     private func saveAutomatic(_ state:AutomaticDownloads)->Bool{

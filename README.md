@@ -1,4 +1,4 @@
-# NøiseCore · 0.76.0
+# NøiseCore · 0.76.1
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,13 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.76.1 · Rendimiento macOS
+
+- Ajustes de audio cargados de forma diferida; EQ y crossfade aplican cambios al soltar el control. Animación de selección de pestaña sin animar toda la página.
+- El reloj de reproducción no reconstruye el transporte completo, las tarjetas de Inicio ni los ajustes de audio. Moments prepara su recomendación en segundo plano.
+- Consultas e índices locales reutilizados; estadísticas y estado de reproducción guardados en una cola de escritura ordenada. Las claves SHA-256 de descargas existentes no cambian.
+- Para ejecutar en modo optimizado: `bash scripts/build-app.sh` (macOS Apple Silicon). En iOS: `open Apps/NoiseiOS/NoiseiOS.xcodeproj`.
 
 ## 0.76.0 · Centro de actividad macOS
 

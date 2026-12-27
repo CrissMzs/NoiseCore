@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AppKit
 import NoiseCore
 
@@ -93,7 +94,10 @@ struct PlayerTimeline: View {
 @MainActor
 struct DesktopPlayerBar: View {
     @ObservedObject var model:AppModel
-    @ObservedObject var player:NativePlayer
+    let player:NativePlayer
+    @State private var song:Track?
+    @State private var muted=false
+    @State private var playerError:String?
     var colors:NoiseColors
     @State private var volumePopover=false
     var body:some View{
@@ -102,7 +106,7 @@ struct DesktopPlayerBar: View {
                 HStack(spacing:9){
                     TransportCover(model:model,player:player,radius:7).frame(width:40,height:40)
                     VStack(alignment:.leading,spacing:4){
-                        if let song=player.track{
+                        if let song{
                             Button{model.navigate(.album(song.albumKey))}label:{
                                 Text(song.title).font(.system(size:13,weight:.semibold)).lineLimit(1)
                             }.buttonStyle(.plain).help("Ver álbum")
@@ -121,13 +125,13 @@ struct DesktopPlayerBar: View {
                     ActivityCloudButton(model:model,color:colors.muted,anchorActive:!model.expandedPlayer)
                     IconButton(symbol:"quote.bubble",label:model.lyricsSidebar ? "Ocultar letras":"Mostrar letras",color:model.lyricsSidebar ? colors.accent:colors.muted){model.lyricsSidebar.toggle()}
                     IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted){model.navigate(.queue)}
-                    if let song=player.track{
+                    if let song{
                         QuickLibraryButton(model:model,song:song,accent:colors.accent,inactive:colors.muted,size:14).frame(width:28)
                     }
-                    IconButton(symbol:player.volume<0.01 ? "speaker.slash":"speaker.wave.2",label:"Volumen",color:colors.muted){volumePopover.toggle()}
-                        .popover(isPresented:$volumePopover){HStack{Image(systemName:"speaker.wave.2");Slider(value:$player.volume,in:0...1).tint(colors.accent)}.padding(16).frame(width:220)}
+                    IconButton(symbol:muted ? "speaker.slash":"speaker.wave.2",label:"Volumen",color:colors.muted){volumePopover.toggle()}
+                        .popover(isPresented:$volumePopover){DesktopVolumePanel(player:player,accent:colors.accent)}
                     Menu{
-                        Button{model.navigate(.connections)}label:{Label("Nøise Connections",systemImage:"globe.americas")}.disabled(player.track==nil)
+                        Button{model.navigate(.connections)}label:{Label("Nøise Connections",systemImage:"globe.americas")}.disabled(song==nil)
                         if model.remoteDeviceLabel != nil{Button("Transferir a este Mac"){model.transferDeviceHere()}}
                         Button("Ajustes"){model.settings=true}
                     }label:{Image(systemName:"ellipsis.circle").font(.system(size:18)).frame(width:28,height:32)}
@@ -138,13 +142,34 @@ struct DesktopPlayerBar: View {
                     }else{IconButton(symbol:"person.crop.circle",label:"Perfil y ajustes",color:colors.muted,size:20){model.settings=true}}
                 }.fixedSize()
             }
-            HStack(spacing:10){
-                Text(durationLabel(player.position)).frame(width:40,alignment:.trailing)
-                PlayerTimeline(model:model,player:player,accent:colors.accent,compact:true)
-                Text(durationLabel(player.duration)).frame(width:40,alignment:.leading)
-            }.font(.system(size:10,weight:.medium,design:.monospaced)).foregroundStyle(colors.muted)
-            if let error=player.error{Text(error).font(.caption2).foregroundStyle(.red).lineLimit(1)}
+            DesktopTimelineStrip(model:model,player:player,colors:colors)
+            if let error=playerError{Text(error).font(.caption2).foregroundStyle(.red).lineLimit(1)}
         }.padding(.horizontal,16).padding(.vertical,9).frame(maxWidth:.infinity).background(colors.panel)
+        .onReceive(player.$track.removeDuplicates()){song=$0}
+        .onReceive(player.$volume.map{$0<0.01}.removeDuplicates()){muted=$0}
+        .onReceive(player.$error.removeDuplicates()){playerError=$0}
+    }
+}
+
+@MainActor
+private struct DesktopTimelineStrip:View{
+    let model:AppModel
+    @ObservedObject var player:NativePlayer
+    let colors:NoiseColors
+    var body:some View{
+        HStack(spacing:10){
+            Text(durationLabel(player.position)).frame(width:40,alignment:.trailing)
+            PlayerTimeline(model:model,player:player,accent:colors.accent,compact:true)
+            Text(durationLabel(player.duration)).frame(width:40,alignment:.leading)
+        }.font(.system(size:10,weight:.medium,design:.monospaced)).foregroundStyle(colors.muted)
+    }
+}
+@MainActor
+private struct DesktopVolumePanel:View{
+    @ObservedObject var player:NativePlayer
+    let accent:Color
+    var body:some View{
+        HStack{Image(systemName:"speaker.wave.2");Slider(value:$player.volume,in:0...1).tint(accent)}.padding(16).frame(width:220)
     }
 }
 

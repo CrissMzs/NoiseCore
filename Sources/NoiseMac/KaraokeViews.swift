@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
@@ -209,8 +210,15 @@ struct KaraokeButton:View {
 @MainActor
 struct KaraokePanel:View {
     @ObservedObject var model:AppModel
-    @ObservedObject var player:NativePlayer
+    let player:NativePlayer
     @ObservedObject var service:KaraokeCoordinator
+    @State private var song:Track?
+    @State private var usingPCM:Bool
+    init(model:AppModel,player:NativePlayer,service:KaraokeCoordinator){
+        self.model=model;self.player=player;self.service=service
+        _song=State(initialValue:player.track)
+        _usingPCM=State(initialValue:player.usingPCM)
+    }
     @State private var source:URL?
     @State private var ready=false
     var body:some View {
@@ -219,15 +227,15 @@ struct KaraokePanel:View {
             if service.checkingInstallation && !ready{
                 ProgressView("Comprobando motor y modelo…").controlSize(.small)
             } else if !service.runtimeAvailable && !ready{
-                if let source,let song=player.track,!service.ready(source){KaraokeReceiveButton(model:model,relay:model.karaokeRelay,song:song)}
+                if source != nil,let song{KaraokeReceiveButton(model:model,relay:model.karaokeRelay,song:song)}
                 Text("El motor ONNX no está incluido en esta compilación de desarrollo. Abre Nøise.app generado con scripts/build-app.sh.").font(.callout)
             } else if !service.installed && !ready {
-                if let source,let song=player.track,!service.ready(source){KaraokeReceiveButton(model:model,relay:model.karaokeRelay,song:song)}
+                if source != nil,let song{KaraokeReceiveButton(model:model,relay:model.karaokeRelay,song:song)}
                 Text("Instala el modelo MDX de 30 MB. La separación se procesa en este Mac con canciones de hasta seis minutos, utilizando primero cualquier archivo local.").font(.callout)
                 if !service.installing {
                     Button("Instalar modelo") { service.install() }.disabled(model.isOffline)
                 }
-            } else if let source,let song=player.track {
+            } else if let source,let song {
                 Text(song.title).lineLimit(1)
                 if ready {
                     Toggle("Separar voz",isOn:Binding(get:{service.active==source},set:{ _ in service.toggle(source);player.activateLocalVoiceProcessing() }))
@@ -238,7 +246,7 @@ struct KaraokePanel:View {
                             Slider(value:$service.voice,in:0...1)
                             Text("\(Int(service.voice*100)) %").monospacedDigit()
                         }
-                        if !player.usingPCM { Text("Se aplicará en reproducción PCM local.").font(.caption) }
+                        if !usingPCM { Text("Se aplicará en reproducción PCM local.").font(.caption) }
                     }
                     Button("Eliminar copia local") { service.remove(source);ready=service.ready(source) }
                 } else if song.duration > 360 {
@@ -247,7 +255,7 @@ struct KaraokePanel:View {
                     Button(service.progress == nil ? "Preparar instrumental" : "Añadir a la cola") { service.enqueue(song) }
                     KaraokeReceiveButton(model:model,relay:model.karaokeRelay,song:song)
                 }
-            } else if let song=player.track,!song.isLocal,song.duration>0,song.duration<=360 {
+            } else if let song,!song.isLocal,song.duration>0,song.duration<=360 {
                 Text("Nøise K prepara una copia de trabajo sin añadir la canción a tus descargas. Se conserva con el instrumental para escuchar sin conexión.").font(.callout).foregroundStyle(.secondary)
                 if !service.queue.jobs.contains(where:{$0.id==song.id}) {
                     Button("Preparar instrumental"){service.enqueue(song)}.buttonStyle(.borderedProminent).disabled(model.share.active)
@@ -263,8 +271,10 @@ struct KaraokePanel:View {
             if service.installing { Button("Cancelar") { service.cancel() } }
             if !service.queue.jobs.isEmpty { KaraokeJobs(service:service) }
         }
-        .task(id:(player.track?.id ?? "")+String(model.downloadIDs.contains(player.track?.id ?? ""))+String(service.installed)+String(service.completed)+model.karaokeSourceRevision.uuidString) {
-            source = player.track.flatMap { model.karaokeSource($0) }
+        .onReceive(player.$track.removeDuplicates()){song=$0}
+        .onReceive(player.$usingPCM.removeDuplicates()){usingPCM=$0}
+        .task(id:(song?.id ?? "")+String(model.downloadIDs.contains(song?.id ?? ""))+String(service.installed)+String(service.completed)+model.karaokeSourceRevision.uuidString) {
+            source = song.flatMap { model.karaokeSource($0) }
             ready = source.map { service.ready($0) } ?? false
         }
     }

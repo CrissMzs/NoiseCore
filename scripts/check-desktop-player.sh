@@ -32,5 +32,16 @@ activity=(sources/'ActivityCenter.swift').read_text()
 assert 'telegram.owner && !telegram.callbacks.isEmpty' in activity
 assert 'service.press(' not in activity and 'telegram.press(' not in activity
 print('Activity cloud: global placements and state-driven attention guard.')
+audio=(sources/'AudioSettingsPanel.swift').read_text()
+assert '@ObservedObject var player' not in audio
+assert 'player.$audioPreferences.removeDuplicates()' in audio
+assert 'AudioCommitSlider' in audio and 'onEditingChanged' in audio
+assert 'if tab=="Audio"' in settings and 'LazyVStack' in settings
+moments=(sources/'MomentsViews.swift').read_text().split('private extension Color')[0]
+assert 'model.momentPreview(' in moments and 'model.currentMoment(' not in moments
+assert '@ObservedObject var player' not in moments
+assert 'Task.detached(priority:.utility)' in model.split('func momentPreview(')[1].split('func startMoment')[0]
+assert 'stateWriteQueue.async' in model and 'finishPendingStateWrites()' in model
+print('Performance: targeted player subscriptions, lazy audio settings, asynchronous Moments and state writes.')
 print('Desktop player: explicit-only expansion, fixed top transport and in-window immersive view.')
 PY

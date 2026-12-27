@@ -1,27 +1,32 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
 struct FlowLaunchCard:View{
     @ObservedObject var model:AppModel
-    @ObservedObject var player:NativePlayer
+    let player:NativePlayer
+    @State private var flow=false
+    @State private var playing=false
     var body:some View{
         Button{model.startFlow()}label:{
             HStack(spacing:16){
                 ZStack {
                     Circle().fill(model.color.opacity(0.16)).frame(width:64,height:64)
                     Circle().strokeBorder(model.color.opacity(0.28),lineWidth:1).frame(width:64,height:64)
-                    PlayingNoiseMark(playing:player.flowMode && player.playing).foregroundStyle(model.color).frame(width:44,height:44)
+                    PlayingNoiseMark(playing:flow && playing).foregroundStyle(model.color).frame(width:44,height:44)
                 }
                 VStack(alignment:.leading,spacing:5){
                     Text("Nøise Flow").font(.title2.bold())
-                    Text(player.flowMode ? "Tu sesión está activa":"Una sesión basada en tus gustos y afinidad musical").font(.callout).foregroundStyle(.secondary)
+                    Text(flow ? "Tu sesión está activa":"Una sesión basada en tus gustos y afinidad musical").font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength:4)
                 if model.recommendationWorking{ProgressView().controlSize(.small)}
-                else{Image(systemName:player.flowMode ? "arrow.clockwise":"play.circle.fill").font(.system(size:30)).foregroundStyle(model.color)}
+                else{Image(systemName:flow ? "arrow.clockwise":"play.circle.fill").font(.system(size:30)).foregroundStyle(model.color)}
             }.padding(18).background(LinearGradient(colors:[model.color.opacity(0.20),model.color.opacity(0.05)],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:15))
         }.buttonStyle(NoiseCardSurface()).disabled(model.recommendationWorking)
+        .onReceive(player.$flowMode.removeDuplicates()){flow=$0}
+        .onReceive(player.$playing.removeDuplicates()){playing=$0}
     }
 }
 @MainActor

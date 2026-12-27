@@ -651,7 +651,9 @@ struct MainView: View {
 @MainActor
 struct HomeHero: View {
     @ObservedObject var model: AppModel
-    @ObservedObject var player: NativePlayer
+    let player: NativePlayer
+    @State private var currentTrack:Track?
+    @State private var isPlaying=false
     var colors: NoiseColors
     @ObservedObject var activity: FriendActivityCoordinator
     @State private var picks: HomePicks?
@@ -669,7 +671,7 @@ struct HomeHero: View {
                   !list.contains(where:{$0.1.id == song.id}) else { return }
             list.append((caption,song))
         }
-        add("Escuchando ahora",player.track)
+        add("Escuchando ahora",currentTrack)
         add("Destacada",picks?.feature.flatMap { model.track($0) })
         add("Recomendación",picks?.recommend.flatMap { model.track($0) })
         add("Canciones olvidadas",picks?.forgotten.flatMap { model.track($0) })
@@ -706,7 +708,9 @@ struct HomeHero: View {
             } else if model.isOffline {
                 Button("Ver descargas") { model.navigate(.downloads) }
             }
-        }.task(id:refreshKey) {
+        }.onReceive(player.$track.removeDuplicates()){currentTrack=$0}
+        .onReceive(player.$playing.removeDuplicates()){isPlaying=$0}
+        .task(id:refreshKey) {
             let tracks = model.searchableTracks, rows = model.listening.rows, scope = model.store.root.lastPathComponent
             let next = await Task.detached(priority:.utility) { HomePicks(ids:tracks.map(\.id),rows:rows,scope:scope) }.value
             if !Task.isCancelled { picks = next }
@@ -719,7 +723,7 @@ struct HomeHero: View {
                     Text(song.title).font(.system(size: 31, weight: .bold)).lineLimit(2)
                     Text(song.artistLabel).font(.subheadline).lineLimit(1).foregroundStyle(.white.opacity(0.85))
                     Button { if player.track?.id == song.id { player.toggle() } else { model.play(song, in: [song]) } } label: {
-                        Label(player.track?.id == song.id && player.playing ? "Pausar" : "Reproducir", systemImage: player.track?.id == song.id && player.playing ? "pause.fill" : "play.fill")
+                        Label(currentTrack?.id == song.id && isPlaying ? "Pausar" : "Reproducir", systemImage: currentTrack?.id == song.id && isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 18).padding(.vertical, 10)
                             .foregroundStyle(.black).background(.white, in: Capsule())
                     }.buttonStyle(.plain)

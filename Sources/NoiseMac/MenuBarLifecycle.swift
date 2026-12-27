@@ -76,6 +76,7 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
         closingToTray = false
         model?.share.rememberAbandon()
         model?.flushListening()
+        model?.finishPendingStateWrites()
     }
 
     static func statusIcon() -> NSImage {

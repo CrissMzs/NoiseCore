@@ -10,7 +10,18 @@ public struct OfflineStore: Sendable {
     public static func scoped(root: URL, deployment: Deployment, userID: String) -> OfflineStore {
         OfflineStore(root: root.appendingPathComponent(digest(deployment.supabaseUrl + "|" + deployment.workerUrl + "|" + userID), isDirectory: true))
     }
-    public static func digest(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined() }
+    private static let hexDigits=Array("0123456789abcdef".utf8)
+    public static func digest(_ text: String) -> String {
+        // Preserve the on-disk key exactly without 32 Foundation formatters
+        // per hash (tens of thousands during large catalog checks).
+        var bytes=[UInt8]()
+        bytes.reserveCapacity(64)
+        for byte in SHA256.hash(data:Data(text.utf8)){
+            bytes.append(hexDigits[Int(byte >> 4)])
+            bytes.append(hexDigits[Int(byte & 0x0f)])
+        }
+        return String(decoding:bytes,as:UTF8.self)
+    }
     private func directory(_ name: String) throws -> URL {
         let folder = root.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -60,7 +71,8 @@ public struct OfflineStore: Sendable {
                   info.isRegularFile==true,(info.fileSize ?? 0)>0 else{return nil}
             return file.deletingPathExtension().lastPathComponent
         })
-        return Set(tracks.filter{track in track.sources.values.contains{hashes.contains(Self.digest(track.id+"|"+$0))}}.map(\.id))
+        guard !hashes.isEmpty else{return []}
+        return Set(tracks.lazy.filter{track in track.sources.values.contains{hashes.contains(Self.digest(track.id+"|"+$0))}}.map(\.id))
     }
     public func removeAudio(_ track:Track) throws {
         for source in Set(track.sources.values){for file in files(track,source:source) where FileManager.default.fileExists(atPath:file.path){try FileManager.default.removeItem(at:file)}}

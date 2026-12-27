@@ -136,16 +136,40 @@ struct ActivityCloudButton: View {
         return rows.sorted { $0.phase.rawValue < $1.phase.rawValue }
     }
 
+    private var pendingCount:Int {
+        var count=model.downloadQueue.jobs.reduce(0){$0+($1.phase == .failed ? 0:1)}
+        count += importer.queue.jobs.reduce(0){$0+($1.phase == .published || $1.phase == .failed ? 0:1)}
+        count += karaoke.queue.jobs.reduce(0){$0+($1.failed ? 0:1)}
+        if telegram.owner{
+            if telegram.active || telegram.busy || !telegram.callbacks.isEmpty{count+=1}
+            if telegram.links.count>(telegram.active ? 1:0){count+=1}
+        }
+        if genres.jobs.contains(where:{$0.failedAttempts<4}){count+=1}
+        for active in [importer.adding,karaoke.installing,relay.receiving,relay.delivering,model.busy,model.scanningFolder,
+                       model.catalogMutation,model.approvalBusy,!model.playlistCoverBusy.isEmpty,model.djWorking,
+                       model.recommendationWorking,model.lyricsLoading,!model.selectionBusy.isEmpty || !model.selectionSaving.isEmpty,
+                       model.statsStatus=="Sincronizando",model.socialBusy,model.librarySyncWorking,
+                       model.account != nil && !model.librarySyncWorking && !model.journal.pending.isEmpty,model.spotifyImportActivity != nil] where active {count+=1}
+        return count
+    }
+    private var hasFailed:Bool {
+        model.downloadQueue.jobs.contains{$0.phase == .failed} || importer.queue.jobs.contains{$0.phase == .failed}
+        || karaoke.queue.jobs.contains{$0.failed} || genres.jobs.contains{$0.failedAttempts>=4}
+    }
+
     var body: some View {
-        let rows = entries
-        let attention = rows.contains{$0.phase == .attention}
-        let count = rows.filter{$0.phase != .failed}.count
+        // Avoid allocating/sorting a full activity list for every player
+        // tick. Only materialize rows while the popover is actually open.
+        let rows = showing ? entries : []
+        let attention = telegram.owner && !telegram.callbacks.isEmpty
+        let count = showing ? rows.filter{$0.phase != .failed}.count : pendingCount
+        let failed = showing ? rows.contains{$0.phase == .failed} : hasFailed
         Button { showing.toggle() } label: {
             ZStack(alignment:.topTrailing) {
                 Image(systemName:"icloud").font(.system(size:18,weight:.medium))
                     .foregroundStyle(attention ? .orange : color)
                     .frame(width:34,height:32)
-                if count > 0 || rows.contains(where:{$0.phase == .failed}) {
+                if count > 0 || failed {
                     Text(attention ? "!" : count == 0 ? "!" : count > 99 ? "99+" : String(count))
                         .font(.system(size:8,weight:.bold,design:.rounded))
                         .foregroundStyle(.white)

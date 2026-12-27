@@ -1,27 +1,39 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
 struct MomentsLaunchCard:View{
     @ObservedObject var model:AppModel
-    @ObservedObject var player:NativePlayer
+    let player:NativePlayer
+    @State private var active=false
+    @State private var preview:MomentSelection?
+    @State private var previewScope:URL?
     var body:some View{
         TimelineView(.periodic(from:Date(),by:60)){context in
-            let moment=model.currentMoment(now:context.date)
+            let period=MomentPeriod.at(context.date)
+            let scope=model.store.root
+            let ready=previewScope==scope && preview?.period==period && preview?.ready==true
+            let key=scope.path+"|"+model.graphVersion.uuidString+"|"+String(model.isOffline)+"|"+String(model.downloadIDs.count)+"|"+String(Int(context.date.timeIntervalSince1970/60))
             Button{
                 if player.momentsMode{model.navigate(.queue)}else{model.startMoment()}
             }label:{
                 HStack(spacing:13){
-                    Image(systemName:moment.period == .night || moment.period == .dawn ? "moon.stars.fill":"sun.max.fill").font(.system(size:29,weight:.light))
+                    Image(systemName:period == .night || period == .dawn ? "moon.stars.fill":"sun.max.fill").font(.system(size:29,weight:.light))
                     VStack(alignment:.leading,spacing:5){
                         Text("Nøise Moments").font(.headline)
-                        Text(player.momentsMode ? moment.period.greeting:moment.ready ? moment.period.greeting:"Aprendiendo tus hábitos de escucha").font(.callout).foregroundStyle(.white.opacity(0.7))
+                        Text(active || ready ? period.greeting:"Aprendiendo tus hábitos de escucha").font(.callout).foregroundStyle(.white.opacity(0.7))
                     }
                     Spacer()
-                    if player.momentsMode || moment.ready{Image(systemName:player.momentsMode ? "list.bullet":"play.circle.fill").font(.title2)}
+                    if active || ready{Image(systemName:active ? "list.bullet":"play.circle.fill").font(.title2)}
                 }.padding(16).foregroundStyle(.white).background{MomentBackdrop(minute:minute(context.date),date:context.date).clipShape(RoundedRectangle(cornerRadius:15))}
-            }.buttonStyle(.plain).disabled(!player.momentsMode && !moment.ready)
-        }
+            }.buttonStyle(.plain).disabled(!active && !ready)
+                .task(id:key){
+                    if let result=await model.momentPreview(now:context.date),!Task.isCancelled,model.store.root==scope {
+                        preview=result;previewScope=scope
+                    }
+                }
+        }.onReceive(player.$momentsMode.removeDuplicates()){active=$0}
     }
     private func minute(_ date:Date)->Int{let c=Calendar.current.dateComponents([.hour,.minute],from:date);return (c.hour ?? 0)*60+(c.minute ?? 0)}
 }

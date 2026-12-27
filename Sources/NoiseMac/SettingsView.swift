@@ -40,7 +40,7 @@ struct SettingsView: View {
                 }.padding(.horizontal,10).padding(.bottom,18)
                 ForEach(tabs.indices,id:\.self){index in
                     let entry=tabs[index]
-                    Button{withAnimation(motion){tab=entry.0}}label:{
+                    Button{tab=entry.0}label:{
                         HStack(spacing:10){
                             Image(systemName:entry.1).frame(width:22)
                             Text(LocalizedStringKey(entry.0=="Audio" ? "Audio y descargas":entry.0)).font(.system(size:13,weight:.semibold))
@@ -56,8 +56,8 @@ struct SettingsView: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(tab==entry.0 ? .isSelected:[])
                 }
                 Spacer()
-                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.76.0")).font(.caption).foregroundStyle(colors.muted).padding(10)
-            }.padding(14).frame(width:200).background(colors.panel)
+                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.76.1")).font(.caption).foregroundStyle(colors.muted).padding(10)
+            }.padding(14).frame(width:200).background(colors.panel).animation(motion,value:tab)
             Rectangle().fill(colors.line).frame(width:1)
             VStack(alignment:.leading,spacing:0){
                 HStack{
@@ -71,27 +71,32 @@ struct SettingsView: View {
                 }.padding(22)
                 Rectangle().fill(colors.line).frame(height:1)
                 ScrollView{
-                    VStack(alignment:.leading,spacing:16){
-                        if tab=="General"{generalTab}
-                        else if tab=="Cuenta"{settingsCard{accountTab}}
-                        else if tab=="Apariencia"{appearanceTab}
-                        else if tab=="Audio"{
-                            settingsCard{KaraokePanel(model:model,player:model.player,service:model.karaoke)}
-                            settingsCard{KaraokeRelaySettings(model:model,relay:model.karaokeRelay)}
+                    if tab=="Audio"{
+                        // Direct lazy children, not an eager stack inside an
+                        // animated transition. Offscreen cards mount as needed.
+                        LazyVStack(alignment:.leading,spacing:16){
                             settingsCard{AudioSettingsPanel(player:model.player)}
                             settingsCard{OfflineSettingsPanel(model:model)}
                             settingsCard{LyricSettingsPanel(model:model)}
                             settingsCard{AutoplaySettingsPanel(model:model)}
-                        }else if tab=="Servicios"{
+                            settingsCard{KaraokePanel(model:model,player:model.player,service:model.karaoke)}
+                            settingsCard{KaraokeRelaySettings(model:model,relay:model.karaokeRelay)}
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(20)
+                    }else{
+                    VStack(alignment:.leading,spacing:16){
+                        if tab=="General"{generalTab}
+                        else if tab=="Cuenta"{settingsCard{accountTab}}
+                        else if tab=="Apariencia"{appearanceTab}
+                        else if tab=="Servicios"{
                             settingsCard{Text("Nøise").font(.headline);TextField("URL pública de Nøise",text:$referenceBase).textFieldStyle(.roundedBorder);MacAlertsView(inbox:model.inbox,owner:model.approvals?.admin==true)}
                             settingsCard{SpotifySettings(model:model)}
                             if model.telegram.owner{settingsCard{Button{model.navigate(.telegram);dismiss()}label:{Label("Vincular Telegram",systemImage:"paperplane")}}}
                             settingsCard{DJServiceSettings(model:model)}
                             settingsCard{Toggle("Tienda integrada",isOn:Binding(get:{model.storeEnabled},set:{model.setStoreEnabled($0)}))}
                         }else{settingsCard{aboutTab}}
-                    }.id(tab).transition(motion == nil ? .identity:.opacity.combined(with:.offset(x:8)))
-                    .frame(maxWidth:.infinity,alignment:.leading).padding(20)
-                }
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(20)
+                    }
+                }.id(tab)
                 Rectangle().fill(colors.line).frame(height:1)
                 HStack{
                     if !notice.isEmpty{Text(notice).font(.caption).foregroundStyle(colors.muted).textSelection(.enabled)}

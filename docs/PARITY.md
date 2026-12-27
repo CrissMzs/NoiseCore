@@ -181,3 +181,10 @@ Bloqueo de sesión Telegram que no coincida con la identidad previamente vincula
 - Nube fija global junto al transporte, también en reproductor expandido y Ajustes. Observa las colas y coordinadores existentes, muestra estados de espera/pausa/error, progreso real cuando se conoce y actividad indeterminada cuando no.
 - Aviso de atención a Telegram anclado a la nube; el estado de callbacks del coordinador determina su visibilidad, sin cierre por navegación. Acceso a la pantalla existente, sin duplicar acciones del bot. No cambia los servicios ni iOS.
 - Pendiente comprobar interacción y posicionamiento del aviso en una ventana real de macOS, incluidos cambios de pantalla y conexión.
+
+### 0.76.1 · macOS · Rendimiento y Ajustes de audio
+- Carga diferida de tarjetas de Audio y medición cancelable de almacenamiento, guardando la última lectura durante una nueva medición. EQ y crossfade aplican al finalizar el arrastre; conserva las diez bandas y las funciones.
+- Observación selectiva de propiedades de reproducción en el transporte superior, Home, Flow, Moments, EQ y Nøise K. Se elimina publicación redundante de duración/estado en el reloj PCM y se limita la actualización periódica del sistema multimedia.
+- Selección previa de Moments en segundo plano por minuto/cambio de catálogo; no en cada tick de audio. La pantalla de actividad construye filas solo al desplegarse.
+- Cachés de biblioteca, playlists, favoritos, álbumes, artistas, descargas y reglas automáticas; guardado ordenado fuera del actor principal de estados de reproducción/estadísticas, con vaciado antes de cambiar cuenta o salir. Hash de archivos optimizado sin cambiar claves (pruebas de compatibilidad).
+- Pendiente perfilado real en MacBook Air M2 con biblioteca grande, red lenta, reproducción PCM y pestaña Audio. No se cambia la interfaz iOS; la optimización de SHA-256 es común a ambas plataformas.

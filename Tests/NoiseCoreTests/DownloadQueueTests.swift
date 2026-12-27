@@ -25,6 +25,11 @@ final class DownloadQueueTests:XCTestCase {
         XCTAssertEqual(q.jobs.first(where:{$0.id=="a"})?.phase,.failed)
         q.retry("a");XCTAssertEqual(q.begin(capacity:1,now:now).first?.id,"a")
     }
+    func testDigestCompatibilityWithExistingAudioKeys(){
+        XCTAssertEqual(OfflineStore.digest(""),"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        XCTAssertEqual(OfflineStore.digest("a|r2:a-96.mp3"),"b94d6ddba8d110c77146105b17fc374e79f1b3dd665d1aefc4e2772fe00ec44a")
+        XCTAssertEqual(OfflineStore.digest("Nøise · canción"),"9ea4f896fffa071b82633ce857f595ad1879705eeb7536c80597afd12fb5cee2")
+    }
     func testOfflineStoreFindsAlternateQualityAndRemovesVariants()throws{
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer{try? FileManager.default.removeItem(at:root)}
@@ -32,9 +37,13 @@ final class DownloadQueueTests:XCTestCase {
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         let a=song("a"),source=a.sources["96"]!
         let file=folder.appendingPathComponent(OfflineStore.digest(a.id+"|"+source)).appendingPathExtension("mp3")
+        let store=OfflineStore(root:root)
+        XCTAssertTrue(store.downloadedIDs([a,song("b")]).isEmpty)
         try Data([1,2,3]).write(to:file)
-        let store=OfflineStore(root:root);XCTAssertEqual(store.audio(a),file)
+        XCTAssertEqual(store.audio(a),file)
+        XCTAssertEqual(store.downloadedIDs([a,song("b")]),Set(["a"]))
         try store.removeAudio(a);XCTAssertNil(store.audio(a))
+        XCTAssertTrue(store.downloadedIDs([a]).isEmpty)
     }
     func testSpeculativeCacheProtectsPlaybackAndPermanentDownloads()throws{
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

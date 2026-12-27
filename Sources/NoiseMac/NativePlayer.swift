@@ -86,11 +86,12 @@ final class NativePlayer: ObservableObject {
             flowMode=false;djMode=false;momentsMode=false;automaticIDs=[];originPlaylist=nil;originAlbum=nil
         }
         if entering || track?.id != song?.id{track=song;queue=song.map{[$0]} ?? [];index=0}
+        let jumped=abs(self.position-position)>1
         if abs(self.position-position)>0.05 || entering{self.position=position}
         if duration != state.duration{duration=state.duration}
         if playing != state.playing{playing=state.playing}
         if loading{loading=false};if error != nil{error=nil}
-        publishNowPlaying()
+        publishNowPlaying(force:jumped || entering)
     }
     func leaveRemoteDisplay(){
         guard remoteDisplay else{return}
@@ -112,11 +113,12 @@ final class NativePlayer: ObservableObject {
     @Published private(set) var usingPCM=false
     @Published var audioPreferences=NativeAudioPreferences(){
         didSet{
-            pcm.applyEQ(audioPreferences.equalizer)
-            pcm.setNormalization(audioPreferences.normalization)
-            updateStreamEffects()
+            guard oldValue != audioPreferences else{return}
+            if oldValue.equalizer != audioPreferences.equalizer {pcm.applyEQ(audioPreferences.equalizer)}
+            if oldValue.normalization != audioPreferences.normalization {pcm.setNormalization(audioPreferences.normalization)}
+            if oldValue.equalizer != audioPreferences.equalizer || oldValue.normalization != audioPreferences.normalization {updateStreamEffects()}
             if oldValue.crossfade != audioPreferences.crossfade || oldValue.gapless != audioPreferences.gapless {updateLookahead(resetCommitted:true)}
-            if oldValue != audioPreferences{onAudioPreferencesChanged?(audioPreferences.normalized)}
+            onAudioPreferencesChanged?(audioPreferences.normalized)
         }
     }
     var originPlaylist:String?
@@ -167,9 +169,9 @@ final class NativePlayer: ObservableObject {
         timer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor in
                 guard let self,!self.usingPCM,self.player.currentItem != nil else { return }
-                if time.seconds.isFinite { self.position = max(0, time.seconds) }
+                if time.seconds.isFinite,abs(self.position-max(0,time.seconds))>=0.01 { self.position = max(0, time.seconds) }
                 if abs(self.position-self.lastProgressPosition)>0.45{self.lastProgressAt=Date();self.lastProgressPosition=self.position;self.recoveryAttempts=0}
-                if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
+                if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, self.duration != d { self.duration = d }
                 if self.playing,!self.seeking,let song=self.track{
                     self.onListenSample?(song,self.listenEntry,self.position,self.duration,1,self.currentLocal)
                 }
@@ -181,10 +183,12 @@ final class NativePlayer: ObservableObject {
             Task { @MainActor in
                 guard let self,!self.usingPCM,!self.remoteDisplay else { return }
                 let wasPlaying=self.playing
-                self.playing = self.player.timeControlStatus == .playing
+                let playing=self.player.timeControlStatus == .playing
+                if self.playing != playing{self.playing=playing}
                 if wasPlaying && !self.playing {self.onListenBoundary?(.pause)}
                 if self.player.currentItem != nil {
-                    self.loading = self.wantsPlay && self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                    let loading=self.wantsPlay && self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                    if self.loading != loading{self.loading=loading}
                 }
                 if self.playing, !self.started, let track = self.track {
                     self.started = true; self.onStarted?(track)
@@ -242,6 +246,7 @@ final class NativePlayer: ObservableObject {
         flight?.cancel()
         let epoch = UUID(); generation = epoch
         clearItem()
+        lastNowPlaying=nil
         track = song; position = max(0, offset); duration = song.duration
         let heldForShare=shareBarrier && play && !continuation
         wantsPlay = play && !heldForShare; loading = true; error = nil; started = false
@@ -406,7 +411,7 @@ final class NativePlayer: ObservableObject {
             if duration > 0 && position >= duration - 0.1 { seek(0) }
             player.play();scheduleRecoveryWatch()
         }
-        publishNowPlaying(); saveSnapshot(force: true)
+        publishNowPlaying(force:true); saveSnapshot(force: true)
     }
     func seek(_ seconds: Double) {
         if remoteGate?("seek",nil,seconds)==true{return}
@@ -421,7 +426,7 @@ final class NativePlayer: ObservableObject {
         player.seek(to: CMTime(seconds: value, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero){[weak self] _ in
             Task{@MainActor in if let self,self.generation==epoch{self.seeking=false;self.onListenBoundary?(.seek)}}
         }
-        publishNowPlaying(); saveSnapshot(force: true)
+        publishNowPlaying(force:true); saveSnapshot(force: true)
     }
     var canPlayInQueue: ((Track)->Bool)?
     private func available(_ i:Int)->Bool { canPlayInQueue?(queue[i]) ?? true }
@@ -512,10 +517,16 @@ final class NativePlayer: ObservableObject {
             audibleSegment=value.segment;index=value.index;track=queue[index];started=false
             if track?.id==partyNext{partyNext=nil}
         }
-        self.position=value.seconds;self.duration=value.duration;self.playing=playing;self.loading=loading && wantsPlay
+        // One position update, not four unconditional ObservableObject sends
+        // every 80 ms. Preserve the PCM clock and transition animation.
+        if self.position != value.seconds { self.position=value.seconds }
+        if self.duration != value.duration { self.duration=value.duration }
+        if self.playing != playing { self.playing=playing }
+        let waiting=loading && wantsPlay
+        if self.loading != waiting { self.loading=waiting }
         if playing,!started,let track{started=true;onStarted?(track)}
         if playing,let track{onListenSample?(track,listenEntry,value.seconds,value.duration,value.rate,true)}
-        publishNowPlaying();saveSnapshot(force:changed)
+        publishNowPlaying(force:changed);saveSnapshot(force:changed)
         if changed{updateLookahead(resetCommitted:false)}
     }
     private func updateLookahead(resetCommitted:Bool) {
@@ -565,6 +576,7 @@ final class NativePlayer: ObservableObject {
         onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
         remoteDisplay=false;partyNext=nil;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
+        lastNowPlaying=nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
     private func setupRemoteCommands() {
@@ -587,8 +599,20 @@ final class NativePlayer: ObservableObject {
         }
         remoteCommands.append((center.changePlaybackPositionCommand, token))
     }
-    private func publishNowPlaying() {
+    private struct NowPlayingStamp:Equatable {
+        let id:String,title:String,artist:String,album:String
+        let duration:Double,playing:Bool
+    }
+    private var lastNowPlaying:NowPlayingStamp?
+    private var lastNowPlayingTime:Double=0
+    private func publishNowPlaying(force:Bool=false) {
         guard let track else { return }
+        let stamp=NowPlayingStamp(id:track.id,title:track.title,artist:track.artistLabel,album:track.albumLabel,duration:duration,playing:playing)
+        let now=ProcessInfo.processInfo.systemUptime
+        // macOS extrapolates the elapsed time from playback rate. Avoid
+        // repeatedly writing system media metadata on the PCM render timer.
+        guard force || stamp != lastNowPlaying || (playing && now-lastNowPlayingTime>=1) else{return}
+        lastNowPlaying=stamp;lastNowPlayingTime=now
         var info = [String: Any]()
         info[MPMediaItemPropertyTitle] = track.title
         info[MPMediaItemPropertyArtist] = track.artistLabel

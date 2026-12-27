@@ -18,6 +18,8 @@ struct StorageUsageView:View {
     @ObservedObject var model:AppModel
     @State private var report:StorageReport?
     @State private var revision=0
+    @State private var measuredRoot:URL?
+    @State private var measuring=false
     private func size(_ value:Int64)->String {ByteCountFormatter.string(fromByteCount:value,countStyle:.file)}
     var body:some View {
         VStack(alignment:.leading,spacing:10){
@@ -25,7 +27,8 @@ struct StorageUsageView:View {
                 Text("Almacenamiento en este Mac").font(.headline)
                 Spacer()
                 if let report{Text(size(report.total)).monospacedDigit()}
-                Button{revision+=1}label:{Image(systemName:"arrow.clockwise")}.help("Volver a calcular")
+                if measuring,report != nil{ProgressView().controlSize(.small)}
+                Button{revision+=1}label:{Image(systemName:"arrow.clockwise")}.help("Volver a calcular").disabled(measuring)
             }
             if let report {
                 let rows:[(String,Int64,Color)]=[("Descargas",report.audio,model.color),("Portadas",report.artwork,.teal),("Portadas animadas",report.animation,.indigo),("Precarga de audio",report.playback,.orange),("Biblioteca, letras guardadas y ajustes",report.state,.secondary),("Subidas pendientes",report.imports,.pink),("Nøise K",report.karaoke,.purple),("Caché de letras",report.lyricsCache,.mint)]
@@ -42,9 +45,16 @@ struct StorageUsageView:View {
                 Text("Solo incluye datos de esta cuenta. Los archivos de tu carpeta de música quedan fuera del cálculo.").font(.caption).foregroundStyle(.secondary)
             } else {ProgressView().controlSize(.small)}
         }.task(id:model.store.root.path+"|"+String(revision)+"|"+String(model.downloadIDs.count)){
-            report=nil
-            let result=try? await StorageReport.measure(model.store)
-            if !Task.isCancelled{report=result}
+            let store=model.store
+            if measuredRoot != store.root {report=nil;measuredRoot=store.root}
+            // Coalesce rapid completions; keep the previous report on screen.
+            if report != nil {do{try await Task.sleep(for:.milliseconds(750))}catch{return}}
+            measuring=true
+            let job=Task.detached(priority:.utility){try await StorageReport.measure(store)}
+            let result=await withTaskCancellationHandler(operation:{try? await job.value},onCancel:{job.cancel()})
+            guard !Task.isCancelled,measuredRoot==store.root else{return}
+            measuring=false
+            if let result{report=result}
         }
     }
 }
