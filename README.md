@@ -1,4 +1,4 @@
-# NøiseCore · 0.78.1
+# NøiseCore · 0.78.2
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,10 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.78.2 · Toolchain de macOS
+- El empaquetado requiere Xcode completo, selecciona automáticamente la instalación estándar si estaban activadas las Command Line Tools y ejecuta Swift mediante xcrun. Comprueba Xcode y SDK antes de instalar dependencias o compilar; evita los errores de macros SwiftUI causados por CLT.
+- Si una compilación anterior utilizó otro toolchain, selecciona Xcode con `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer` y limpia los artefactos con `xcrun swift package clean`.
 
 ## 0.78.1 · Empaquetado macOS
 - Comprueba Homebrew y las dependencias nativas antes de compilar; reconoce /opt/homebrew/bin/brew aunque no esté en el PATH. Instala LAME y TDLib cuando falten.
@@ -53,7 +57,7 @@ terminada. La referencia auditada corresponde a Nøise **4.2.12**.
 
 ## Tu MacBook Air M2
 
-Requisitos: macOS 14 o posterior y Xcode/Command Line Tools con Swift 5.9+.
+Requisitos: macOS 14 o posterior y Xcode completo con Swift 5.9+ (Command Line Tools por separado no son suficientes para las macros de SwiftUI en SDK recientes).
 No se necesita Node ni Docker. Para Telegram y Nøise K completos utiliza el paquete macOS: TDLib y ONNX Runtime se incorporan durante el empaquetado. Instala [Homebrew](https://brew.sh) antes de ejecutar el script; el script instalará LAME y TDLib cuando falten.
 
 ```bash

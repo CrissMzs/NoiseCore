@@ -207,3 +207,6 @@ Bloqueo de sesión Telegram que no coincida con la identidad previamente vincula
 ### 0.78.1 · macOS · Empaquetado
 - El registro de una compilación real en el Mac de Criss confirma que Swift terminó en 112.91 s; el fallo fue posterior, por ausencia de Homebrew en el PATH.
 - Preflight de Homebrew y dependencias ARM64, empaquetado aislado hasta verificar firma y recursos, progreso de descarga de ONNX Runtime. Pendiente confirmar un empaquetado completo en macOS con Homebrew instalado.
+
+### 0.78.2 · macOS · Toolchain
+- Registro de compilación real: SDK de CommandLineTools sin SwiftUIMacros.StateMacro, seguido de diagnósticos derivados sobre self. El script ahora exige Xcode completo, selecciona el Xcode estándar como alternativa sin modificar el ajuste del sistema y usa xcrun para Swift. Pendiente verificar la compilación con Xcode en el equipo del usuario.

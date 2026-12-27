@@ -4,6 +4,26 @@ cd "$(dirname "$0")/.."
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "NøiseCore debe compilarse en macOS con Xcode." >&2; exit 1
 fi
+# SwiftUI macros are provided by the full Xcode toolchain. A standalone
+# Command Line Tools SDK can appear compatible but fail on @State macros.
+developer="$(xcode-select --print-path 2>/dev/null || true)"
+if [[ "$developer" == *.app ]]; then developer="$developer/Contents/Developer"; fi
+if [[ -z "$developer" || "$developer" == */CommandLineTools || ! -x "$developer/usr/bin/xcodebuild" ]]; then
+  if [[ -x /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild ]]; then
+    developer=/Applications/Xcode.app/Contents/Developer
+    echo "Usando Xcode completo en lugar de Command Line Tools." >&2
+  else
+    echo "Se necesita Xcode completo para SwiftUI. Abre Xcode > Settings > Locations y selecciona Xcode en Command Line Tools." >&2
+    echo "Si Xcode está en Aplicaciones: sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer" >&2
+    exit 1
+  fi
+fi
+# Scope the choice to this build, without replacing the user's system setting.
+export DEVELOPER_DIR="$developer"
+echo "Xcode: $DEVELOPER_DIR" >&2
+xcrun xcodebuild -version >&2
+sdk="$(xcrun --sdk macosx --show-sdk-path)"
+echo "SDK macOS: $sdk" >&2
 # Resolve Apple Silicon Homebrew even when Xcode or the terminal has a
 # minimal PATH. Do not compile or create a visible bundle without dependencies.
 if [[ -x /opt/homebrew/bin/brew ]]; then
@@ -33,8 +53,8 @@ ensure_formula() {
 lame="$(ensure_formula lame libmp3lame.dylib)"
 tdlib="$(ensure_formula tdlib libtdjson.dylib)"
 ort="$(bash scripts/prepare-ort.sh)"
-swift build -c release --arch arm64 -Xcc -DNOISE_BUNDLED_ORT -Xcc "-I$ort/include"
-bin="$(swift build -c release --arch arm64 --show-bin-path)"
+xcrun swift build -c release --arch arm64 -Xcc -DNOISE_BUNDLED_ORT -Xcc "-I$ort/include"
+bin="$(xcrun swift build -c release --arch arm64 --show-bin-path)"
 out="$(pwd)/dist"
 # Build in a private staging directory. Publish the .app only after the
 # executable, Info.plist, icon, libraries and signature have been verified.
