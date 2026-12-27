@@ -152,3 +152,7 @@ base RPC Share/Party y control multidispositivo, historial de chat local
 y administración de aprobaciones y usuarios. La sincronización social
 completa, el runtime Nøise K para iOS y la paridad visual y administrativa
 siguen pendientes. Compilación pendiente de CI; no se declara estabilidad.
+
+### iOS 0.3.1
+
+Navegación de colecciones, biblioteca personal Spotify e importación de coincidencias sin audio externo; ajustes de preparación, pausa y confirmación de Share y selección remota. Pendiente validación y paridad total.

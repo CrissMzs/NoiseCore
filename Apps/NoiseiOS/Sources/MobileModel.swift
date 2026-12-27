@@ -72,6 +72,8 @@ final class MobileModel:ObservableObject{
     private var shareBusy=false
     private var sharedPrepared:String?
     private var sharedStarted:String?
+    private var sharedReadyKey:String?
+    private var sharedStartAttempt:String?
     private var sharePublished:DeviceTransport?
     private var sharePublishedAt=Date.distantPast
     private var sharedCommands=Set<String>()
@@ -152,7 +154,7 @@ final class MobileModel:ObservableObject{
     private func invalidate(){
         epoch=UUID();refreshTask?.cancel();refreshTask=nil;syncTask?.cancel();syncTask=nil;downloadTask?.cancel();downloadTask=nil;lyricTask?.cancel()
         images.values.forEach{$0.cancel()};images=[:];memory.removeAllObjects();player.persist();player.stop()
-        shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;shareBusy=false;deviceBusy=false;shareSnapshot=nil;deviceSnapshot=nil;sharedPrepared=nil;sharedStarted=nil;sharedCommands=[];partyRounds=[];approvals=nil;managedUsers=[];chatCache=[:]
+        shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;shareBusy=false;deviceBusy=false;shareSnapshot=nil;deviceSnapshot=nil;sharedPrepared=nil;sharedStarted=nil;sharedReadyKey=nil;sharedStartAttempt=nil;sharedCommands=[];partyRounds=[];approvals=nil;managedUsers=[];chatCache=[:]
         statsTask?.cancel();statsTask=nil;graphTask?.cancel();graph=nil;social=nil;spotify=nil;originPlaylist=nil;motionCache=nil;tracker=ListeningTracker()
         annualPreview=false;busy=false;downloadActive=nil;progress=nil;lyrics=nil;lyricsSaved=false
     }
@@ -250,6 +252,10 @@ final class MobileModel:ObservableObject{
     }
     func play(_ track:Track,in tracks:[Track],playlist:Playlist?=nil){
         if let room=shareSnapshot?.room,room.host != member?.id{notice="El anfitrión administra la reproducción. Usa los controles de Nøise Share.";return}
+        if deviceSnapshot?.active()==true,!ownsDevice,shareSnapshot?.room==nil{
+            guard !track.isLocal else{notice="Esta canción local no está disponible en el otro dispositivo.";return}
+            Task{do{_ = try await deviceRequest("command",args:["p_command":.object(["type":.string("select"),"track":.string(track.id),"position":.number(0)])])}catch{notice=error.localizedDescription}};return
+        }
         let rows=tracks.filter{playable($0)}
         guard rows.contains(where:{$0.id==track.id})else{notice="Esta canción aún no está disponible sin conexión.";return}
         originPlaylist=playlist?.id
@@ -499,6 +505,35 @@ extension MobileModel {
         else{let path=kind == .track ? "search":"search/"+kind.rawValue;page=try StorePageResult(raw:await client.deezerCatalog(path:path,query:query,index:index),kind:kind)}
         guard epoch==token else{throw NoiseError.changedAccount};return page
     }
+    func storeCollection(_ item:StoreItem,index:Int=0)async throws->StorePageResult{
+        guard let client,member != nil,!offline,online,item.kind != .track else{throw NoiseError.invalidResponse}
+        let token=epoch,kind:StoreKind=item.kind == .artist ? .album:.track
+        let result:StorePageResult
+        if item.id.hasPrefix("s"){
+            guard let spotify else{throw SpotifyFailure.login}
+            result=try await spotify.page(kind:kind,index:index,context:item)
+        }else{
+            let path=item.kind.rawValue+"/"+item.remoteID+(item.kind == .artist ? "/albums":"/tracks")
+            result=try StorePageResult(raw:await client.deezerCatalog(path:path,index:index),kind:kind,context:item)
+        }
+        guard epoch==token,!offline,!Task.isCancelled else{throw NoiseError.changedAccount};return result
+    }
+    func spotifyPersonal(kind:StoreKind,index:Int)async throws->StorePageResult{
+        guard let spotify,member != nil,!offline,online else{throw SpotifyFailure.login}
+        let token=epoch
+        let page=try await spotify.page(kind:kind,index:index,personal:true)
+        guard epoch==token,!offline,!Task.isCancelled else{throw NoiseError.changedAccount};return page
+    }
+    func importMatches(_ items:[StoreItem],name:String)->Int{
+        let index=StoreMatchIndex(catalog:visible)
+        let ids=items.compactMap{index.match($0)?.id}
+        let batches=ImportBatch.split(ids)
+        for (i,batch) in batches.enumerated(){
+            let title=batches.count>1 ? name+" "+String(i+1):name
+            edit(.init(.createImport,target:UUID().uuidString.lowercased(),text:String(title.prefix(120)),trackIDs:batch))
+        }
+        return Set(ids).count
+    }
     func spotifyLogin()throws->SpotifyLogin{try SpotifyLogin(client:spotifyClient)}
     func connectSpotify(_ login:SpotifyLogin,callback:URL)async throws{
         guard let uid=member?.id,let config else{throw NoiseError.changedAccount}
@@ -557,7 +592,7 @@ extension MobileModel{
         do{
             let old=shareSnapshot?.room
             let snapshot=try await shareRequest(old == nil ? .snapshot:.heartbeat,args:old.map{["p_room":.string($0.id)]} ?? [:])
-            guard let room=snapshot.room else{if old?.mode == .both{player.pause()};sharedPrepared=nil;sharedStarted=nil;return}
+            guard let room=snapshot.room else{if old?.mode == .both{player.pause()};sharedPrepared=nil;sharedStarted=nil;sharedReadyKey=nil;sharedStartAttempt=nil;sharePublished=nil;return}
             let host=room.host==uid
             let roomArg:[String:JSONValue]=["p_room":.string(room.id)]
             if host,let command=room.command,sharedCommands.insert(command.id).inserted{
@@ -576,20 +611,25 @@ extension MobileModel{
                 _ = try await shareRequest(.ack,args:["p_room":.string(room.id),"p_command":.string(command.id),"p_playing":.bool(player.error==nil)])
             }
             if room.mode == .both{
-                if host,room.phase != "preparing",room.phase != "scheduled",let song=player.track,!song.isLocal,room.trackID != song.id,player.wantsPlayback{
+                if host,room.phase != "preparing",room.phase != "scheduled",let song=player.track,!song.isLocal,(room.trackID != song.id || room.phase=="paused"),player.wantsPlayback{
                     let transport=player.transport;player.pause()
                     _ = try await shareRequest(.prepare,args:["p_room":.string(room.id),"p_track":.string(song.id),"p_entry":transport.entry.map{.string($0)} ?? .null,"p_position":.number(transport.position),"p_duration":.number(transport.duration),"p_playing":.bool(true)]);return
                 }
                 if let id=room.trackID,let song=rows([id]).first,playable(song){
                     if room.phase=="preparing",sharedPrepared != room.key{
-                        if player.track?.id != id || !player.sharedReady{player.prepareShared(song,at:room.position)}else{player.pause();player.seek(room.position)}
-                        sharedPrepared=room.key;sharedStarted=nil;return
+                        player.prepareShared(song,at:room.position)
+                        sharedPrepared=room.key;sharedStarted=nil;sharedReadyKey=nil;sharedStartAttempt=nil;return
                     }
-                    if room.phase=="preparing",sharedPrepared==room.key,player.sharedReady{
-                        _ = try await shareRequest(.ready,args:["p_room":.string(room.id),"p_generation":.number(room.generation)]);return
+                    if room.phase=="preparing",sharedPrepared==room.key,sharedReadyKey != room.key,player.sharedReady{
+                        _ = try await shareRequest(.ready,args:["p_room":.string(room.id),"p_generation":.number(room.generation)]);sharedReadyKey=room.key;return
                     }
-                    if room.phase=="scheduled",sharedStarted != room.key,(snapshot.secondsToStart() ?? 0)<=0.10,player.sharedReady{
-                        sharedStarted=room.key;player.resume();_ = try await shareRequest(.started,args:["p_room":.string(room.id),"p_generation":.number(room.generation)]);return
+                    if room.phase=="scheduled",sharedStarted != room.key,(snapshot.secondsToStart() ?? 0)<=0,player.sharedReady{
+                        if sharedStartAttempt != room.key{sharedStartAttempt=room.key;player.resume();return}
+                        if player.playing{_ = try await shareRequest(.started,args:["p_room":.string(room.id),"p_generation":.number(room.generation)]);sharedStarted=room.key;return}
+                    }
+                    if room.phase=="scheduled",sharedStarted==room.key{
+                        if host,!player.wantsPlayback{let packet=ShareRequest.transport(.publish,room:room.id,transport:player.transport);_ = try await shareRequest(packet.action,args:packet.args);return}
+                        if !host,player.playing,abs(player.position-snapshot.position())>2.5{player.seek(snapshot.position())}
                     }
                     if !host,room.phase=="paused",player.wantsPlayback{player.pause()}
                 }
@@ -601,6 +641,7 @@ extension MobileModel{
                     _ = try await shareRequest(packet.action,args:packet.args)
                 }
             }
+            if room.mode == .single,!host,player.wantsPlayback{player.pause()}
             if host,let party=room.party{
                 if party.closed,let winner=party.winner,partyRounds.insert(party.round).inserted,let song=rows([winner]).first,playable(song){player.insertNext(song)}
                 else if !party.closed,party.remaining(position:snapshot.position())<=0{_ = try await shareRequest(.partyClose,args:roomArg.merging(["p_entry":.string(party.round)]){$1})}

@@ -1,4 +1,4 @@
-# NøiseCore iOS · 0.3.0 (desarrollo)
+# NøiseCore iOS · 0.3.1 (desarrollo)
 
 Cliente SwiftUI nativo para iPhone/iPad (iOS 17+). El producto compartido
 `NoiseCore` se consume mediante una dependencia local de Swift Package
@@ -62,6 +62,10 @@ Sin cuenta, puedes importar archivos de audio propios desde Archivos.
   preparación y votación implementadas, aún no equivalen a sincronización
   completa y comprobada de extremo a extremo.
 - Caché de chat y administración de aprobaciones y usuarios según permisos.
+- Navegación paginada de álbumes, artistas y playlists de Deezer/Spotify,
+  consulta de playlists y favoritas propias de Spotify e importación de
+  coincidencias del catálogo autorizado. Ajustes de preparación y confirmación
+  de Share, con cola del anfitrión preservada.
 
 No es todavía paridad 1:1: faltan el runtime de Nøise K firmado para iOS,
 integraciones externas, editor y gestos completos, refinamiento visual y

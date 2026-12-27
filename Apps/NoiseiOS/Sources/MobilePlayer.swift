@@ -128,9 +128,10 @@ final class MobilePlayer: ObservableObject {
     }
     var transport:DeviceTransport{.init(track:track?.id,entry:track == nil ? nil:entry.uuidString.lowercased(),position:position,duration:duration,playing:playing && !loading)}
     var wantsPlayback:Bool{wantsPlay}
-    var sharedReady:Bool{engine.currentItem?.status == .readyToPlay && !loading}
+    private var seekingShared=false
+    var sharedReady:Bool{engine.currentItem?.status == .readyToPlay && !loading && !seekingShared}
     func prepareShared(_ song:Track,at position:Double){
-        queue=[song];index=0;load(song,offset:position,play:false,preferPCM:false,preparePaused:true)
+        if track?.id != song.id || !queue.indices.contains(index){queue=[song];index=0};load(song,offset:position,play:false,preferPCM:false,continuation:track?.id==song.id,preparePaused:true)
     }
     func selectShared(_ song:Track,at position:Double,play:Bool){queue=[song];index=0;load(song,offset:position,play:play,preferPCM:false,preparePaused:!play)}
     func insertNext(_ song:Track){guard !pcm.hasCommittedNext else{return};let at=min(queue.count,index+1);queue.insert(song,at:at);preparedNext=nil;refreshMix();persist()}
@@ -196,8 +197,9 @@ final class MobilePlayer: ObservableObject {
             Task{@MainActor in guard let self,self.epoch==token else{return};self.advance(automatic:true)}
         }
         if offset>0{
+            seekingShared=true
             engine.seek(to:CMTime(seconds:offset,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero){[weak self] _ in
-                Task{@MainActor in guard let self,self.epoch==token,self.wantsPlay else{return};self.begin()}
+                Task{@MainActor in guard let self,self.epoch==token else{return};self.seekingShared=false;if self.wantsPlay{self.begin()}}
             }
         }else if wantsPlay{begin()}
     }
@@ -348,7 +350,7 @@ final class MobilePlayer: ObservableObject {
         }
     }
     private func clearItem(){
-        recovery?.cancel();recovery=nil;pcm.stop();usingPCM=false;pcmSegment=nil;preparedNext=nil;blendProgress=0;localPlayback=false
+        recovery?.cancel();recovery=nil;pcm.stop();usingPCM=false;pcmSegment=nil;preparedNext=nil;blendProgress=0;localPlayback=false;seekingShared=false
         engine.pause();status=nil;effects=nil
         if let ended{NotificationCenter.default.removeObserver(ended);self.ended=nil}
         engine.replaceCurrentItem(with:nil)
