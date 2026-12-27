@@ -26,7 +26,7 @@ public struct LyricRibbons: View {
                         let y = (layer == 0 ? 49.0 : 53.0) + sin(t * .pi*3.15+p+l*1.6)*a + sin(t * .pi*4.2-p*0.42+l*0.9)*a*0.13
                         let swell = 0.5+0.5*sin(t * .pi*3-p*0.6+l*2.1)
                         let depth = lower ? 1.2 + ((layer == 0 ? 9.5 : 7.5)+e*3.8)*swell : 0
-                        return CGPoint(x: size.width*t,y: size.height*(y+depth)/100)
+                        return CGPoint(x: size.width * CGFloat(t), y: size.height * CGFloat((y + depth) / 100.0))
                     }
                     var line = Path()
                     line.move(to: point(0,lower:false))
