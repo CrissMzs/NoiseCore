@@ -12,6 +12,7 @@ on:
       - 'Sources/NoiseMP3/**'
       - 'Sources/NoiseORT/**'
       - 'Package.swift'
+      - 'scripts/build-ios-simulator.sh'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
 permissions:
@@ -34,7 +35,13 @@ jobs:
           python3 -c 'import json; schemes = json.load(open("/tmp/noisecore-schemes.json"))["workspace"]["schemes"]; print(schemes); assert {"NoiseMac","NoiseiOS"}.issubset(schemes), "Expected both native schemes"'
       - name: Build macOS from root workspace
         run: xcodebuild -workspace NoiseCore.xcworkspace -scheme NoiseMac -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath DerivedData/Mac CODE_SIGNING_ALLOWED=NO build
-      - name: Build iOS simulator from root workspace
+      - name: Build iOS simulator from root workspace (project settings)
         run: xcodebuild -workspace NoiseCore.xcworkspace -scheme NoiseiOS -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData/iOSSimulator CODE_SIGNING_ALLOWED=NO build
+      - name: Verify ARM64 simulator app and shared module
+        run: |
+          xcrun lipo -verify_arch arm64 DerivedData/iOSSimulator/Build/Products/Debug-iphonesimulator/NoiseiOS.app/NoiseiOS
+          test -f DerivedData/iOSSimulator/Build/Products/Debug-iphonesimulator/NoiseCore.swiftmodule/arm64-apple-ios-simulator.swiftmodule
+      - name: Build with explicit ARM64 overrides for all dependencies
+        run: bash scripts/build-ios-simulator.sh
       - name: Build iPhone device without signing
         run: xcodebuild -project Apps/NoiseiOS/NoiseiOS.xcodeproj -scheme NoiseiOS -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath DerivedData/iOSDevice CODE_SIGNING_ALLOWED=NO build

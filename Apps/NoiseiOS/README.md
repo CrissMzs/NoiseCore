@@ -24,6 +24,18 @@ una compilación previa, cierra Xcode, abre el workspace y limpia la compilació
 (Product → Clean Build Folder).
 
 Elige el esquema **NoiseiOS** y un simulador iPhone, después Run (⌘R).
+El SDK de simulador de este cliente se configura para ARM64 (Apple Silicon),
+no para Rosetta/Intel. Los ajustes de macOS y de iPhone físico no cambian.
+Si Xcode sigue reutilizando una arquitectura incorrecta, compila desde la raíz:
+
+```bash
+bash scripts/build-ios-simulator.sh
+```
+
+Este comando aplica ARM64 a todo el grafo de dependencias y comprueba el
+binario y el módulo compartido. Para instalar y abrir la app en un simulador
+ya iniciado, utiliza `bash scripts/build-ios-simulator.sh --run`.
+
 Para un iPhone físico, selecciona tu equipo de desarrollo en Signing &
 Capabilities, conecta el iPhone, activa Developer Mode si iOS lo requiere,
 y elige ese destino antes de ejecutar. Si el identificador no está disponible
