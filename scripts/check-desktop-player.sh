@@ -52,6 +52,14 @@ assert 'graphLane(outgoing:true' in mix and 'graphLane(outgoing:false' in mix
 assert 'Previsualizar mezcla' in mix and 'Copiar layout en bajos' in mix
 assert 'SettingsAudioContent(model:model,colors:colors).equatable()' in settings
 assert 'downloadProgressUpdate' in model
+assert 'MacWindowHost' in (sources/'NoiseMacApp.swift').read_text()
+assert 'model.objectWillChange' not in settings
+assert 'model.objectWillChange' not in main
+assert 'AudioWaveform.envelope' in mix and 'AudioWaveform.read(' not in mix
+assert 'private actor MixPreviewOutput' in mix and 'constrainedMarks' in mix
+assert 'libraryWriteQueue.async' in model and 'persistLibrary(updated,completion:completion)' in model
+assert 'Task.detached(priority:.utility)' in settings
+assert 'model.cloudChanges' in activity
 print('Mixes: shared visual timeline, boundary seek, two-lane editor and isolated settings.')
 print('Performance: targeted player subscriptions, lazy audio settings, asynchronous Moments and state writes.')
 print('Desktop player: explicit-only expansion, fixed top transport and in-window immersive view.')

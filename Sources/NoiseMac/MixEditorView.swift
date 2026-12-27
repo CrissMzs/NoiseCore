@@ -3,29 +3,43 @@ import AVFoundation
 import Combine
 import NoiseCore
 
+struct MixEditorContext:Identifiable,Sendable {
+    let id=UUID()
+    let playlistID:String
+    let accountID:String?
+    let a:Track,b:Track
+    let pairKey:String
+    let initial:MixPlan
+    let previous:MixPlan?,following:MixPlan?
+    let previousDuration:Double,followingDuration:Double
+}
+
 @MainActor
 struct MixTrackList: View {
-    @ObservedObject var model:AppModel
+    let model:AppModel
     let playlist:Playlist
     let rows:[Track]
-    @State private var selected: Pair?
-    struct Pair: Identifiable {let id:String;let index:Int}
     var body:some View {
-        let mix=playlist.mix
+        let mix=model.mixIndex(playlist)
         LazyVStack(spacing:2) {
             ForEach(Array(rows.enumerated()),id:\.offset) { index, song in
-                TrackRow(model:model,player:model.player,song:song,context:rows,removableFrom:playlist.id)
+                TrackRow(model:model,player:model.player,song:song,context:rows,removableFrom:playlist.id).id(song.id)
                 if index+1<rows.count {
-                    let pair=PlaylistMix.key(song.id,rows[index+1].id)
+                    let next=rows[index+1]
+                    let pair=PlaylistMix.key(song.id,next.id)
+                    let saved=mix.storedPlan(key:pair)
                     HStack(spacing:10) {
                         Rectangle().fill(model.color.opacity(0.5)).frame(width:1,height:24).padding(.leading,21)
                         Button {
-                            selected=Pair(id:pair,index:index)
+                            model.presentation.mix=MixEditorContext(playlistID:playlist.id,accountID:model.account?.id,a:song,b:next,pairKey:pair,initial:saved ?? MixPlan(),
+                                previous:index>0 ? mix.plan(rows[index-1].id,song.id):nil,
+                                following:index+2<rows.count ? mix.plan(next.id,rows[index+2].id):nil,
+                                previousDuration:index>0 ? rows[index-1].duration:0,followingDuration:index+2<rows.count ? rows[index+2].duration:0)
                         } label: {
                             HStack(spacing:7){
                                 Image(systemName:"record.circle")
-                                Text(mix.pairs[pair] == nil ? "Auto" : "Personalizada")
-                                Text(String(format:"%.1f s",mix.plan(song.id,rows[index+1].id).duration)).monospacedDigit()
+                                Text(saved == nil ? "Auto" : "Personalizada")
+                                Text(String(format:"%.1f s",(saved ?? MixPlan()).duration)).monospacedDigit()
                                 Image(systemName:"chevron.right").font(.caption2)
                             }.font(.caption.weight(.medium)).foregroundStyle(model.color).padding(.vertical,5).padding(.horizontal,9)
                                 .background(model.color.opacity(0.09),in:Capsule())
@@ -34,52 +48,61 @@ struct MixTrackList: View {
                     }
                 }
             }
-        }.sheet(item:$selected){ item in
-            if rows.indices.contains(item.index+1) {
-                MixEditorView(model:model,playlistID:playlist.id,rows:rows,index:item.index)
-            }
         }
+    }
+}
+
+/// Serialize AVAudioEngine lifecycle away from the UI. Generation tokens
+/// prevent a delayed stop or completion from interrupting a newer preview.
+private actor MixPreviewOutput {
+    private var engine:AVAudioEngine?
+    private var player:AVAudioPlayerNode?
+    private var revision=0
+    private func clear(){player?.stop();engine?.stop();player=nil;engine=nil}
+    func stop(_ token:Int){guard token>=revision else{return};revision=token;clear()}
+    func play(_ prepared:PCMTransitionRenderer.Prepared,token:Int,finished:@escaping @Sendable ()->Void)throws->Bool{
+        guard token>=revision else{return false}
+        revision=token;clear()
+        let graph=AVAudioEngine(),node=AVAudioPlayerNode()
+        graph.attach(node);graph.connect(node,to:graph.mainMixerNode,format:prepared.audio.format)
+        try graph.start();engine=graph;player=node
+        node.scheduleBuffer(prepared.audio,at:nil,options:[],completionCallbackType:.dataPlayedBack){_ in finished()}
+        node.play();return true
     }
 }
 
 @MainActor
 private final class MixPreview:ObservableObject {
-    private var engine:AVAudioEngine?
-    private var player:AVAudioPlayerNode?
+    private let output=MixPreviewOutput()
     private var flight:Task<Void,Never>?
-    private var generation=UUID()
+    private var generation=0
     private var previewDuration=1.0
-    var progress:Double{
-        guard playing,let player,let time=player.lastRenderTime,let clock=player.playerTime(forNodeTime:time),clock.sampleRate>0 else{return 0}
-        return MixPlan.clamp(Double(clock.sampleTime)/clock.sampleRate/max(0.001,previewDuration),0,1)
-    }
+    private var started=0.0
+    var progress:Double{playing ? MixPlan.clamp((ProcessInfo.processInfo.systemUptime-started)/max(0.001,previewDuration),0,1):0}
     @Published var playing=false
     @Published var preparing=false
     @Published var error:String?
     func stop() {
-        guard flight != nil || engine != nil || playing || preparing else{return}
-        generation=UUID();flight?.cancel();flight=nil
-        player?.stop();engine?.stop();player=nil;engine=nil;preparing=false;playing=false
+        guard flight != nil || playing || preparing else{return}
+        generation+=1;flight?.cancel();flight=nil
+        let token=generation,output=output
+        Task{await output.stop(token)}
+        if preparing{preparing=false};if playing{playing=false}
     }
     func start(outgoing:URL,incoming:URL,plan:MixPlan) {
-        stop();preparing=true;error=nil
+        stop();generation+=1;preparing=true;error=nil
         let epoch=generation
         flight=Task { [weak self] in
             do {
-                let work=Task.detached(priority:.userInitiated){
-                    // The renderer reads only the transition and rate recovery.
-                    try PCMTransitionRenderer.prepare(outgoing:outgoing,incoming:incoming,plan:plan)
-                }
+                let work=Task.detached(priority:.userInitiated){try PCMTransitionRenderer.prepare(outgoing:outgoing,incoming:incoming,plan:plan)}
                 let prepared=try await withTaskCancellationHandler(operation:{try await work.value},onCancel:{work.cancel()})
                 guard !Task.isCancelled,let self,self.generation==epoch else{return}
-                let engine=AVAudioEngine(),node=AVAudioPlayerNode()
-                engine.attach(node);engine.connect(node,to:engine.mainMixerNode,format:prepared.audio.format)
-                try engine.start()
-                self.engine=engine;self.player=node;self.previewDuration=Double(prepared.boundaryFrame)/prepared.audio.format.sampleRate;self.preparing=false;self.playing=true
-                node.scheduleBuffer(prepared.audio,at:nil,options:[],completionCallbackType:.dataPlayedBack) { [weak self] _ in
-                    Task { @MainActor in if self?.generation==epoch {self?.stop()} }
+                let played=try await self.output.play(prepared,token:epoch){[weak self] in
+                    Task{@MainActor in if self?.generation==epoch{self?.stop()}}
                 }
-                node.play()
+                guard played,!Task.isCancelled,self.generation==epoch else{return}
+                self.previewDuration=Double(prepared.boundaryFrame)/prepared.audio.format.sampleRate
+                self.started=ProcessInfo.processInfo.systemUptime;self.preparing=false;self.playing=true
             } catch {
                 guard !Task.isCancelled,let self,self.generation==epoch else{return}
                 self.stop();self.error=error.localizedDescription
@@ -91,12 +114,10 @@ private final class MixPreview:ObservableObject {
 @MainActor
 struct MixEditorView: View {
     let model:AppModel
-    let playlistID:String
-    let rows:[Track]
-    let index:Int
+    let context:MixEditorContext
     @Environment(\.dismiss) private var dismiss
     @StateObject private var preview=MixPreview()
-    @State private var plan=MixPlan()
+    @State private var plan:MixPlan
     @State private var lane:MixPlan.Lane = .outVolume
     @State private var chosenLane:Bool?
     @State private var modeSelected=false
@@ -111,33 +132,35 @@ struct MixEditorView: View {
     @State private var outgoingMark=""
     @State private var incomingMark=""
     @State private var error:String?
-    @State private var waveA:[WaveformBin]=[]
-    @State private var waveB:[WaveformBin]=[]
+    @State private var waveA:AudioWaveform.Envelope?
+    @State private var waveB:AudioWaveform.Envelope?
     @State private var realDurationA:Double?
     @State private var realDurationB:Double?
     @State private var fileA:URL?
     @State private var fileB:URL?
     @State private var confirmCopy=false
     @State private var confirmReset=false
-    @State private var accountID:String?
-    init(model:AppModel,playlistID:String,rows:[Track],index:Int){self.model=model;self.playlistID=playlistID;self.rows=rows;self.index=index}
-    private var a:Track {rows[index]}
-    private var b:Track {rows[index+1]}
+    @State private var saving=false
+    init(model:AppModel,context:MixEditorContext){
+        self.model=model;self.context=context
+        _plan=State(initialValue:context.initial)
+        let w=context.initial.window(outDuration:context.a.duration,inDuration:context.b.duration)
+        _outgoingMark=State(initialValue:MixPlan.label(w.outStart))
+        _incomingMark=State(initialValue:(w.inOffset<0 ? "-":"")+MixPlan.label(abs(w.inOffset)))
+    }
+    private var a:Track{context.a}
+    private var b:Track{context.b}
     private var outDuration:Double{realDurationA ?? a.duration}
     private var inDuration:Double{realDurationB ?? b.duration}
     private var outColor:Color{Color(hex:0xff9284)}
     private var inColor:Color{Color(hex:0x9b92ff)}
-    private var pairKey:String {PlaylistMix.key(a.id,b.id)}
-    private var currentMix:PlaylistMix?{model.playlist(playlistID)?.mix}
-    private var floor:Double {
-        guard index>0,let m=currentMix else{return 0}
-        let p=m.plan(rows[index-1].id,a.id)
-        return p.incomingFloor(p.window(outDuration:rows[index-1].duration,inDuration:outDuration))
+    private var floor:Double{
+        guard let p=context.previous else{return 0}
+        return p.incomingFloor(p.window(outDuration:context.previousDuration,inDuration:outDuration))
     }
-    private var ceiling:Double {
-        guard index+2<rows.count,let m=currentMix else{return .infinity}
-        let p=m.plan(b.id,rows[index+2].id)
-        return p.window(outDuration:inDuration,inDuration:rows[index+2].duration).outStart
+    private var ceiling:Double{
+        guard let p=context.following else{return .infinity}
+        return p.window(outDuration:inDuration,inDuration:context.followingDuration).outStart
     }
     private var window:MixPlan.Window{plan.window(outDuration:outDuration,inDuration:inDuration)}
     var body:some View {
@@ -149,7 +172,7 @@ struct MixEditorView: View {
                 Text("BETA").font(.caption2.bold()).foregroundStyle(.secondary)
                 Spacer()
                 Button{confirmReset=true}label:{Image(systemName:"trash")}.buttonStyle(.plain).help("Eliminar todos los puntos")
-                Button("Guardar"){save()}.buttonStyle(.borderedProminent)
+                Button(saving ? "Guardando…":"Guardar"){save()}.buttonStyle(.borderedProminent).disabled(saving)
             }.padding(18)
             Divider()
             ScrollView {
@@ -159,7 +182,7 @@ struct MixEditorView: View {
                         graphLane(outgoing:true,bins:waveA)
                         Button{
                             if preview.playing || preview.preparing{preview.stop()}
-                            else if let fileA,let fileB{preview.start(outgoing:fileA,incoming:fileB,plan:plan)}
+                            else if let fileA,let fileB{model.player.pauseForPreview();preview.start(outgoing:fileA,incoming:fileB,plan:plan)}
                         }label:{
                             Label(preview.playing ? "Pausar muestra":"Previsualizar mezcla",systemImage:preview.playing ? "pause.fill":"play.fill")
                             if preview.preparing{ProgressView().controlSize(.small)}
@@ -205,34 +228,32 @@ struct MixEditorView: View {
                     }.padding(14).background(.secondary.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
                 }.padding(18)
             }
-        }.frame(minWidth:540,idealWidth:700,maxWidth:760,minHeight:480,idealHeight:760,maxHeight:820)
+        }.disabled(saving).frame(minWidth:540,idealWidth:700,maxWidth:760,minHeight:480,idealHeight:760,maxHeight:820)
         .task {
-            accountID=model.account?.id
-            plan=currentMix?.plan(a.id,b.id) ?? MixPlan()
-            updateLabels()
-            model.player.pauseForPreview()
+            // Give the sheet its first frame before resolving local media.
+            do{try await Task.sleep(for:.milliseconds(70))}catch{return}
             let cache=OfflineStore(root:workRoot)
-            fileA=model.localAudio(a);fileB=model.localAudio(b)
-            if fileA==nil{fileA=try? await model.mixEditorAudio(a,cache:cache)}
-            if !Task.isCancelled,fileB==nil{fileB=try? await model.mixEditorAudio(b,cache:cache)}
-            if Task.isCancelled {try? FileManager.default.removeItem(at:cache.root);return}
+            defer{if Task.isCancelled{let root=cache.root;Task.detached(priority:.utility){try? FileManager.default.removeItem(at:root)}}}
+            fileA=try? await model.mixEditorAudio(a,cache:cache)
+            guard !Task.isCancelled else{return}
+            fileB=try? await model.mixEditorAudio(b,cache:cache)
+            guard !Task.isCancelled else{return}
             let first=fileA,second=fileB
-            let measures=Task.detached(priority:.utility){()->(Double?,Double?) in
-                func duration(_ url:URL?)->Double?{
-                    guard let url,let file=try? AVAudioFile(forReading:url),file.processingFormat.sampleRate>0 else{return nil}
-                    return Double(file.length)/file.processingFormat.sampleRate
-                }
-                return (duration(first),duration(second))
+            let job=Task.detached(priority:.utility){()->(AudioWaveform.Envelope?,AudioWaveform.Envelope?) in
+                let x=first.flatMap{try? AudioWaveform.envelope($0)}
+                guard !Task.isCancelled else{return (nil,nil)}
+                return (x,second.flatMap{try? AudioWaveform.envelope($0)})
             }
-            let durations=await measures.value
-            guard !Task.isCancelled else{try? FileManager.default.removeItem(at:cache.root);return}
-            realDurationA=durations.0;realDurationB=durations.1;updateLabels()
+            let result=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
+            guard !Task.isCancelled else{return}
+            let labelsWereCurrent=outgoingMark==MixPlan.label(window.outStart) && incomingMark==signedLabel(window.inOffset)
+            waveA=result.0;waveB=result.1
+            realDurationA=result.0?.duration;realDurationB=result.1?.duration
+            if labelsWereCurrent{updateLabels()}
             preparingFiles=false
             if fileA==nil || fileB==nil{waveStatus="No se pudo preparar el audio. Puedes editar y guardar las curvas."}
         }
-        .task(id:waveRequest(outgoing:true)){await readWave(outgoing:true)}
-        .task(id:waveRequest(outgoing:false)){await readWave(outgoing:false)}
-        .onReceive(model.$account){member in if let accountID,member?.id != accountID{preview.stop();dismiss()}}
+        .onReceive(model.$account){member in if member?.id != context.accountID{preview.stop();dismiss()}}
         .onDisappear{preview.stop();let root=workRoot;Task.detached(priority:.utility){try? FileManager.default.removeItem(at:root)}}
         .confirmationDialog("¿Copiar layout en bajos?",isPresented:$confirmCopy,titleVisibility:.visible){
             Button("Copiar"){preview.stop();plan.copyVolumeToBass(outgoing:lane.outgoing);pending=false;selectedTime=nil}
@@ -257,27 +278,12 @@ struct MixEditorView: View {
             Spacer();Text(durationLabel(track.duration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
     }
-    private struct WaveRequest:Equatable{
-        let url:URL?
-        let start:Double
-        let length:Double
-        let delay:Double
-    }
-    private func waveRequest(outgoing:Bool)->WaveRequest{
-        WaveRequest(url:outgoing ? fileA:fileB,start:outgoing ? window.outStart:window.inStart,
-                    length:outgoing ? window.outLength*plan.outRate:max(0,window.duration-window.inDelay)*plan.inRate,
-                    delay:outgoing ? 0:window.inDelay)
-    }
-    private func readWave(outgoing:Bool)async{
-        let request=waveRequest(outgoing:outgoing)
-        guard let file=request.url else{return}
-        do{try await Task.sleep(for:.milliseconds(120))}catch{return}
-        let job=Task.detached(priority:.utility){(try? AudioWaveform.read(file,count:180,start:request.start,length:request.length)) ?? []}
-        let result=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
-        guard !Task.isCancelled,request==waveRequest(outgoing:outgoing) else{return}
-        if outgoing{waveA=result}else{waveB=result}
-    }
-    private func graphLane(outgoing:Bool,bins:[WaveformBin])->some View{
+    private func graphLane(outgoing:Bool,bins envelope:AudioWaveform.Envelope?)->some View{
+        let w=window
+        let bins=envelope?.slice(start:outgoing ? w.outStart:w.inStart,
+            length:outgoing ? w.outLength*plan.outRate:max(0,w.duration-w.inDelay)*plan.inRate) ?? []
+        let delay=outgoing ? 0:CGFloat(w.inDelay/max(0.001,w.duration))
+        let length=outgoing ? CGFloat(w.outLength/max(0.001,w.duration)):1-delay
         let color=outgoing ? outColor:inColor
         let volume:MixPlan.Lane=outgoing ? .outVolume:.inVolume
         let bass:MixPlan.Lane=outgoing ? .outBass:.inBass
@@ -285,21 +291,21 @@ struct MixEditorView: View {
             let w=max(1,geo.size.width-16),h=max(1,geo.size.height-16)
             ZStack(alignment:.topLeading){
                 RoundedRectangle(cornerRadius:10).fill(color.opacity(0.08))
-                Canvas{context,size in
+                Canvas(rendersAsynchronously:true){context,size in
                     let width=size.width,height=size.height
                     for i in 0...4{
                         let y=height*CGFloat(i)/4
                         var path=Path();path.move(to:CGPoint(x:0,y:y));path.addLine(to:CGPoint(x:width,y:y))
                         context.stroke(path,with:.color(.secondary.opacity(0.15)),lineWidth:1)
                     }
-                    let delay=outgoing ? 0:CGFloat(window.inDelay/max(0.001,window.duration))
-                    let length=outgoing ? CGFloat(window.outLength/max(0.001,window.duration)):1-delay
                     let step=width*length/CGFloat(max(1,bins.count))
+                    var bars=Path()
                     for (i,bin) in bins.enumerated(){
                         let amplitude=max(1,min(height,CGFloat(bin.peak*0.65+bin.rms)*height))
                         let rect=CGRect(x:width*delay+CGFloat(i)*step,y:(height-amplitude)/2,width:max(0.6,step*0.72),height:amplitude)
-                        context.fill(Path(rect),with:.color(color.opacity(0.38)))
+                        bars.addRect(rect)
                     }
+                    context.fill(bars,with:.color(color.opacity(0.38)))
                 }.padding(8)
                 if bins.isEmpty{
                     Text(preparingFiles ? "Cargando ondas…":"Ondas no disponibles").font(.caption2).foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -411,8 +417,7 @@ struct MixEditorView: View {
                 Button("−"){shift(out:outgoing,by:-0.01)};Button("+"){shift(out:outgoing,by:0.01)}
             }
             Slider(value:Binding(get:{MixPlan.clamp(current,minimum,max(minimum+0.01,maximum))},set:{value in
-                if outgoing{outgoingMark=MixPlan.label(value)}else{incomingMark=signedLabel(value)}
-                applyMarks()
+                setMark(outgoing,value)
             }),in:minimum...max(minimum+0.01,maximum),step:0.01)
         }
     }
@@ -442,17 +447,18 @@ struct MixEditorView: View {
         next.inOffset=incomingMark.hasPrefix("-") ? -entered:entered
         accept(next)
     }
-    private func shift(out:Bool,by:Double){
-        if out{outgoingMark=MixPlan.label(max(0,window.outStart+by))}
-        else{let value=window.inOffset+by;incomingMark=(value<0 ? "-":"")+MixPlan.label(abs(value))}
-        applyMarks()
+    private func setMark(_ outgoing:Bool,_ value:Double){
+        var next=plan
+        if outgoing{next.outOffset=outDuration-next.duration*next.outRate-value}else{next.inOffset=value}
+        accept(next)
     }
+    private func shift(out:Bool,by:Double){setMark(out,out ? max(0,window.outStart+by):window.inOffset+by)}
     private func accept(_ proposed:MixPlan,strict:Bool=false){
         preview.stop()
         do{
-            let candidate=try proposed.constrained(outDuration:outDuration,inDuration:inDuration,outgoingFloor:floor,followingStart:ceiling)
+            let candidate=try proposed.constrainedMarks(outDuration:outDuration,inDuration:inDuration,outgoingFloor:floor,followingStart:ceiling)
             if strict && (abs(candidate.outOffset-proposed.outOffset)>1e-5 || abs(candidate.inOffset-proposed.inOffset)>1e-5){throw MixPlan.ConstraintError.movesSourceMark}
-            plan=candidate;error=nil
+            if candidate != plan{plan=candidate};if error != nil{error=nil}
         }
         catch{self.error=error.localizedDescription}
         updateLabels()
@@ -464,11 +470,12 @@ struct MixEditorView: View {
         updateLabels()
     }
     private func updateLabels(){
-        outgoingMark=MixPlan.label(window.outStart)
-        incomingMark=(window.inOffset<0 ? "-":"")+MixPlan.label(abs(window.inOffset))
+        let out=MixPlan.label(window.outStart),incoming=signedLabel(window.inOffset)
+        if outgoingMark != out{outgoingMark=out}
+        if incomingMark != incoming{incomingMark=incoming}
     }
     private var valid:Bool{
-        guard model.account?.id==accountID,let p=model.playlist(playlistID),p.mix.enabled else{return false}
+        guard model.account?.id==context.accountID,let p=model.playlist(context.playlistID),p.mixEnabled else{return false}
         return zip(p.trackIDs,p.trackIDs.dropFirst()).contains{ $0.0==a.id && $0.1==b.id }
     }
     private func save(){
@@ -478,10 +485,23 @@ struct MixEditorView: View {
         }
         if pending && !commitPoint(){return}
         do{
-            let final=try plan.constrained(outDuration:outDuration,inDuration:inDuration,outgoingFloor:floor,followingStart:ceiling)
-            model.edit(LibraryOperation(.mixPair,target:playlistID,text:pairKey,mixPlan:final))
-            guard model.playlist(playlistID)?.mix.pairs[pairKey] == final else{error="No se pudo guardar la mezcla localmente.";return}
-            preview.stop();dismiss()
+            guard let playlist=model.playlist(context.playlistID),
+                  let index=playlist.trackIDs.firstIndex(of:a.id),playlist.trackIDs.indices.contains(index+1),
+                  playlist.trackIDs[index+1]==b.id else{error="La playlist cambió.";return}
+            let ids=playlist.trackIDs,mix=model.mixIndex(playlist)
+            var currentFloor=floor,currentCeiling=ceiling
+            if index>0,let previous=model.track(ids[index-1]){
+                let p=mix.plan(previous.id,a.id);currentFloor=p.incomingFloor(p.window(outDuration:previous.duration,inDuration:outDuration))
+            }else if index==0{currentFloor=0}
+            if index+2<ids.count,let following=model.track(ids[index+2]){
+                currentCeiling=mix.plan(b.id,following.id).window(outDuration:inDuration,inDuration:following.duration).outStart
+            }else if index+2>=ids.count{currentCeiling = .infinity}
+            let final=try plan.constrained(outDuration:outDuration,inDuration:inDuration,outgoingFloor:currentFloor,followingStart:currentCeiling)
+            saving=true;preview.stop()
+            model.edit(LibraryOperation(.mixPair,target:context.playlistID,text:context.pairKey,mixPlan:final)){ok in
+                saving=false
+                if ok{dismiss()}else{error="No se pudo guardar la mezcla localmente. Inténtalo otra vez."}
+            }
         }catch{self.error=error.localizedDescription}
     }
 }

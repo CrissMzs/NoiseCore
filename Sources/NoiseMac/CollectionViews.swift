@@ -4,7 +4,7 @@ import NoiseCore
 
 @MainActor
 struct CollectionCover: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     let tracks:[Track]
     let cover:String?
     var radius:CGFloat=10

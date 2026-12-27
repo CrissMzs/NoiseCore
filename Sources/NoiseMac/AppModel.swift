@@ -2,6 +2,7 @@ import SwiftUI
 import Combine
 import Network
 import AppKit
+import ImageIO
 import AVFoundation
 import UniformTypeIdentifiers
 import NoiseCore
@@ -242,26 +243,36 @@ final class AppModel: ObservableObject {
     }
     @Published private(set) var catalog: [Track] = [] {didSet{automaticWantedCache=nil}}
     @Published private(set) var local: [Track] = []
-    @Published private(set) var journal = LibraryJournal(){
-        didSet{
-            let snapshot=journal.view
+    @Published private(set) var journal=LibraryJournal()
+    @Published private(set) var libraryRevision=0
+    private var journalSerial=0
+    private var playlistByID:[String:Playlist]=[:]
+    private var playlistMixIndexes:[String:PlaylistMixPairIndex]=[:]
+    private func installJournal(_ updated:LibraryJournal,view:LibrarySnapshot?=nil){
+            let snapshot=view ?? updated.view
+            journal=updated;journalSerial+=1
+            guard snapshot != libraryView else{return}
             let origin=player.originPlaylist
             let previous=libraryView
-            let prior=origin.flatMap{id in previous.playlists.first{$0.id==id}}
+            let prior=origin.flatMap{playlistByID[$0]}
             libraryView=snapshot
             favoriteIDs=Set(snapshot.favorites)
-            orderedPlaylists=snapshot.playlists.enumerated().sorted { a,b in
+            let lists=snapshot.playlists,oldLists=previous.playlists
+            let nextByID=Dictionary(lists.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
+            for id in Array(playlistMixIndexes.keys) where playlistByID[id]?.raw["mix"] != nextByID[id]?.raw["mix"]{playlistMixIndexes[id]=nil}
+            playlistByID=nextByID
+            orderedPlaylists=lists.enumerated().sorted { a,b in
                 if a.element.pinned != b.element.pinned { return a.element.pinned }
                 let x=a.element.pinned ? (a.element.raw["libraryOrder"]["pinAt"].number ?? 0):a.element.lastPlayed
                 let y=b.element.pinned ? (b.element.raw["libraryOrder"]["pinAt"].number ?? 0):b.element.lastPlayed
                 return x != y ? x>y:a.offset<b.offset
             }.map(\.element)
-            if previous.favorites != snapshot.favorites || previous.playlists.map({$0.id}) != snapshot.playlists.map({$0.id}) || previous.playlists.map({$0.trackIDs}) != snapshot.playlists.map({$0.trackIDs}) {automaticWantedCache=nil}
+            if previous.favorites != snapshot.favorites || oldLists.map({$0.id}) != lists.map({$0.id}) || oldLists.map({$0.trackIDs}) != lists.map({$0.trackIDs}) {automaticWantedCache=nil}
             if let origin {
-                let current=snapshot.playlists.first{$0.id==origin}
+                let current=playlistByID[origin]
                 if prior?.raw["mix"] != current?.raw["mix"] || prior?.trackIDs != current?.trackIDs {player.refreshMix()}
             }
-        }
+            libraryRevision+=1
     }
     private var libraryView=LibrarySnapshot()
     private var favoriteIDs=Set<String>()
@@ -284,7 +295,7 @@ final class AppModel: ObservableObject {
     private var statsTask:Task<Void,Never>?
     let preview=NativePreview()
     @Published var homeLayout = HomeLayout() {
-        didSet { if homeLayout != oldValue { try? store.write(homeLayout,name:"home-layout") } }
+        didSet { if homeLayout != oldValue { enqueueState(homeLayout,name:"home-layout") } }
     }
     @Published var spotify: SpotifyCatalog? { didSet { retrySpotifyAfter = .distantPast } }
     @Published var spotifyID = ""
@@ -344,7 +355,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var recommendationWorking=false
     @Published private(set) var recommendationStatus=""
     private var recommendationTask:Task<Void,Never>?
-    private var recommendationEpoch=UUID(),discoveryRevision=UUID()
+    private var recommendationEpoch=UUID()
+    @Published private var discoveryRevision=UUID()
     private var graphCache:DiscoveryGraph?
     private var graphCacheOffline:Bool?
     var downloading:Set<String>{Set(downloadQueue.jobs.filter{$0.phase != .failed}.map(\.id))}
@@ -407,7 +419,11 @@ final class AppModel: ObservableObject {
     @Published var notification: String?
     @Published var route: Route = .home
     @Published var search = ""
-    @Published var settings = false
+    let presentation=MacPresentationState()
+    var settings:Bool {
+        get{presentation.settings}
+        set{presentation.settings=newValue}
+    }
     @Published var lyricsSidebar = false
     @Published private(set) var expandedPlayer = false
     @Published var theme: ThemeMode {
@@ -451,11 +467,24 @@ final class AppModel: ObservableObject {
             }}
         }
     }
-    func finishPendingStateWrites(){stateWriteQueue.sync{}}
+    private let libraryWriteQueue=DispatchQueue(label:"noise.library-writer",qos:.utility)
+    private func persistLibrary(_ value:LibraryJournal,completion:((Bool)->Void)?=nil){
+        let destination=store,epoch=generation
+        libraryWriteQueue.async{[weak self] in
+            let success:Bool
+            do{try destination.write(value,name:"library");success=true}catch{success=false}
+            Task{@MainActor in
+                guard let self,self.generation==epoch else{completion?(false);return}
+                if !success{self.notification="No se pudo guardar el cambio localmente. Intenta de nuevo."}
+                completion?(success)
+            }
+        }
+    }
+    func finishPendingStateWrites(){stateWriteQueue.sync{};libraryWriteQueue.sync{}}
     private var downloadManifest: [Track] = []
     private var manifestByID:[String:Track]=[:]
     private let imageMemory = NSCache<NSString, NSImage>()
-    private var imageJobs: [String: Task<Data?, Never>] = [:]
+    private var imageJobs: [String: Task<NSImage?, Never>] = [:]
     private var generation = UUID()
     @Published private(set) var librarySyncWorking=false
     @Published var spotifyImportActivity: (id:UUID,detail:String)?
@@ -678,8 +707,75 @@ final class AppModel: ObservableObject {
     var recents: [Track] { recentIDs.compactMap { byID[$0] } }
     var canBack: Bool { !history.isEmpty }
     func track(_ id: String) -> Track? { byID[id] }
-    func playlist(_ id: String) -> Playlist? { library.playlists.first { $0.id == id } }
+    func playlist(_ id: String) -> Playlist? { playlistByID[id] }
+    func mixIndex(_ playlist:Playlist)->PlaylistMixPairIndex{
+        if let cached=playlistMixIndexes[playlist.id]{return cached}
+        let value=playlist.mixIndex;playlistMixIndexes[playlist.id]=value;return value
+    }
     func items(_ playlist: Playlist) -> [Track] { playlist.trackIDs.compactMap { byID[$0] } }
+    func playlistTiles(_ playlist:Playlist)->[Track]{
+        var seen=Set<String>(),tiles:[Track]=[]
+        for id in playlist.trackIDs{
+            guard let row=byID[id],row.coverKey != nil || row.cover != nil,seen.insert(row.coverKey ?? row.albumKey).inserted else{continue}
+            tiles.append(row);if tiles.count==4{break}
+        }
+        return tiles
+    }
+    // Separate routing/layout events from progress, timers and statistics.
+    private func signal<P:Publisher>(_ publisher:P)->AnyPublisher<Void,Never> where P.Failure==Never{
+        publisher.dropFirst().map{_ in ()}.eraseToAnyPublisher()
+    }
+    lazy var artworkChanges:AnyPublisher<Void,Never> = Publishers.MergeMany([
+        signal($account.map{$0?.id}.removeDuplicates()),signal($theme.removeDuplicates()),
+        signal($paletteID.removeDuplicates()),signal($coverColors.removeDuplicates()),
+        signal($offlinePrefs.map{$0.offlineOnly}.removeDuplicates()),signal($missingNetwork.removeDuplicates())
+    ]).receive(on:RunLoop.main).eraseToAnyPublisher()
+    lazy var settingsChanges:AnyPublisher<Void,Never> = Publishers.MergeMany([
+        signal($account.removeDuplicates()),signal($config.removeDuplicates()),signal($approvals),
+        signal($socialDirectory.removeDuplicates()),signal($socialBusy.removeDuplicates()),signal($busy.removeDuplicates()),
+        signal($syncStatus.removeDuplicates()),signal($storeEnabled.removeDuplicates()),
+        signal($offlinePrefs.map{$0.offlineOnly}.removeDuplicates()),signal($missingNetwork.removeDuplicates()),
+        signal($annualPreview.removeDuplicates()),signal($animatedArtworkEnabled.removeDuplicates())
+    ]).receive(on:RunLoop.main).eraseToAnyPublisher()
+    lazy var offlineSettingsChanges:AnyPublisher<Void,Never> = Publishers.MergeMany([
+        signal($downloadIDs),signal($downloadQueue),signal($catalog),signal($libraryRevision),
+        signal($missingNetwork.removeDuplicates()),signal($account.map{$0?.id}.removeDuplicates()),
+        signal($constrainedMemory.removeDuplicates()),
+        NotificationCenter.default.publisher(for:ProcessInfo.thermalStateDidChangeNotification).map{_ in ()}.eraseToAnyPublisher(),
+        NotificationCenter.default.publisher(for:Notification.Name.NSProcessInfoPowerStateDidChange).map{_ in ()}.eraseToAnyPublisher()
+    ]).throttle(for:.milliseconds(350),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main).eraseToAnyPublisher()
+    lazy var cloudChanges:AnyPublisher<Void,Never> = Publishers.MergeMany([
+        signal($downloadQueue),signal($downloadProgress),signal($karaokeSourceID.removeDuplicates()),
+        signal($busy.removeDuplicates()),signal($scanningFolder.removeDuplicates()),signal($catalogMutation.removeDuplicates()),
+        signal($approvalBusy.removeDuplicates()),signal($playlistCoverBusy.removeDuplicates()),signal($djWorking.removeDuplicates()),
+        signal($recommendationWorking.removeDuplicates()),signal($lyricsLoading.removeDuplicates()),signal($selectionBusy.removeDuplicates()),
+        signal($selectionSaving.removeDuplicates()),signal($statsStatus.removeDuplicates()),signal($socialBusy.removeDuplicates()),
+        signal($librarySyncWorking.removeDuplicates()),signal($journal.map{$0.pending.count}.removeDuplicates()),
+        signal($spotifyImportActivity),signal($missingNetwork.removeDuplicates()),signal($offlinePrefs.map{$0.offlineOnly}.removeDuplicates()),
+        signal($account.map{$0?.id}.removeDuplicates())
+    ]).throttle(for:.milliseconds(250),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main).eraseToAnyPublisher()
+    lazy var transportChanges:AnyPublisher<Void,Never> = Publishers.MergeMany([
+        signal($remoteDeviceLabel.removeDuplicates()),signal($expandedPlayer.removeDuplicates()),
+        signal($lyricsSidebar.removeDuplicates()),signal($account.map{$0?.id}.removeDuplicates()),
+        signal($socialDirectory.removeDuplicates()),signal(share.$snapshot.map{($0?.room?.host ?? "")+"|"+($0?.room?.mode.rawValue ?? "")}.removeDuplicates())
+    ]).receive(on:RunLoop.main).eraseToAnyPublisher()
+    lazy var layoutChanges:AnyPublisher<Void,Never> = Publishers.MergeMany([
+        signal($catalog),signal($local),signal($libraryRevision),signal($downloadIDs),
+        signal($automaticDownloads.removeDuplicates()),signal($recentIDs),signal($homeRecents),
+        signal($account),signal($config),signal($online.removeDuplicates()),signal($syncStatus.removeDuplicates()),
+        signal($busy.removeDuplicates()),signal($catalogMutation.removeDuplicates()),signal($playlistCoverBusy),
+        signal($homeLayout),signal($linked),signal($linkedBusy),signal($searchHistory),
+        signal($folderName),signal($scanningFolder),signal($provider),signal($spotify),signal($spotifyID),
+        signal($storeEnabled),signal($theme),signal($paletteID),signal($coverColors),
+        signal($offlinePrefs.map{$0.offlineOnly}.removeDuplicates()),signal($missingNetwork.removeDuplicates()),
+        signal($lyricsSidebar.removeDuplicates()),signal($expandedPlayer.removeDuplicates()),
+        signal($shareTarget),signal($bookmarkTrack),signal($socialDirectory),signal($selections),
+        signal(share.$snapshot.map{$0?.room?.party != nil}.removeDuplicates()),signal($unreadChats),signal($approvals),
+        signal($discoveryRevision),signal($listening.map{$0.rows.count}.removeDuplicates())
+    ]).throttle(for:.milliseconds(60),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main).eraseToAnyPublisher()
+    lazy var navigationChanges:AnyPublisher<Void,Never> = Publishers.MergeMany([
+        signal($route.removeDuplicates()),signal($search.removeDuplicates())
+    ]).receive(on:RunLoop.main).eraseToAnyPublisher()
     func album(_ key: String) -> [Track] {
         if let cached=albumCache[key]{return cached}
         let result=tracks.filter { $0.albumKey == key }.sorted {
@@ -770,7 +866,7 @@ final class AppModel: ObservableObject {
         do {
             share.rememberAbandon();try await client.signOut()
             resetWork()
-            account = nil; catalog = []; recentIDs = []; journal = LibraryJournal(); downloadIDs = []
+            account = nil; catalog = []; recentIDs = []; installJournal(LibraryJournal()); downloadIDs = []
             store = OfflineStore(root: root.appendingPathComponent("guest"))
             loadDisk(); syncStatus = "Modo local"; online = false
             route = .home; history = []
@@ -797,7 +893,7 @@ final class AppModel: ObservableObject {
     private func activate(_ member: Member, config: Deployment) {
         account = member
         local = []; folderName = ""
-        catalog = []; journal = LibraryJournal(); recentIDs = []; downloadIDs = []
+        catalog = []; installJournal(LibraryJournal()); recentIDs = []; downloadIDs = []
         store = OfflineStore.scoped(root: root, deployment: config, userID: member.id)
         loadDisk(); syncStatus = isOffline ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !isOffline{startDeviceLoop();friendActivity.start();share.start();inbox.start();importer.check();importGenres.pump();telegram.reconnectIfNeeded();karaokeRelay.start();scheduleSocialRefresh()}
     }
@@ -856,7 +952,7 @@ final class AppModel: ObservableObject {
             refreshDJCredential()
 
             autoplayTuning=(try store.read(AutoplayTuning.self,name:"autoplay-tuning") ?? AutoplayTuning()).normalized
-            journal = try store.read(LibraryJournal.self, name: "library") ?? LibraryJournal()
+            installJournal(try store.read(LibraryJournal.self, name:"library") ?? LibraryJournal())
             listening=try store.read(ListeningJournal.self,name:"listening") ?? ListeningJournal()
             moments=try store.read(MomentJournal.self,name:"moments") ?? MomentJournal()
             moments.prune();try store.write(moments,name:"moments")
@@ -1343,29 +1439,38 @@ final class AppModel: ObservableObject {
         guard !text.isEmpty else { return }
         edit(LibraryOperation(.createPlaylist, target: UUID().uuidString.lowercased(), text: String(text.prefix(120))))
     }
-    func edit(_ proposed: LibraryOperation) {
+    func edit(_ proposed: LibraryOperation, completion:((Bool)->Void)?=nil) {
         var operation = proposed
         if let p = playlist(operation.target) {
             if operation.action == .visibility {
                 operation.created = max(operation.created.rounded(.down), (p.raw["visibilityUpdatedAt"].number ?? 0)+1)
             } else if operation.action == .pin {
                 if operation.flag == true && playlists.filter({ $0.pinned && $0.id != p.id }).count >= 4 {
-                    notification = "Puedes fijar hasta cuatro playlists."; return
+                    notification = "Puedes fijar hasta cuatro playlists."; completion?(false);return
                 }
                 operation.created = max(operation.created.rounded(.down), (p.raw["libraryOrder"]["pinAt"].number ?? 0)+1)
             }
         }
-        var updated = journal
-        if account == nil { updated.base.apply(operation) } else { updated.pending.append(operation) }
-        do {
-            try store.write(updated, name: "library")
-            journal = updated
-            if account != nil { syncStatus = isOffline ? "Cambios pendientes · sin conexión":"Cambios pendientes"; sync(); if [.favorite,.playlistAutomatic,.addTrack,.addTracks,.removeTrack,.deletePlaylist].contains(operation.action){pumpDownloads()} }
-        } catch { notification = "No se pudo guardar el cambio: " + error.localizedDescription }
+        var updated=journal,visible=libraryView
+        visible.apply(operation)
+        if operation.action == .mixPair,let key=operation.text,let plan=operation.mixPlan,
+           visible.playlists.first(where:{$0.id==operation.target})?.mixIndex.storedPlan(key:key) != MixPlan(plan.raw){
+            completion?(false);return
+        }
+        if account == nil {updated.base=visible}else{updated.pending.append(operation)}
+        // Apply only the new operation. Never replay all pending edits or
+        // encode the entire library on the UI actor after clicking Save.
+        installJournal(updated,view:visible)
+        persistLibrary(updated,completion:completion)
+        if account != nil{
+            syncStatus=isOffline ? "Cambios pendientes · sin conexión":"Cambios pendientes"
+            sync()
+            if [.favorite,.playlistAutomatic,.addTrack,.addTracks,.removeTrack,.deletePlaylist].contains(operation.action){pumpDownloads()}
+        }
     }
     func sync() {
         guard account != nil, !isOffline, let client, syncTask == nil else { return }
-        let epoch = generation, currentStore = store
+        let epoch = generation
         librarySyncWorking=true
         syncTask = Task { [weak self] in
             guard let self else { return }
@@ -1376,10 +1481,21 @@ final class AppModel: ObservableObject {
                     let pending = journal.pending
                     let snapshot = try await client.flush(pending)
                     guard generation == epoch, !Task.isCancelled, !isOffline else { return }
-                    var updated = journal
-                    updated.acknowledge(Set(pending.map(\.id)), remote: snapshot)
-                    try currentStore.write(updated, name: "library")
-                    journal = updated
+                    let acknowledged=Set(pending.map(\.id))
+                    // Rebase remote changes outside the UI actor; retry the
+                    // projection if a new edit arrived during the computation.
+                    while true{
+                        let serial=journalSerial
+                        var updated=journal
+                        updated.acknowledge(acknowledged,remote:snapshot)
+                        let immutable=updated
+                        let visible=await Task.detached(priority:.utility){immutable.view}.value
+                        guard generation==epoch,!Task.isCancelled,!isOffline else{return}
+                        if serial != journalSerial{continue}
+                        installJournal(updated,view:visible)
+                        persistLibrary(updated)
+                        break
+                    }
                     pumpDownloads()
                     online = true
                 } while !journal.pending.isEmpty
@@ -1451,8 +1567,8 @@ final class AppModel: ObservableObject {
             updated.pending.append(LibraryOperation(.createImport,target:id,text:name,trackIDs:group))
             first = first ?? id
         }
-        try store.write(updated,name:"library")
-        journal = updated
+        installJournal(updated)
+        persistLibrary(updated)
         sync()
         if download { enqueueDownloads(ids.compactMap { track($0) }) }
         if let first { navigate(.playlist(first)) }
@@ -1680,10 +1796,10 @@ final class AppModel: ObservableObject {
         let playable=isOffline ? rows.filter{$0.isLocal || availableLocally($0.id)}:rows
         guard playable.contains(where:{$0.id==song.id})else{notification="Esta canción no está descargada. Desactiva el modo sin conexión para reproducirla.";return}
         var origin:String?
-        if let playlistID,playlist(playlistID)?.trackIDs.contains(song.id)==true{origin=playlistID; if playlist(playlistID)?.mix.enabled==true{player.shuffle=false}}
+        if let playlistID,playlist(playlistID)?.trackIDs.contains(song.id)==true{origin=playlistID; if playlist(playlistID)?.mixEnabled==true{player.shuffle=false}}
         else if case .playlist(let id) = route, playlist(id)?.trackIDs.contains(song.id) == true {
             origin=id
-            if playlist(id)?.mix.enabled==true{player.shuffle=false}
+            if playlist(id)?.mixEnabled==true{player.shuffle=false}
         }
         cancelRecommendations();cancelDJWork();if dj.active{dj.active=false;persistDJ()}
         let queueRows: [Track]
@@ -1974,11 +2090,11 @@ final class AppModel: ObservableObject {
         guard let p=playlist(id),rows.indices.contains(index),rows.indices.contains(next),index != next else{return nil}
         // Persisted PWA offsets are authoritative. Chain validation belongs to
         // editing, not replaying an already saved pair from the middle of a playlist.
-        return p.mix.playbackPlan(from:rows[index].id,to:rows[next].id,tracks:p.trackIDs)
+        return mixIndex(p).playbackPlan(from:rows[index].id,to:rows[next].id,tracks:p.trackIDs)
     }
     func recordRecent(_ track: Track) {
         var next = recentIDs.filter { $0 != track.id }; next.insert(track.id, at: 0)
-        recentIDs = Array(next.prefix(100)); try? store.write(recentIDs, name: "recents")
+        if recentIDs != Array(next.prefix(100)){recentIDs=Array(next.prefix(100));enqueueState(recentIDs,name:"recents")}
         var route:String?
         if !player.automaticIDs.contains(track.id){
             if let id=player.originPlaylist,playlist(id)?.trackIDs.contains(track.id)==true{
@@ -1986,7 +2102,7 @@ final class AppModel: ObservableObject {
                 edit(LibraryOperation(.played,target:id))
             }else if let key=player.originAlbum,key==track.albumKey{route="album:"+key}
         }
-        if homeRecents.record(RecentEvent(id:track.id,route:route)){try? store.write(homeRecents,name:"home-recents")}
+        if homeRecents.record(RecentEvent(id:track.id,route:route)){enqueueState(homeRecents,name:"home-recents")}
     }
     var recentCards:[RecentCard]{
         func available(_ track:Track)->Bool{!isOffline || track.isLocal || availableLocally(track.id)}
@@ -2102,10 +2218,21 @@ final class AppModel: ObservableObject {
     /// Work files are scoped to an editor session, never added to Downloads or
     /// shared. Resolve through the same authenticated library as playback.
     func mixEditorAudio(_ track:Track,cache:OfflineStore) async throws -> URL {
-        if let local=localAudio(track){return local}
+        let localStore=store,retained=karaokeSourceStore,staged=stageStore
+        let manifest=manifestByID[track.id],quality=offlinePrefs.streamQuality,epoch=generation
+        let local=await Task.detached(priority:.utility){()->URL? in
+            if let path=track.localPath,FileManager.default.fileExists(atPath:path){return URL(fileURLWithPath:path)}
+            let audio=localStore.audio(track) ?? manifest.flatMap{localStore.audio($0)}
+            if let audio{return audio}
+            if let backing=retained.audio(track){return backing}
+            if let source=quality.source(for:track),let cached=staged.audio(track,source:source){return cached}
+            return staged.audio(track)
+        }.value
+        try Task.checkCancellation()
+        guard generation==epoch else{throw CancellationError()}
+        if let local{return local}
         guard account != nil,!isOffline,let client,let source=offlinePrefs.streamQuality.source(for:track),
               self.track(track.id) != nil,track.visible != false else{throw NoiseError.missingAudio}
-        let epoch=generation
         let url=try await client.sign(source)
         try Task.checkCancellation()
         guard generation==epoch,!isOffline else{throw CancellationError()}
@@ -2160,7 +2287,14 @@ final class AppModel: ObservableObject {
     private func applyConnectivity(changedOffline:Bool){
         if isOffline{
             if karaoke.installing { karaoke.cancel() }
-            if account != nil { updateStagedIDs(stageStore.downloadedIDs(tracks)) }
+            if account != nil{
+                let cache=stageStore,rows=tracks,epoch=generation
+                Task{
+                    let ids=await Task.detached(priority:.utility){cache.downloadedIDs(rows)}.value
+                    guard generation==epoch,isOffline else{return}
+                    updateStagedIDs(ids)
+                }
+            }
             cancelStage()
             var updated=downloadQueue;updated.restored()
             if saveQueue(updated){downloadTasks.values.forEach{$0.cancel()}}
@@ -2417,72 +2551,95 @@ final class AppModel: ObservableObject {
             }catch{if let self,self.generation==epoch{self.notification="No se pudo preparar la portada. Selecciona una imagen de hasta 12 MB."}}
         }
     }
+    private struct DecodedCover:@unchecked Sendable{let cg:CGImage}
+    nonisolated private static func decodeCover(_ data:Data)->DecodedCover?{
+        guard let source=CGImageSourceCreateWithData(data as CFData,nil),
+              let cg=CGImageSourceCreateThumbnailAtIndex(source,0,[
+                kCGImageSourceCreateThumbnailFromImageAlways:true,
+                kCGImageSourceCreateThumbnailWithTransform:true,
+                kCGImageSourceThumbnailMaxPixelSize:1024,
+                kCGImageSourceShouldCacheImmediately:true
+              ] as CFDictionary) else{return nil}
+        return DecodedCover(cg:cg)
+    }
+    private func coverImage(_ decoded:DecodedCover,key:String?=nil)->NSImage{
+        let cg=decoded.cg
+        let image=NSImage(cgImage:cg,size:NSSize(width:CGFloat(cg.width),height:CGFloat(cg.height)))
+        if let key{imageMemory.setObject(image,forKey:key as NSString,cost:cg.width*cg.height*4)}
+        return image
+    }
     func personalArtwork(_ value:String)async->NSImage?{
-        if let data=PersonalCover.bytes(value){return NSImage(data:data)}
-        guard PersonalCover.validReference(value)else{return nil}
-        let key="personal:"+value,epoch=generation,currentStore=store
-        if let image=imageMemory.object(forKey:key as NSString){return image}
-        if let job=imageJobs[key]{
-            let data=await job.value
-            guard generation==epoch else{return nil}
-            return data.flatMap{NSImage(data:$0)}
+        let epoch=generation
+        if !PersonalCover.validReference(value){
+            let decoded=await Task.detached(priority:.utility){PersonalCover.bytes(value).flatMap{Self.decodeCover($0)}}.value
+            guard generation==epoch,!Task.isCancelled,let decoded else{return nil}
+            return coverImage(decoded)
         }
-        let job=Task<Data?,Never>{[weak self] in
-            guard let self else{return nil}
-            let data:Data
-            if let url=currentStore.artwork(key),let cached=try? Data(contentsOf:url),PersonalCover.validJPEG(cached),PersonalCover.reference(cached)==value{data=cached}
-            else{
-                guard !self.isOffline,let client=self.client,let uid=self.account?.id else{return nil}
-                do{
-                    data=try await client.personalCover(value,expectedUID:uid)
-                    guard self.generation==epoch,!Task.isCancelled else{return nil}
-                    _=try? currentStore.cacheArtwork(data,key:key)
-                }catch{return nil}
-            }
-            guard self.generation==epoch,let image=NSImage(data:data)else{return nil}
-            self.imageMemory.setObject(image,forKey:key as NSString,cost:Int(min(4_000_000,max(1,image.size.width*image.size.height*4))))
-            return data
+        let key="personal:"+value,currentStore=store
+        if let image=imageMemory.object(forKey:key as NSString){return image}
+        if let job=imageJobs[key]{let image=await job.value;return generation==epoch ? image:nil}
+        let job=Task<NSImage?,Never>{[weak self] in
+            let cached=await Task.detached(priority:.utility){()->DecodedCover? in
+                guard let url=currentStore.artwork(key),let data=try? Data(contentsOf:url),
+                      PersonalCover.validJPEG(data),PersonalCover.reference(data)==value else{return nil}
+                return Self.decodeCover(data)
+            }.value
+            guard let self,self.generation==epoch,!Task.isCancelled else{return nil}
+            if let cached{return self.coverImage(cached,key:key)}
+            guard !self.isOffline,let client=self.client,let uid=self.account?.id else{return nil}
+            do{
+                let data=try await client.personalCover(value,expectedUID:uid)
+                let decoded=await Task.detached(priority:.utility){()->DecodedCover? in
+                    guard let image=Self.decodeCover(data)else{return nil}
+                    _=try? currentStore.cacheArtwork(data,key:key);return image
+                }.value
+                guard self.generation==epoch,!Task.isCancelled,let decoded else{return nil}
+                return self.coverImage(decoded,key:key)
+            }catch{return nil}
         }
         imageJobs[key]=job
-        let data=await job.value
+        let image=await job.value
         guard generation==epoch else{return nil}
         imageJobs[key]=nil
-        return data.flatMap{NSImage(data:$0)}
+        return image
     }
-    func artwork(_ track: Track) async -> NSImage? {
-        if let cover = track.cover, cover.hasPrefix("data:"), let comma = cover.firstIndex(of: ","),
-           let bytes = Data(base64Encoded: String(cover[cover.index(after: comma)...])) { return NSImage(data: bytes) }
-        guard let key = track.coverKey else { return nil }
-        let currentStore = store, epoch = generation
-        if let image = imageMemory.object(forKey: key as NSString) { return image }
-        if let job = imageJobs[key] {
-            let data = await job.value
-            guard generation == epoch else { return nil }
-            return imageMemory.object(forKey: key as NSString) ?? data.flatMap { NSImage(data: $0) }
+    func artwork(_ track:Track)async->NSImage?{
+        let epoch=generation
+        if let cover=track.cover,cover.hasPrefix("data:"){
+            let decoded=await Task.detached(priority:.utility){()->DecodedCover? in
+                guard let comma=cover.firstIndex(of:","),let data=Data(base64Encoded:String(cover[cover.index(after:comma)...]))else{return nil}
+                return Self.decodeCover(data)
+            }.value
+            guard generation==epoch,!Task.isCancelled,let decoded else{return nil}
+            return coverImage(decoded)
         }
-        let job = Task<Data?, Never> { [weak self] in
-            guard let self else { return nil }
-            let data: Data
-            if let cached = currentStore.artwork(key), let bytes = try? Data(contentsOf: cached), NSImage(data: bytes) != nil {
-                data = bytes
-            } else if !track.isLocal, !self.isOffline, let client = self.client {
-                do {
-                    let bytes = try await client.artwork(key)
-                    try Task.checkCancellation()
-                    guard self.generation == epoch, !self.isOffline, NSImage(data: bytes) != nil else { return nil }
-                    _ = try? currentStore.cacheArtwork(bytes, key: key); data = bytes
-                } catch { return nil }
-            } else { return nil }
-            guard self.generation == epoch, let image = NSImage(data: data) else { return nil }
-            let cost = Int(min(16_000_000, max(1, image.size.width * image.size.height * 4)))
-            self.imageMemory.setObject(image, forKey: key as NSString, cost: cost)
-            return data
+        guard let key=track.coverKey else{return nil}
+        let currentStore=store
+        if let image=imageMemory.object(forKey:key as NSString){return image}
+        if let job=imageJobs[key]{let image=await job.value;return generation==epoch ? image:nil}
+        let job=Task<NSImage?,Never>{[weak self] in
+            let cached=await Task.detached(priority:.utility){()->DecodedCover? in
+                guard let url=currentStore.artwork(key),let data=try? Data(contentsOf:url)else{return nil}
+                return Self.decodeCover(data)
+            }.value
+            guard let self,self.generation==epoch,!Task.isCancelled else{return nil}
+            if let cached{return self.coverImage(cached,key:key)}
+            guard !track.isLocal,!self.isOffline,let client=self.client else{return nil}
+            do{
+                let data=try await client.artwork(key)
+                let decoded=await Task.detached(priority:.utility){()->DecodedCover? in
+                    guard let image=Self.decodeCover(data)else{return nil}
+                    _=try? currentStore.cacheArtwork(data,key:key);return image
+                }.value
+                guard self.generation==epoch,!Task.isCancelled,let decoded else{return nil}
+                return self.coverImage(decoded,key:key)
+            }catch{return nil}
         }
-        imageJobs[key] = job
-        let data = await job.value
-        guard generation == epoch else { return nil }
-        imageJobs[key] = nil
-        return imageMemory.object(forKey: key as NSString) ?? data.flatMap { NSImage(data: $0) }
+        imageJobs[key]=job
+        let image=await job.value
+        guard generation==epoch else{return nil}
+        imageJobs[key]=nil
+        return image
     }
     func setLyricsPreferences(_ prefs:LyricPreferences){
         guard prefs != lyricPrefs else{return}

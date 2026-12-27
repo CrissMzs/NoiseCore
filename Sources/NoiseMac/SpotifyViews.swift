@@ -1,21 +1,24 @@
 import SwiftUI
+import Combine
 import AuthenticationServices
 import NoiseCore
 
 @MainActor
 struct SpotifySettings: View {
-    @ObservedObject var model: AppModel
+    let model:AppModel
+    @State private var revision=0
     @Environment(\.webAuthenticationSession) private var session
     @State private var busy = false
     @State private var message = ""
     var body: some View {
-        if model.account != nil {
+        let _=revision
+        Group{if model.account != nil {
             VStack(alignment:.leading,spacing:12) {
                 Text("Spotify").font(.title3.bold())
-                Picker("Tienda",selection:$model.provider) {
+                Picker("Tienda",selection:Binding(get:{model.provider},set:{model.provider=$0})) {
                     ForEach(CatalogProvider.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).onChange(of:model.provider) { _,value in
-                    try? model.store.write(value,name:"catalog-provider")
+                    let store=model.store;Task.detached(priority:.utility){try? store.write(value,name:"catalog-provider")}
                 }
                 if let spotify = model.spotify {
                     Button("Desconectar Spotify") {
@@ -34,14 +37,17 @@ struct SpotifySettings: View {
                     Text("Registra esta URL de redirección en tu aplicación de Spotify.").font(.callout)
                     Text(SpotifyLogin.callback).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
                     HStack {
-                        TextField("Client ID",text:$model.spotifyID).textFieldStyle(.roundedBorder)
+                        TextField("Client ID",text:Binding(get:{model.spotifyID},set:{model.spotifyID=$0})).textFieldStyle(.roundedBorder)
                         Button("Conectar") { Task { await connect() } }.disabled(model.isOffline)
                         if busy { ProgressView().controlSize(.small) }
                     }.disabled(busy)
                 }
                 if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
             }
-        }
+        }}.onReceive(model.$provider.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(model.$spotify.receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(model.$spotifyID.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(model.settingsChanges){_ in revision+=1}
     }
     private func connect() async {
         let disk = model.store

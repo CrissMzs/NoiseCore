@@ -45,4 +45,24 @@ final class PCMTransportTests:XCTestCase {
         eq.bands[0].gain=99;eq.bands[0].frequency=0;eq.master=12
         let p=eq.normalized();XCTAssertEqual(p.bands[0].gain,12);XCTAssertEqual(p.bands[0].frequency,20);XCTAssertEqual(p.master,6)
     }
+    func testReusableWaveformOfSyntheticAudio() throws {
+        let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".caf")
+        defer{try? FileManager.default.removeItem(at:url)}
+        let format=try XCTUnwrap(AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:8000,channels:1,interleaved:false))
+        let buffer=try XCTUnwrap(AVAudioPCMBuffer(pcmFormat:format,frameCapacity:16000))
+        buffer.frameLength=16000
+        for i in 0..<16000{buffer.floatChannelData![0][i]=i<8000 ? 0:0.5}
+        do{let file=try AVAudioFile(forWriting:url,settings:format.settings);try file.write(from:buffer)}
+        let envelope=try AudioWaveform.envelope(url)
+        XCTAssertEqual(envelope.duration,2,accuracy:0.001)
+        XCTAssertLessThanOrEqual(envelope.bins.count,24000)
+        // The same cache supports many distinct marks without accessing disk.
+        try FileManager.default.removeItem(at:url)
+        let quiet=envelope.slice(start:0,length:0.8,count:180)
+        let loud=envelope.slice(start:1.2,length:0.8,count:180)
+        XCTAssertEqual(quiet.count,180);XCTAssertEqual(loud.count,180)
+        XCTAssertTrue(quiet.allSatisfy{$0.peak==0})
+        XCTAssertTrue(loud.allSatisfy{abs($0.peak-0.5)<0.01})
+    }
+
 }

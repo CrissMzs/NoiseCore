@@ -1,4 +1,4 @@
-# NøiseCore · 0.77.1
+# NøiseCore · 0.78.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,14 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.78.0 · Aislamiento de la interfaz macOS
+
+- Ajustes y editor de mezclas en un host de presentación independiente; navegación, portadas, filas, transporte y actividad reciben únicamente los cambios relevantes.
+- Edición con índice de pares, límites de transiciones en memoria, ondas reutilizables de una sola lectura secuencial y previsualización PCM con motor independiente del actor UI. Abrir el editor ya no pausa la música; solo se pausa al previsualizar.
+- El guardado de la biblioteca pasa por una cola serial en segundo plano y el editor espera confirmación de escritura local. La sincronización rebasea los cambios pendientes fuera del hilo principal.
+- Las comprobaciones de inicio de sesión de macOS y la lectura/decodificación de portadas salen del hilo principal. Sin cambios de datos de producción ni de la PWA.
+- La compilación y las pruebas de interacción (Instruments / MacBook Air M2) deben confirmar el rendimiento real; no se ha medido aquí.
 
 ## 0.77.1 · Mezclas y rendimiento macOS
 

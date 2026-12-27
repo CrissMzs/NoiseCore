@@ -67,4 +67,29 @@ final class PlaylistMixTests:XCTestCase {
         XCTAssertEqual(disabled.pairs[pair],plan)
         XCTAssertEqual(MixPlan(.object(["duration":.number(0)])).duration,6)
     }
+    func testIndexedPairsMatchLegacyJSONAndFastConstraints() throws {
+        let ids=(0..<800).map{"track-\($0)"}
+        var pairs:[String:JSONValue]=[:]
+        for i in 0..<799{
+            var plan=MixPlan();plan.duration=Double(1+i%25);plan.inOffset=Double(i%33)
+            pairs[PlaylistMix.key(ids[i],ids[i+1])]=plan.raw
+        }
+        let raw:JSONValue = .object(["enabled":.bool(true),"pairs":.object(pairs)])
+        let legacy=PlaylistMix(raw:raw,tracks:ids),index=PlaylistMixPairIndex(raw:raw)
+        for i in [0,110,340,798]{
+            XCTAssertEqual(index.plan(ids[i],ids[i+1]),legacy.plan(ids[i],ids[i+1]))
+        }
+        XCTAssertEqual(index.plan(ids[0],ids[4]),MixPlan())
+        let escaped=PlaylistMix.key("a/b","b\"c")
+        XCTAssertEqual(PlaylistMix.ids(escaped),["a/b","b\"c"])
+        let spaced:JSONValue = .object(["pairs":.object(["[\"a\", \"b\"]":MixPlan().raw])])
+        XCTAssertEqual(PlaylistMixPairIndex(raw:spaced).storedPlan(key:PlaylistMix.key("a","b")),MixPlan())
+        var plan=MixPlan();plan.duration=10;plan.outOffset=130;plan.inOffset=25
+        XCTAssertTrue(plan.setPoint(.outVolume,time:0.36,value:0.5))
+        let full=try plan.constrained(outDuration:180,inDuration:150,outgoingFloor:80,followingStart:30)
+        let fast=try plan.constrainedMarks(outDuration:180,inDuration:150,outgoingFloor:80,followingStart:30)
+        XCTAssertEqual(fast,full)
+        XCTAssertEqual(fast.outVolume,plan.outVolume)
+    }
+
 }

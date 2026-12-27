@@ -25,13 +25,21 @@ public struct MixPlan: Codable, Equatable, Sendable {
         inBass = Self.curve(raw["inBass"], kind: "inBass")
     }
     public static func clamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double { min(hi, max(lo, v.isFinite ? v : lo)) }
-    private static func rate(_ v: Double) -> Double { (clamp(v == 0 ? 1 : v, 0.75, 1.25) * 100).rounded() / 100 }
-    private static func offset(_ v: Double, min: Double) -> Double { (clamp(v, min, 9_007_199_254) * 1e6).rounded() / 1e6 }
+    static func rate(_ v: Double) -> Double { (clamp(v == 0 ? 1 : v, 0.75, 1.25) * 100).rounded() / 100 }
+    static func offset(_ v: Double, min: Double) -> Double { (clamp(v, min, 9_007_199_254) * 1e6).rounded() / 1e6 }
     private static func curve(_ value: JSONValue, kind: String) -> [MixPoint] {
+        let typed=(value.array ?? []).prefix(256).compactMap{p -> MixPoint? in
+            guard let t=p["t"].number,let v=p["v"].number else{return nil}
+            return MixPoint(t:t,v:v)
+        }
+        return normalizedCurve(typed,kind:kind)
+    }
+    static func normalizedCurve(_ values:[MixPoint],kind:String)->[MixPoint] {
         let bass = kind.hasSuffix("Bass"), outgoing = kind.hasPrefix("out")
         var points: [Double: Double] = bass ? [0: 0, 1: 0] : [0: outgoing ? 1 : 0, 1: outgoing ? 0 : 1]
-        for p in (value.array ?? []).prefix(256) {
-            guard let t = p["t"].number, let v = p["v"].number, t.isFinite, v.isFinite else { continue }
+        for p in values.prefix(256) {
+            let t=p.t,v=p.v
+            guard t.isFinite,v.isFinite else{continue}
             let time = (clamp(t, 0, 1) * 1e6).rounded() / 1e6
             if points.count >= 24 && points[time] == nil { continue }
             points[time] = clamp(v, bass ? -18 : 0, bass ? 6 : 1)

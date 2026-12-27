@@ -90,7 +90,8 @@ struct ArtistPortrait:View{
 }
 @MainActor
 struct SongArt: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
+    @State private var appearanceRevision=0
     var track: Track?
     var radius: CGFloat = 10
     var personalCover:String?=nil
@@ -119,6 +120,7 @@ struct SongArt: View {
         }
     }
     var body: some View {
+        let _=appearanceRevision
         ZStack {
             RoundedRectangle(cornerRadius: radius).fill(LinearGradient(colors: [model.color.opacity(0.38), model.color.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
             if loadedKey == artworkKey, let image { GeometryReader { g in Image(nsImage: image).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped() }.transition(.opacity) }
@@ -127,6 +129,7 @@ struct SongArt: View {
         .clipShape(RoundedRectangle(cornerRadius: radius))
         .aspectRatio(1, contentMode: .fit)
         .task(id:taskKey){await loadImage()}
+        .onReceive(model.artworkChanges){_ in appearanceRevision+=1}
     }
 }
 @MainActor
@@ -172,7 +175,7 @@ func durationLabel(_ time: Double) -> String {
 }
 @MainActor
 struct TrackRow: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     let player: NativePlayer
     var song: Track
     var context: [Track]
@@ -180,10 +183,15 @@ struct TrackRow: View {
     var removableFrom: String? = nil
     @State private var hover = false
     @State private var playbackState=0
+    @State private var liked=false
+    @State private var downloaded=false
+    @State private var signedIn=false
+    @State private var appearanceRevision=0
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("noiseDisableMotion") private var disableMotion=false
     private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     var body: some View {
+        let _=appearanceRevision
         HStack(spacing: 11) {
             Button {
                 model.play(song, in: context, playlistID:removableFrom)
@@ -206,7 +214,7 @@ struct TrackRow: View {
                             }
                         }
                         HStack(spacing: 4) {
-                            if model.downloadIDs.contains(song.id) { Image(systemName: "arrow.down.circle.fill").foregroundStyle(model.color) }
+                            if downloaded { Image(systemName: "arrow.down.circle.fill").foregroundStyle(model.color) }
                             Text(song.artistLabel + " · " + song.albumLabel).lineLimit(1)
                         }.font(.system(size: 12)).foregroundStyle(.secondary)
                     }
@@ -214,8 +222,8 @@ struct TrackRow: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             Text(durationLabel(song.duration)).monospacedDigit().font(.system(size: 12)).foregroundStyle(.secondary)
-            IconButton(symbol: model.isLiked(song) ? "heart.fill" : "heart", label: "Favorito", color: model.isLiked(song) ? model.color : .secondary) { model.toggleFavorite(song) }
-            if !song.isLocal,model.account != nil{DownloadStatusButton(model:model,track:song)}
+            IconButton(symbol: liked ? "heart.fill" : "heart", label: "Favorito", color: liked ? model.color : .secondary) { model.toggleFavorite(song) }
+            if !song.isLocal,signedIn{DownloadStatusButton(model:model,track:song)}
             Menu {
                 if model.share.party != nil,!song.isLocal{Button("Proponer en Nøise Party"){model.share.propose(song)}}
                 Button("Marcadores musicales"){model.openBookmarks(song)}
@@ -238,6 +246,11 @@ struct TrackRow: View {
         }.padding(.horizontal, 8).padding(.vertical, 6)
             .background(hover || playbackState != 0 ? model.color.opacity(0.085) : .clear, in: RoundedRectangle(cornerRadius: 9))
             .onHover { value in withAnimation(reduceMotion ? nil:.easeOut(duration:0.12)){hover=value} }
+            .onAppear{liked=model.isLiked(song);downloaded=model.downloadIDs.contains(song.id);signedIn=model.account != nil}
+            .onReceive(model.$libraryRevision.receive(on:RunLoop.main).map{_ in model.isLiked(song)}.removeDuplicates()){liked=$0}
+            .onReceive(model.$downloadIDs.map{$0.contains(song.id)}.removeDuplicates()){downloaded=$0}
+            .onReceive(model.$account.map{$0 != nil}.removeDuplicates()){signedIn=$0}
+            .onReceive(model.artworkChanges){_ in appearanceRevision+=1}
             .onReceive(player.$track.combineLatest(player.$playing)
                 .map { state in state.0?.id == song.id ? (state.1 ? 2:1):0 }
                 .removeDuplicates()) { state in
@@ -247,7 +260,7 @@ struct TrackRow: View {
 }
 @MainActor
 struct TrackList: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     var tracks: [Track]
     var numbered: Bool = false
     var playlistID: String? = nil

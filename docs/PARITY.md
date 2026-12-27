@@ -198,3 +198,8 @@ Bloqueo de sesión Telegram que no coincida con la identidad previamente vincula
 
 ### 0.77.1 · macOS · Ajuste de entrega y pruebas
 - El seek al extremo de una mezcla calcula la marca con la duración exacta del decodificador. Las descargas normales notifican la preparación PCM; si se pierde la marca porque una fuente no está preparada, la barra vuelve al reloj real en vez de quedarse atascada. Se ajusta el diálogo al espacio disponible y se añade una comprobación estructural de las dos ondas, la barra y el aislamiento de Ajustes.
+
+### 0.78.0 · macOS · Aislamiento de ajustes y mezclas
+- Implementado: host de hojas desacoplado de los cambios globales, observación selectiva de vistas frecuentes, lectura y reducción de portadas fuera del actor principal, comprobación de login items asíncrona.
+- Mezclas: consulta de pares indexada, contexto de dos pistas y vecinos, ajuste de marcas sin normalizar JSON, envolvente de ondas acotada reutilizable sin E/S al arrastrar, motor de preview aislado por generación y persistencia ordenada con confirmación local.
+- Pendiente de validación en MacBook Air M2: tiempos de apertura/cierre, edición y guardado con playlists grandes y descargas activas; comprobar también CPU, memoria y reproducción real mediante Instruments. Sin modificaciones de UI iOS ni del contrato PWA.

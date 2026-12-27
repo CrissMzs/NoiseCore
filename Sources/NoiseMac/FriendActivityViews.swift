@@ -1,11 +1,14 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
 struct FriendActivityPanel:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var revision=0
     @ObservedObject var activity:FriendActivityCoordinator
     var body:some View{
+        let _=revision
         VStack(alignment:.leading,spacing:13){
             HStack{
                 Text("Actividad de amigos").font(.headline)
@@ -49,6 +52,8 @@ struct FriendActivityPanel:View{
                 .disabled(model.isOffline)
             if !activity.live,!model.isOffline,activity.error != nil{Button("Reintentar"){activity.refresh()}}
         }.padding(12).background(.secondary.opacity(0.06),in:RoundedRectangle(cornerRadius:13))
+        .onReceive(model.settingsChanges){_ in revision+=1}
+        .onReceive(model.artworkChanges){_ in revision+=1}
     }
 }
 

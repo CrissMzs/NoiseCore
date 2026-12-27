@@ -183,7 +183,7 @@ struct ActivityCloudButton: View {
             }
         }
         .buttonStyle(.plain)
-        .onReceive(model.objectWillChange.throttle(for:.milliseconds(250),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main)){_ in modelRevision+=1}
+        .onReceive(model.cloudChanges){_ in modelRevision+=1}
         .accessibilityIdentifier("noise.activityCloud")
         .accessibilityLabel("Centro de actividad")
         .accessibilityValue(attention ? "Requiere atención" : "\(count) procesos y colas")

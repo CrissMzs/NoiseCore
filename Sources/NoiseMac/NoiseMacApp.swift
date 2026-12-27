@@ -1,19 +1,18 @@
 import SwiftUI
+import Combine
 import AppKit
 import NoiseCore
 
 @main
 @MainActor
 struct NoiseMacApp: App {
-    @StateObject private var model = AppModel()
+    @State private var model = AppModel()
     @NSApplicationDelegateAdaptor(MenuBarLifecycle.self) private var lifecycle
     @AppStorage("noiseLanguage") private var language="es"
     var body: some Scene {
         Window("Nøise", id: MenuBarLifecycle.windowID) {
-            MainView(model: model)
-                .frame(minWidth: 1000, minHeight: 530)
-                .preferredColorScheme(model.theme == .light ? .light : model.theme == .system ? nil : .dark)
-                .tint(model.color)
+            MacWindowHost(model:model,presentation:model.presentation)
+                .frame(minWidth:1000,minHeight:530)
                 .environment(\.locale,Locale(identifier:language=="en" ? "en":"es"))
                 .background(MenuBarWindowProbe(lifecycle:lifecycle))
                 .onAppear { lifecycle.start(model) }
@@ -41,6 +40,29 @@ struct NoiseMacApp: App {
                 .accessibilityLabel("Nøise")
         }
         .menuBarExtraStyle(.menu)
+    }
+}
+
+/// Only window presentation and real theme changes affect this wrapper.
+/// AppModel's high-frequency notifications do not recreate the scene or sheet.
+@MainActor
+final class MacPresentationState:ObservableObject {
+    @Published var settings=false
+    @Published var mix:MixEditorContext?
+}
+@MainActor
+private struct MacWindowHost:View{
+    let model:AppModel
+    @ObservedObject var presentation:MacPresentationState
+    @State private var themeRevision=0
+    var body:some View{
+        let _=themeRevision
+        MainView(model:model).equatable()
+            .preferredColorScheme(model.theme == .light ? .light : model.theme == .system ? nil:.dark)
+            .tint(model.color)
+            .sheet(isPresented:$presentation.settings){SettingsView(model:model)}
+            .sheet(item:$presentation.mix){context in MixEditorView(model:model,context:context)}
+            .onReceive(model.artworkChanges){_ in themeRevision+=1}
     }
 }
 

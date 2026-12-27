@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
@@ -62,11 +63,13 @@ struct DJView:View{
 }
 @MainActor
 struct DJServiceSettings:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var revision=0
     @State private var key=""
     @State private var status=""
     @State private var busy=false
     var body:some View{
+        let _=revision
         VStack(alignment:.leading,spacing:13){
             Text("Inteligencia artificial").font(.title2.bold())
             Picker("Proveedor",selection:Binding(get:{model.djPreferences.provider},set:{v in var p=model.djPreferences;p.provider=v;model.setDJPreferences(p)})){
@@ -85,7 +88,9 @@ struct DJServiceSettings:View{
             if model.account==nil{Text("Inicia sesión para conectar el relay de IA.").font(.caption).foregroundStyle(.secondary)}
             if !status.isEmpty{Text(status).font(.caption).foregroundStyle(.secondary)}
             Text("Solo se envían tu petición y el contexto anterior de la conversación, nunca el catálogo ni las estadísticas.").font(.caption).foregroundStyle(.secondary)
-        }
+        }.onReceive(model.$djPreferences.receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(model.$djCredentialReady.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(model.$account.map{$0?.id}.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
     }
 }
 

@@ -4,15 +4,20 @@ import NoiseCore
 
 @MainActor
 struct DownloadStatusButton:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var job:DownloadJob?
+    @State private var progress:Double?
+    @State private var downloaded=false
+    @State private var appearanceRevision=0
     var track:Track
     var body:some View{
-        if let job=model.downloadJob(track.id){
+        let _=appearanceRevision
+        Group{if let job{
             Button{model.toggleDownload(track)}label:{
                 ZStack{
                     switch job.phase{
                     case .active:
-                        if let value=model.downloadProgress[track.id]{
+                        if let value=progress{
                             Circle().stroke(model.color.opacity(0.2),lineWidth:2.5).frame(width:20,height:20)
                             Circle().trim(from:0,to:max(0,min(1,value))).stroke(model.color,style:StrokeStyle(lineWidth:2.5,lineCap:.round)).rotationEffect(.degrees(-90)).frame(width:20,height:20)
                             Image(systemName:"xmark").font(.system(size:8,weight:.semibold)).foregroundStyle(model.color)
@@ -25,10 +30,14 @@ struct DownloadStatusButton:View{
                 }.frame(width:32,height:32)
             }.buttonStyle(.plain).help(job.phase == .failed ? "Reintentar descarga":"Cancelar descarga").accessibilityLabel(job.phase == .failed ? "Reintentar descarga":"Cancelar descarga")
         }else{
-            IconButton(symbol:model.downloadIDs.contains(track.id) ? "checkmark.circle.fill":"arrow.down.circle",
-                       label:model.downloadIDs.contains(track.id) ? "Quitar descarga":"Descargar",
-                       color:model.downloadIDs.contains(track.id) ? model.color:.secondary){model.toggleDownload(track)}
-        }
+            IconButton(symbol:downloaded ? "checkmark.circle.fill":"arrow.down.circle",
+                       label:downloaded ? "Quitar descarga":"Descargar",
+                       color:downloaded ? model.color:.secondary){model.toggleDownload(track)}
+        }}.onAppear{job=model.downloadJob(track.id);downloaded=model.downloadIDs.contains(track.id);progress=model.downloadProgress[track.id]}
+        .onReceive(model.$downloadQueue.receive(on:RunLoop.main).map{_ in model.downloadJob(track.id)}.removeDuplicates()){job=$0}
+        .onReceive(model.$downloadProgress.map{$0[track.id]}.removeDuplicates()){progress=$0}
+        .onReceive(model.$downloadIDs.map{$0.contains(track.id)}.removeDuplicates()){downloaded=$0}
+        .onReceive(model.artworkChanges){_ in appearanceRevision+=1}
     }
 }
 @MainActor
@@ -134,7 +143,7 @@ struct OfflineSettingsPanel:View{
         }.onAppear{refresh()}
         .onReceive(model.$offlinePrefs.removeDuplicates().receive(on:RunLoop.main)){_ in refresh()}
         .onReceive(model.$automaticDownloads.removeDuplicates().receive(on:RunLoop.main)){_ in refresh()}
-        .onReceive(model.objectWillChange.throttle(for:.seconds(1),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main)){_ in refresh()}
+        .onReceive(model.offlineSettingsChanges){_ in refresh()}
     }
     private func binding<Value>(_ key:WritableKeyPath<OfflinePreferences,Value>)->Binding<Value>{
         Binding(get:{state.prefs[keyPath:key]},set:{value in

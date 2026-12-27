@@ -93,7 +93,8 @@ struct PlayerTimeline: View {
 }
 @MainActor
 struct DesktopPlayerBar: View {
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var modelRevision=0
     let player:NativePlayer
     @State private var song:Track?
     @State private var muted=false
@@ -101,6 +102,7 @@ struct DesktopPlayerBar: View {
     var colors:NoiseColors
     @State private var volumePopover=false
     var body:some View{
+        let _=modelRevision
         VStack(spacing:7){
             HStack(spacing:12){
                 HStack(spacing:9){
@@ -148,6 +150,7 @@ struct DesktopPlayerBar: View {
         .onReceive(player.$track.removeDuplicates()){song=$0}
         .onReceive(player.$volume.map{$0<0.01}.removeDuplicates()){muted=$0}
         .onReceive(player.$error.removeDuplicates()){playerError=$0}
+        .onReceive(model.transportChanges){_ in modelRevision+=1}
     }
 }
 

@@ -3,8 +3,12 @@ import Combine
 import NoiseCore
 
 @MainActor
-struct MainView: View {
-    @ObservedObject var model: AppModel
+struct MainView: View,Equatable {
+    let model:AppModel
+    nonisolated let identity:ObjectIdentifier
+    @State private var layoutRevision=0
+    init(model:AppModel){self.model=model;identity=ObjectIdentifier(model)}
+    nonisolated static func ==(lhs:Self,rhs:Self)->Bool{lhs.identity==rhs.identity}
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("noiseDisableMotion") private var disableMotion=false
@@ -38,6 +42,7 @@ struct MainView: View {
     private var colors: NoiseColors { NoiseColors(model: model, scheme: scheme) }
 
     var body: some View {
+        let _=layoutRevision
         ZStack {
             HStack(spacing: 0) {
                 sidebar
@@ -95,9 +100,8 @@ struct MainView: View {
         }
         .foregroundStyle(colors.text)
         .background(colors.background)
-        .sheet(isPresented: $model.settings) { SettingsView(model: model) }
-        .sheet(item:$model.shareTarget){target in MusicSharePanel(model:model,target:target)}
-        .sheet(item:$model.bookmarkTrack){song in BookmarkEditor(model:model,song:song).id(song.id)}
+        .sheet(item:Binding(get:{model.shareTarget},set:{model.shareTarget=$0})){target in MusicSharePanel(model:model,target:target)}
+        .sheet(item:Binding(get:{model.bookmarkTrack},set:{model.bookmarkTrack=$0})){song in BookmarkEditor(model:model,song:song).id(song.id)}
         .sheet(item:$reorderPlaylist){playlist in PlaylistOrderEditor(model:model,playlist:playlist)}
         .sheet(item:$addToPlaylist){playlist in PlaylistTrackPicker(model:model,playlist:playlist)}
         .sheet(item:$albumMaintenance){target in AlbumMaintenancePanel(model:model,target:target)}
@@ -123,6 +127,8 @@ struct MainView: View {
             }
         } message: { Text("Se eliminará de tu biblioteca y, si iniciaste sesión, de los demás dispositivos sincronizados.") }
         .overlay(alignment:.bottom) { StatusBanner(model:model) }
+        .onReceive(model.layoutChanges){_ in layoutRevision+=1}
+        .onReceive(model.navigationChanges){_ in layoutRevision+=1}
         .onChange(of: model.route) { _, value in if value == .search { searchFocused = true } }
         .onChange(of:model.globalCatalogIdentity){_,value in if directScope != value{directScope=nil};requestedGlobal=nil;globalSearch.clear()}
         .onChange(of:model.globalCatalogScope){_,value in if value==nil{globalSearch.clear()}}
@@ -137,7 +143,7 @@ struct MainView: View {
             }.padding(.horizontal, 8).padding(.top, 13).padding(.bottom, 10)
             HStack(spacing:7){
                 Image(systemName:"magnifyingglass").foregroundStyle(colors.muted)
-                TextField(globalDirect ? "Buscar en "+model.providerName:"Buscar música",text:$model.search).textFieldStyle(.plain).focused($searchFocused)
+                TextField(globalDirect ? "Buscar en "+model.providerName:"Buscar música",text:Binding(get:{model.search},set:{model.search=$0})).textFieldStyle(.plain).focused($searchFocused)
                     .onChange(of:model.search){_,value in if value.count>150{model.search=String(value.prefix(150));return};searchLimit=SearchWindow.initial;requestedGlobal=nil;if model.route != .search,!value.isEmpty{model.navigate(.search,topLevel:true)};if !value.isEmpty{model.rememberSearch(value,debounced:true)}}
                     .onSubmit{model.rememberSearch(model.search);model.navigate(.search,topLevel:true)}
                 if !model.search.isEmpty{Button{model.rememberSearch(model.search);model.search=""}label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).foregroundStyle(colors.muted)}
@@ -187,7 +193,7 @@ struct MainView: View {
         let route=Route.playlist(playlist.id)
         return Button{model.navigate(route,topLevel:true)}label:{
             HStack(spacing:9){
-                CollectionCover(model:model,tracks:model.items(playlist),cover:playlist.cover,radius:5)
+                CollectionCover(model:model,tracks:model.playlistTiles(playlist),cover:playlist.cover,radius:5)
                     .frame(width:30,height:30)
                 Text(playlist.name).font(.system(size:13,weight:.semibold)).lineLimit(1)
                 Spacer(minLength:0)
@@ -293,8 +299,8 @@ struct MainView: View {
                 }
                 HStack {
                     Button {
-                        model.edit(LibraryOperation(.mixEnabled,target:id,flag:!playlist.mix.enabled))
-                    } label: { Label(playlist.mix.enabled ? "Mezclas activadas":"Mezclas",systemImage: "record.circle").foregroundStyle(playlist.mix.enabled ? model.color : .secondary) }
+                        model.edit(LibraryOperation(.mixEnabled,target:id,flag:!playlist.mixEnabled))
+                    } label: { Label(playlist.mixEnabled ? "Mezclas activadas":"Mezclas",systemImage: "record.circle").foregroundStyle(playlist.mixEnabled ? model.color : .secondary) }
                         .buttonStyle(.bordered)
                     Button{addToPlaylist=playlist}label:{Label("Agregar canciones",systemImage:"plus")}.buttonStyle(.bordered).disabled(playlist.trackIDs.count>=999)
                     Button{reorderPlaylist=playlist}label:{Label("Reordenar",systemImage:"line.3.horizontal")}.buttonStyle(.bordered).disabled(playlist.trackIDs.count<2)
@@ -309,7 +315,7 @@ struct MainView: View {
                     }.toggleStyle(.switch).padding(.vertical,6)
                 }
                 if playlist.trackIDs.count>rows.count{Text("\(playlist.trackIDs.count-rows.count) canciones no disponibles").font(.caption).foregroundStyle(colors.muted)}
-                if playlist.mix.enabled {MixTrackList(model:model,playlist:playlist,rows:rows)}
+                if playlist.mixEnabled {MixTrackList(model:model,playlist:playlist,rows:rows)}
                 else{TrackList(model: model, tracks: rows, playlistID: id)}
             } else { EmptyMessage(icon: "music.note.list", title: "Playlist no disponible", detail: "Es posible que haya sido eliminada en otro dispositivo.") }
         case .queue: QueueView(model: model, player: model.player)
@@ -623,7 +629,7 @@ struct MainView: View {
         }
     }
     private var mixCollectionEnabled:Bool{
-        if case .playlist(let id)=model.route{return model.playlist(id)?.mix.enabled==true}
+        if case .playlist(let id)=model.route{return model.playlist(id)?.mixEnabled==true}
         return false
     }
     private func collectionActions(_ rows: [Track],showDownload:Bool=true) -> some View {

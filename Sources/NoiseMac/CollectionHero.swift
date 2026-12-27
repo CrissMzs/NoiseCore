@@ -54,7 +54,7 @@ struct HeroImageCrop<Art:View>:View{
 /// tiles, four form the original 2×2 mosaic. A personal cover always wins.
 @MainActor
 struct CollectionMosaic:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
     let tracks:[Track]
     let cover:String?
     var body:some View{

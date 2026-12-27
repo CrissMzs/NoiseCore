@@ -20,7 +20,8 @@ struct SettingsView: View {
     @State private var signing = false
     @State private var importing = false
     @State private var tab = "General"
-    @State private var loginStatus = SMAppService.mainApp.status
+    @State private var loginStatus:SMAppService.Status?
+    @State private var loginBusy=false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("noiseDisableMotion") private var disableMotion=false
@@ -58,7 +59,7 @@ struct SettingsView: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(tab==entry.0 ? .isSelected:[])
                 }
                 Spacer()
-                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.77.1")).font(.caption).foregroundStyle(colors.muted).padding(10)
+                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.78.0")).font(.caption).foregroundStyle(colors.muted).padding(10)
             }.padding(14).frame(width:200).background(colors.panel).animation(motion,value:tab)
             Rectangle().fill(colors.line).frame(width:1)
             VStack(alignment:.leading,spacing:0){
@@ -103,21 +104,25 @@ struct SettingsView: View {
         .overlayPreferenceValue(ActivityCloudAnchor.self){anchor in
             ActivityAttentionOverlay(model:model,telegram:model.telegram,anchor:anchor,onNavigate:{dismiss()})
         }
-        .onAppear { populate();loginStatus=SMAppService.mainApp.status }
-        // The aggregate model broadcasts download, recommendation and
-        // listening progress. Audio cards subscribe only to their own data.
-        .onReceive(model.objectWillChange.throttle(for:.milliseconds(250),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main)){_ in
-            if tab != "Audio"{modelRevision+=1}
+        .onAppear{populate()}
+        .onReceive(model.settingsChanges){_ in if tab != "Audio"{modelRevision+=1}}
+        .onReceive(model.artworkChanges){_ in modelRevision+=1}
+        .task(id:tab){if tab=="General"{await refreshLoginStatus()}}
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in
+            if tab=="General"{Task{await refreshLoginStatus()}}
         }
-        .onReceive(model.$theme.removeDuplicates()){_ in modelRevision+=1}
-        .onReceive(model.$paletteID.removeDuplicates()){_ in modelRevision+=1}
-        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in loginStatus=SMAppService.mainApp.status}
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
             do {
                 guard let url = try result.get().first else { return }
                 try model.importConfiguration(url); populate(); notice = "Credenciales importadas."
             } catch { notice = error.localizedDescription }
         }
+    }
+    private func refreshLoginStatus()async{
+        guard !loginBusy else{return}
+        let status=await Task.detached(priority:.utility){SMAppService.mainApp.status}.value
+        guard !Task.isCancelled,!loginBusy else{return}
+        loginStatus=status
     }
     private var tabSubtitle:LocalizedStringKey{
         switch tab{
@@ -140,12 +145,19 @@ struct SettingsView: View {
         settingsCard{
             Label("Inicio y ventana",systemImage:"macwindow").font(.headline)
             Toggle("Abrir al iniciar",isOn:Binding(get:{loginStatus == .enabled || loginStatus == .requiresApproval},set:{enabled in
-                do{
-                    if enabled{try SMAppService.mainApp.register()}else{try SMAppService.mainApp.unregister()}
-                    notice=""
-                }catch{notice=error.localizedDescription}
-                loginStatus=SMAppService.mainApp.status
-            })).toggleStyle(.switch)
+                guard !loginBusy else{return}
+                loginBusy=true
+                Task{
+                    let result=await Task.detached(priority:.utility){()->(SMAppService.Status,String?) in
+                        do{
+                            if enabled{try SMAppService.mainApp.register()}else{try SMAppService.mainApp.unregister()}
+                            return (SMAppService.mainApp.status,nil)
+                        }catch{return (SMAppService.mainApp.status,error.localizedDescription)}
+                    }.value
+                    loginStatus=result.0;notice=result.1 ?? "";loginBusy=false
+                }
+            })).toggleStyle(.switch).disabled(loginStatus==nil || loginBusy)
+            if loginStatus==nil || loginBusy{ProgressView().controlSize(.small)}
             Text("Abre Nøise cuando inicias sesión en macOS. Al cerrar la ventana, la reproducción continúa en la barra de menús.").font(.caption).foregroundStyle(colors.muted)
             if loginStatus == .requiresApproval{
                 Button("Autorizar en Ajustes del Sistema"){SMAppService.openSystemSettingsLoginItems()}
@@ -223,7 +235,7 @@ struct SettingsView: View {
                 Text("Modo de apariencia").font(.headline)
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:10)],spacing:10){
                     ForEach(ThemeMode.allCases){theme in
-                        Button{withAnimation(motion){model.theme=theme}}label:{
+                        Button{model.theme=theme}label:{
                             VStack(alignment:.leading,spacing:8){
                                 HStack{
                                     Image(systemName:theme == .light ? "sun.max":theme == .system ? "circle.lefthalf.filled":"moon.fill")
@@ -270,7 +282,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.74.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.78.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             ReleaseStrip(permanent:true)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)
@@ -291,7 +303,7 @@ private struct SettingsAudioContent:View,Equatable{
     nonisolated let styleKey:String
     init(model:AppModel,colors:NoiseColors){
         self.model=model;self.colors=colors;identity=ObjectIdentifier(model)
-        styleKey=model.theme.rawValue+"|"+model.paletteID+"|"+String(colors.dark)
+        styleKey=model.theme.rawValue+"|"+model.paletteID+"|"+String(colors.dark)+"|"+model.coverColors.map{String($0)}.joined(separator:",")
     }
     nonisolated static func ==(lhs:Self,rhs:Self)->Bool {
         lhs.identity==rhs.identity && lhs.styleKey==rhs.styleKey
