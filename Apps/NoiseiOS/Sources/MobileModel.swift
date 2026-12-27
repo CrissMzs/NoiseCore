@@ -29,6 +29,7 @@ final class MobileModel:ObservableObject{
     @Published private(set) var busy=false
     @Published private(set) var syncStatus="Modo local"
     @Published private(set) var config:Deployment?
+    @Published private(set) var restoringAccount=true
     private let root=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("NoiseCore",isDirectory:true)
     private var store:OfflineStore
     private var client:CloudClient?
@@ -144,6 +145,7 @@ final class MobileModel:ObservableObject{
     func playable(_ track:Track)->Bool{localURL(track) != nil || (!offline && online && track.source != nil && member != nil)}
     func startup()async{
         guard !started else{return};started=true
+        defer{restoringAccount=false}
         if let saved=try? OfflineStore(root:root).read(Deployment.self,name:"deployment"),let c=try? CloudClient(config:saved,vault:KeychainVault(config:saved)){
             config=saved;client=c
             if let user=try? await c.restore(){activate(user,config:saved)}
@@ -198,9 +200,22 @@ final class MobileModel:ObservableObject{
         if let snapshot=try? store.read(PlaybackSnapshot.self,name:"playback"){player.restore(snapshot,rows:catalog)}
     }
     private func merge(_ tracks:[Track])->[Track]{var seen=Set<String>();return tracks.filter{seen.insert($0.id).inserted}}
+    @discardableResult
+    func validateDeployment(_ deployment:Deployment)async throws->Deployment{
+        guard !restoringAccount,member==nil else{throw NoiseError.changedAccount}
+        let token=epoch
+        let valid=try await DeploymentVerifier.verify(deployment)
+        guard epoch==token,member==nil else{throw NoiseError.changedAccount}
+        // Commit only after both public endpoints answered successfully.
+        try OfflineStore(root:root).write(valid,name:"deployment")
+        if config != valid{client=nil}
+        config=valid
+        return valid
+    }
     func signIn(_ deployment:Deployment,email:String,password:String)async throws{
+        guard !restoringAccount,member==nil else{throw NoiseError.changedAccount}
         let valid=try deployment.validated(),c=try CloudClient(config:valid,vault:KeychainVault(config:valid))
-        let user=try await c.signIn(email:email,password:password)
+        let user=try await c.signIn(email:email.trimmingCharacters(in:.whitespacesAndNewlines),password:password)
         try OfflineStore(root:root).write(valid,name:"deployment")
         config=valid;client=c;activate(user,config:valid);refresh();pump()
     }

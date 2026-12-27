@@ -1,4 +1,4 @@
-# NøiseCore iOS · 0.3.1 (desarrollo)
+# NøiseCore iOS · 0.3.2 (desarrollo)
 
 Cliente SwiftUI nativo para iPhone/iPad (iOS 17+). El producto compartido
 `NoiseCore` se consume mediante una dependencia local de Swift Package
@@ -43,6 +43,13 @@ en tu equipo, cambia el identificador de bundle solo en el target iOS.
 
 En Ajustes puedes importar el mismo JSON público de despliegue utilizado por
 NøiseCore Mac/PWA, o introducir los endpoints y las credenciales públicas.
+Pulsa **Validar** junto a Importar JSON: comprueba la configuración pública de
+Supabase Auth y `/health` del Worker (debe responder `ready: true`), y conserva
+la configuración validada en el dispositivo aunque aún no inicies sesión.
+Si falla una comprobación, no sustituye la última configuración guardada.
+La identidad del propietario y los permisos se comprueban mediante el acceso
+de cuenta; no se guardan contraseñas en el JSON. En Simulator, para escribir
+con el teclado del Mac, verifica I/O → Keyboard → Connect Hardware Keyboard.
 El acceso a R2 requiere sesión válida; no use claves administrativas.
 Sin cuenta, puedes importar archivos de audio propios desde Archivos.
 

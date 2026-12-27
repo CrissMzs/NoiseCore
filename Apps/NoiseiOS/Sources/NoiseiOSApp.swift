@@ -391,6 +391,15 @@ struct MobileSettings:View{
     @State private var password=""
     @State private var signing=false
     @State private var importConfig=false
+    @State private var validating=false
+    @State private var didPopulate=false
+    @State private var accountError:String?
+    private enum AccountField:Hashable{case email,password}
+    @FocusState private var accountFocus:AccountField?
+    private var draft:Deployment{Deployment(supabaseUrl:supabase,supabaseKey:key,workerUrl:worker,ownerId:owner)}
+    private var accountBusy:Bool{signing || validating || model.restoringAccount}
+    private var hasDeployment:Bool{!supabase.isEmpty && !key.isEmpty && !worker.isEmpty && !owner.isEmpty}
+    private var savedDeployment:Bool{model.config.map{$0==draft} ?? false}
     var body:some View{
         NavigationStack{
             Form{
@@ -400,16 +409,7 @@ struct MobileSettings:View{
                         Button("Sincronizar"){model.refresh()}
                         Button("Cerrar sesión",role:.destructive){Task{await model.signOut()}}
                     }else{
-                        TextField("URL Supabase",text:$supabase).textInputAutocapitalization(.never)
-                        SecureField("Clave publishable o anon",text:$key)
-                        TextField("URL Worker R2",text:$worker).textInputAutocapitalization(.never)
-                        TextField("UUID propietario",text:$owner).textInputAutocapitalization(.never)
-                        Button("Importar configuración JSON"){importConfig=true}
-                        TextField("Correo",text:$email).keyboardType(.emailAddress).textInputAutocapitalization(.never)
-                        SecureField("Contraseña",text:$password)
-                        Button(signing ? "Iniciando…":"Iniciar sesión"){
-                            signing=true;Task{defer{signing=false;password=""};do{try await model.signIn(Deployment(supabaseUrl:supabase,supabaseKey:key,workerUrl:worker,ownerId:owner),email:email,password:password);dismiss()}catch{model.notice=error.localizedDescription}}
-                        }.disabled(signing || email.isEmpty || password.isEmpty)
+                        accountFields
                     }
                 }
                 Section("Apariencia"){Picker("Tema",selection:$theme){ForEach(["Monocromático","Claro","Oscuro","OLED","Sistema"],id:\.self){Text($0).tag($0)}}}
@@ -432,16 +432,76 @@ struct MobileSettings:View{
                     Picker("Proveedor",selection:Binding(get:{model.lyricPrefs.provider},set:{var prefs=model.lyricPrefs;prefs.provider=$0;model.lyricPrefs=prefs})){ForEach(LyricProvider.allCases){Text($0.label).tag($0)}}
                 }
                 if model.annualPreviewOwner && AnnualWindow.previewAllowed(){Section("Pruebas"){Toggle("Mostrar Wrapped anual",isOn:$model.annualPreview)}}
-                Section{Text("NøiseCore iOS · 0.3.0").foregroundStyle(.secondary)}
+                Section{Text("NøiseCore iOS · 0.3.2").foregroundStyle(.secondary)}
             }.navigationTitle("Ajustes").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
-            .onAppear{if let c=model.config{populate(c)}}
+            .onAppear{
+                if !didPopulate{didPopulate=true;if let c=model.config{populate(c)}}
+            }
+            .onChange(of:model.config){previous,current in
+                if let current,previous.map({$0==draft}) ?? !hasDeployment{populate(current)}
+            }
             .fileImporter(isPresented:$importConfig,allowedContentTypes:[.json]){result in
-                do{let url=try result.get();let accessed=url.startAccessingSecurityScopedResource();defer{if accessed{url.stopAccessingSecurityScopedResource()}};populate(try Deployment.importJSON(Data(contentsOf:url)))}
-                catch{model.notice=error.localizedDescription}
+                do{
+                    let url=try result.get();let accessed=url.startAccessingSecurityScopedResource()
+                    defer{if accessed{url.stopAccessingSecurityScopedResource()}}
+                    populate(try Deployment.importJSON(Data(contentsOf:url)));accountError=nil
+                }catch{accountError=error.localizedDescription}
             }
             .alert("Nøise",isPresented:Binding(get:{model.notice != nil},set:{if !$0{model.notice=nil}})){Button("Aceptar"){model.notice=nil}}message:{Text(model.notice ?? "")}
         }
         .preferredColorScheme(theme=="Claro" ? .light:theme=="Sistema" ? nil:.dark)
+    }
+    @ViewBuilder private var accountFields:some View{
+        Group{
+            TextField("URL Supabase",text:$supabase).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            SecureField("Clave publishable o anon",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField("URL Worker R2",text:$worker).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField("UUID propietario",text:$owner).textInputAutocapitalization(.never).autocorrectionDisabled()
+            HStack(spacing:12){
+                Button("Importar JSON"){accountFocus=nil;accountError=nil;importConfig=true}.buttonStyle(.borderless)
+                Spacer()
+                Button(action:validateConfiguration){
+                    if validating{ProgressView().tint(.white)}else{Text("Validar")}
+                }.buttonStyle(.borderedProminent).tint(.green)
+                    .disabled(!hasDeployment || validating)
+                    .accessibilityLabel(validating ? "Validando configuración":"Validar configuración")
+            }
+            if savedDeployment{Label("Configuración guardada",systemImage:"checkmark.circle.fill").foregroundStyle(.green).font(.footnote)}
+            else if hasDeployment{Text("Valida para guardar la configuración.").font(.footnote).foregroundStyle(.secondary)}
+            TextField("Correo",text:$email)
+                .keyboardType(.emailAddress).textContentType(.username)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .focused($accountFocus,equals:.email).submitLabel(.next)
+                .onSubmit{accountFocus = .password}.submitScope()
+            SecureField("Contraseña",text:$password)
+                .textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .focused($accountFocus,equals:.password).submitLabel(.go)
+                .onSubmit(signIn).submitScope()
+            Button(signing ? "Iniciando…":"Iniciar sesión",action:signIn)
+                .disabled(!hasDeployment || email.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || password.isEmpty)
+        }.disabled(accountBusy)
+        if model.restoringAccount{ProgressView("Restaurando configuración…")}
+        if let accountError{Text(accountError).foregroundStyle(.red).font(.footnote)}
+    }
+    private func validateConfiguration(){
+        guard !accountBusy,hasDeployment else{return}
+        let candidate=draft;accountFocus=nil;accountError=nil;validating=true
+        Task{
+            defer{validating=false}
+            do{populate(try await model.validateDeployment(candidate))}
+            catch{accountError=error.localizedDescription}
+        }
+    }
+    private func signIn(){
+        let address=email.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !accountBusy,hasDeployment,!address.isEmpty,!password.isEmpty else{return}
+        let candidate=draft,secret=password
+        accountFocus=nil;accountError=nil;signing=true
+        Task{
+            defer{signing=false}
+            do{try await model.signIn(candidate,email:address,password:secret);password="";dismiss()}
+            catch{accountError=error.localizedDescription}
+        }
     }
     private func populate(_ c:Deployment){supabase=c.supabaseUrl;key=c.supabaseKey;worker=c.workerUrl;owner=c.ownerId}
 }

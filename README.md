@@ -457,5 +457,5 @@ Consulta [el avance por función](docs/PARITY.md) y [contratos y validación](do
 ## Cliente nativo iOS (desarrollo)
 
 Abre `NoiseCore.xcworkspace` desde la raíz del repositorio y selecciona el esquema **NoiseiOS**. También se admite abrir `Apps/NoiseiOS/NoiseiOS.xcodeproj` directamente.
-La versión iOS 0.3.1 es independiente de la versión macOS y comparte el paquete
+La versión iOS 0.3.2 es independiente de la versión macOS y comparte el paquete
 NoiseCore. Consulta [alcance y configuración](Apps/NoiseiOS/README.md).
