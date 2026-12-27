@@ -205,7 +205,7 @@ struct MixEditorView: View {
                     }.padding(14).background(.secondary.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
                 }.padding(18)
             }
-        }.frame(width:700,height:820)
+        }.frame(minWidth:540,idealWidth:700,maxWidth:760,minHeight:480,idealHeight:760,maxHeight:820)
         .task {
             accountID=model.account?.id
             plan=currentMix?.plan(a.id,b.id) ?? MixPlan()

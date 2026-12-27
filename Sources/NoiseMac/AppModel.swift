@@ -2062,8 +2062,14 @@ final class AppModel: ObservableObject {
     private func prepareNextAudio(){
         guard account != nil,!isOffline,!catalogMutation,!constrainedMemory,preview.item==nil,downloadTasks.isEmpty,let client else{if stageTask != nil{cancelStage()};return}
         let targets=player.mixPreparationTracks + [player.speculativeNext].compactMap{$0}
-        guard let track=targets.first(where:{$0.localPath==nil && offlinePrefs.streamQuality.source(for:$0) != nil && localAudio($0)==nil}),
-              let source=offlinePrefs.streamQuality.source(for:track) else{if stageTask != nil{cancelStage()};return}
+        guard let track=targets.first(where:{row in
+            guard row.localPath==nil,let source=offlinePrefs.streamQuality.source(for:row),localAudio(row)==nil else{return false}
+            return (stageRetry[row.id+"|"+source] ?? .distantPast)<=Date()
+        }),let source=offlinePrefs.streamQuality.source(for:track) else{
+            if stageTask != nil{cancelStage()}
+            if !targets.isEmpty{player.refreshPreparedAudio()}
+            return
+        }
         let key=track.id+"|"+source
         if stageKey==key{return}
         guard stageTask==nil else{cancelStage();return}
@@ -2346,6 +2352,7 @@ final class AppModel: ObservableObject {
                 var updated=downloadQueue;updated.cancel(id);_ = saveQueue(updated)
                 if updated.jobs.isEmpty, !automaticEnabled || automaticWanted.allSatisfy({downloadIDs.contains($0.id)}) { inbox.notify(.downloads,"Descargas completadas.") }
                 if player.track?.id==id,player.loading{player.preferAvailableFile()}
+                else{player.refreshPreparedAudio()}
                 karaoke.pump()
                 // Cover caching is independent, never holds a queue slot.
                 Task{[weak self] in if let self,self.generation==epoch{_ = await self.artwork(job.track)}}

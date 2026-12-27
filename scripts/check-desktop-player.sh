@@ -42,6 +42,17 @@ assert 'model.momentPreview(' in moments and 'model.currentMoment(' not in momen
 assert '@ObservedObject var player' not in moments
 assert 'Task.detached(priority:.utility)' in model.split('func momentPreview(')[1].split('func startMoment')[0]
 assert 'stateWriteQueue.async' in model and 'finishPendingStateWrites()' in model
+mix=(sources/'MixEditorView.swift').read_text()
+native=(sources/'NativePlayer.swift').read_text()
+pcm=(sources/'LocalPCMTransport.swift').read_text()
+assert 'player.timelineDuration' in player and 'player.seekTimeline(' in player
+assert 'mixBoundary:boundary' in native and 'mixBoundary:mixBoundary' in native
+assert 'nextRequest' in pcm and 'mixBoundary' in pcm
+assert 'graphLane(outgoing:true' in mix and 'graphLane(outgoing:false' in mix
+assert 'Previsualizar mezcla' in mix and 'Copiar layout en bajos' in mix
+assert 'SettingsAudioContent(model:model,colors:colors).equatable()' in settings
+assert 'downloadProgressUpdate' in model
+print('Mixes: shared visual timeline, boundary seek, two-lane editor and isolated settings.')
 print('Performance: targeted player subscriptions, lazy audio settings, asynchronous Moments and state writes.')
 print('Desktop player: explicit-only expansion, fixed top transport and in-window immersive view.')
 PY

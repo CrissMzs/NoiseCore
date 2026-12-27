@@ -28,7 +28,7 @@ struct AudioSettingsPanel:View {
             Toggle("Normalización",isOn:Binding(get:{prefs.normalization},set:{v in edit{$0.normalization=v}}))
             Toggle("Reproducción sin pausas",isOn:Binding(get:{prefs.gapless},set:{v in edit{$0.gapless=v}}))
             slider("Crossfade",unit:"s",value:prefs.crossfade,range:0...12,step:1){v in edit{$0.crossfade=v}}
-            Text("Las mezclas personalizadas y el crossfade por muestra se aplican a audios locales y descargados. Streaming remoto conserva su ruta nativa AVPlayer.").font(.caption).foregroundStyle(.secondary)
+            Text("Las mezclas usan primero los audios locales. Si falta una fuente, Nøise prepara la transición sin detener la reproducción; cuando no está lista, la canción sigue reproduciéndose normalmente.").font(.caption).foregroundStyle(.secondary)
             Divider()
             HStack{
                 Text("Nøise EQ").font(.title3.bold())

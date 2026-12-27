@@ -75,7 +75,7 @@ final class LocalPCMTransport {
     var onPosition:((PCMClockSpan.Position,Bool,Bool)->Void)?
     var onEnd:(()->Void)?
     var onError:((Error)->Void)?
-    func start(url:URL,index:Int,offset:Double,play:Bool,nextURL:URL?=nil,nextIndex:Int?=nil,nextPlan:MixPlan?=nil) async throws {
+    func start(url:URL,index:Int,offset:Double,play:Bool,nextURL:URL?=nil,nextIndex:Int?=nil,nextPlan:MixPlan?=nil,mixBoundary:Bool=false) async throws {
         stop()
         let generation=epoch
         let reader=try await Task.detached(priority:.userInitiated){try PCMFileReader(url:url)}.value
@@ -94,7 +94,16 @@ final class LocalPCMTransport {
         engine=graph;node=p;eq=filter
         applyEQ(eqState)
         do{try graph.start()}catch{stop();throw error}
-        source=Source(index:index,segment:UUID(),url:url,reader:reader,position:max(0,min(reader.duration,offset)))
+        // A UI boundary seek uses the decoder's exact duration, not a
+        // rounded catalog duration. This prevents missing the transition
+        // by a few frames when metadata and the decoded file differ.
+        var start=offset
+        if mixBoundary,let nextURL,let plan=nextPlan {
+            let nextDuration=await Task.detached(priority:.userInitiated){(try? PCMFileReader(url:nextURL).duration) ?? .infinity}.value
+            try Task.checkCancellation();guard generation==epoch else{throw CancellationError()}
+            start=plan.window(outDuration:reader.duration,inDuration:nextDuration).outStart
+        }
+        source=Source(index:index,segment:UUID(),url:url,reader:reader,position:max(0,min(reader.duration,start)))
         audibleSegment=source?.segment;wantsPlay=play
         let t=Timer(timeInterval:0.08,repeats:true){[weak self] _ in Task{@MainActor in self?.tick()}}
         RunLoop.main.add(t,forMode:.common);timer=t
@@ -105,7 +114,7 @@ final class LocalPCMTransport {
                 self.fail(NoiseError.invalidFile)
             }
         }
-        setNext(url:nextURL,index:nextIndex,plan:nextPlan)
+        setNext(url:nextURL,index:nextIndex,plan:nextPlan,boundaryStart:mixBoundary ? start:nil)
         pump()
     }
     func setNormalization(_ enabled:Bool){
@@ -161,7 +170,7 @@ final class LocalPCMTransport {
     /// Resolve and prepare separately from the active decoder. If an upstream
     /// file is not ready before the scheduled mark, play the current source
     /// normally, rather than jumping back or emitting an unfinished mix.
-    func setNext(url:URL?,index:Int?,plan:MixPlan?){
+    func setNext(url:URL?,index:Int?,plan:MixPlan?,boundaryStart:Double?=nil){
         guard let outgoing=source,!hasCommittedNext,!finishing else{return}
         let request:NextRequest?
         if let url,let index,url.isFileURL {request=NextRequest(segment:outgoing.segment,url:url,index:index,plan:plan)}
@@ -173,8 +182,8 @@ final class LocalPCMTransport {
         guard let request else{return}
         let url=request.url,index=request.index,plan=request.plan
         if let plan {
-            let mark=plan.window(outDuration:outgoing.duration,inDuration:.infinity).outStart
-            if mark>=outgoing.position-1/rate{pendingMark=mark;pendingUntil=Date().addingTimeInterval(2)}
+            let mark=boundaryStart ?? plan.window(outDuration:outgoing.duration,inDuration:.infinity).outStart
+            if mark>=outgoing.position-1/rate{pendingMark=mark;pendingUntil=Date().addingTimeInterval(boundaryStart == nil ? 2:4)}
         }
         let generation=epoch,rate=rate
         prepareTask=Task { [weak self] in

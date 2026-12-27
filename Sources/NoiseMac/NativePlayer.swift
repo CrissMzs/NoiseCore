@@ -138,14 +138,20 @@ final class NativePlayer: ObservableObject {
         guard let mix=activeMix,queue.indices.contains(mix.next),duration>0 else{return nil}
         return mix.plan.window(outDuration:duration,inDuration:queue[mix.next].duration)
     }
-    var timelineDuration:Double{mixPlaybackWindow?.outStart ?? duration}
+    var timelineDuration:Double{
+        guard let window=mixPlaybackWindow else{return duration}
+        if coverBlend==nil,position>window.outStart+0.25{return duration}
+        return window.outStart
+    }
     var timelinePosition:Double{min(max(0,position),timelineDuration)}
     func seekTimeline(_ seconds:Double){
         guard seconds.isFinite else{return}
         let target=min(timelineDuration,max(0,seconds))
-        if !usingPCM,!remoteDisplay,let track,let mix=activeMix,queue.indices.contains(mix.next),
-           localURL?(track) != nil,localURL?(queue[mix.next]) != nil {
-            load(track,offset:target,play:wantsPlay,continuation:true)
+        let boundary=mixPlaybackWindow.map{timelineDuration==$0.outStart && target >= $0.outStart-0.001} ?? false
+        if !remoteDisplay,let track,let mix=activeMix,queue.indices.contains(mix.next),
+           localURL?(track) != nil,localURL?(queue[mix.next]) != nil,(!usingPCM || boundary) {
+            if remoteGate?("seek",nil,target)==true{return}
+            load(track,offset:target,play:wantsPlay,continuation:true,mixBoundary:boundary)
         }else{seek(target)}
     }
     var originPlaylist:String?
@@ -266,7 +272,7 @@ final class NativePlayer: ObservableObject {
         load(tracks[initial],offset:offset,play:play)
         onNeedRecommendations?()
     }
-    func load(_ song: Track, offset: Double = 0, play: Bool = true, preferPCM:Bool=true,continuation:Bool=false,recovering:Bool=false) {
+    func load(_ song: Track, offset: Double = 0, play: Bool = true, preferPCM:Bool=true,continuation:Bool=false,recovering:Bool=false,mixBoundary:Bool=false) {
         if !recovering{recoveryAttempts=0}
         recoveryTask?.cancel();recoveryTask=nil
         lastProgressAt=Date();lastProgressPosition=offset
@@ -298,7 +304,7 @@ final class NativePlayer: ObservableObject {
                         let actualMix=mixForCurrent;if activeMix != actualMix{activeMix=actualMix}
                         let next=nextPreparation()
                         try await pcm.start(url:url,index:index,offset:offset,play:wantsPlay,
-                                            nextURL:next?.url,nextIndex:next?.index,nextPlan:next?.plan)
+                                            nextURL:next?.url,nextIndex:next?.index,nextPlan:next?.plan,mixBoundary:mixBoundary)
                         guard generation==epoch else{return}
                         pcm.setPlaying(wantsPlay)
                         return
