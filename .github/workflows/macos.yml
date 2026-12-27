@@ -25,3 +25,7 @@ jobs:
           name: NoiseCore-macOS
           path: dist/NoiseCore-macOS.zip
           if-no-files-found: error
+      - name: Verify Nøise K with real ONNX runtime and synthetic audio
+        run: |
+          ort="$(bash scripts/prepare-ort.sh)"
+          NOISE_K_SMOKE=1 NOISE_ORT_LIBRARY="$ort/lib/libonnxruntime.dylib" swift test -Xcc -DNOISE_BUNDLED_ORT -Xcc "-I$ort/include" --filter KaraokeTests/testRuntimeModelSmoke

@@ -4,6 +4,8 @@ import NoiseCore
 @MainActor
 final class KaraokeCoordinator:ObservableObject {
     @Published private(set) var installed = false
+    @Published private(set) var runtimeAvailable=false
+    @Published private(set) var checkingInstallation=false
     @Published private(set) var installing = false
     @Published private(set) var progress:Double?
     @Published private(set) var status = ""
@@ -24,6 +26,10 @@ final class KaraokeCoordinator:ObservableObject {
     private var folder = URL(fileURLWithPath:"/")
     private var operation:Task<Void,Never>?
     private var ticket = UUID()
+    private var installationCheck:Task<Void,Never>?
+    private var installationID=UUID()
+    private var draining:Task<Void,Never>?
+    private var drainID=UUID()
     func configure(root:URL,store:OfflineStore) {
         cancel()
         disk=store
@@ -32,7 +38,17 @@ final class KaraokeCoordinator:ObservableObject {
         backing = nil
         file = root.appendingPathComponent("Models/UVR_MDXNET_9482.onnx")
         folder = store.root.appendingPathComponent("karaoke")
-        installed = FileManager.default.fileExists(atPath:file.path)
+        installed=false;runtimeAvailable=false;checkingInstallation=true
+        installationCheck?.cancel()
+        installationID=UUID();let check=installationID,model=file
+        installationCheck=Task{
+            let result=await Task.detached(priority:.utility){(KaraokeEngine.runtimeAvailable,KaraokeEngine.modelAvailable(at:model))}.value
+            guard installationID==check,!Task.isCancelled else{return}
+            runtimeAvailable=result.0;installed=result.0 && result.1;checkingInstallation=false
+            if !runtimeAvailable{status="Nøise K: ejecuta la aplicación macOS empaquetada para disponer de ONNX Runtime."}
+            else if !result.1,FileManager.default.fileExists(atPath:model.path){status="El modelo guardado no es válido. Reinstálalo."}
+            pump()
+        }
     }
     func mix(for url:URL) -> (URL,Double)? {
         guard active == url, let backing else { return nil }
@@ -66,11 +82,20 @@ final class KaraokeCoordinator:ObservableObject {
     }
     func cancel() {
         ticket = UUID()
-        operation?.cancel()
+        if let previous=operation{
+            previous.cancel()
+            let prior=draining,id=UUID();drainID=id
+            draining=Task{[weak self] in
+                _ = await prior?.value
+                await previous.value
+                guard let self,self.drainID==id else{return}
+                self.draining=nil;self.pump()
+            }
+        }
         operation=nil;processing=nil;progress=nil;installing=false;status=""
     }
     func install() {
-        guard operation == nil else { return }
+        guard operation == nil,draining==nil,!checkingInstallation,runtimeAvailable else { return }
         let id = UUID(), model = file
         ticket=id;installing=true;status="Descargando y verificando modelo…"
         operation = Task {
@@ -120,7 +145,7 @@ final class KaraokeCoordinator:ObservableObject {
         var copy=queue;copy.mark(id,failed:true);commit(copy)
     }
     func pump() {
-        guard installed,operation==nil,!queue.paused else{return}
+        guard installed,operation==nil,draining==nil,!queue.paused else{return}
         var deferred=false
         for job in queue.jobs where !job.failed {
             if let source=resolve?(job.id) {
@@ -186,8 +211,12 @@ struct KaraokePanel:View {
     @State private var ready=false
     var body:some View {
         VStack(alignment:.leading,spacing:10) {
-            Text("Nøise K · Beta").font(.title3.bold())
-            if !service.installed && !ready {
+            Text("Nøise K").font(.title3.bold())
+            if service.checkingInstallation && !ready{
+                ProgressView("Comprobando motor y modelo…").controlSize(.small)
+            } else if !service.runtimeAvailable && !ready{
+                Text("El motor ONNX no está incluido en esta compilación de desarrollo. Abre Nøise.app generado con scripts/build-app.sh.").font(.callout)
+            } else if !service.installed && !ready {
                 if let source,let song=player.track,!service.ready(source){KaraokeReceiveButton(model:model,relay:model.karaokeRelay,song:song)}
                 Text("Instala el modelo MDX de 30 MB. La separación se procesa en este Mac con canciones de hasta seis minutos, utilizando primero cualquier archivo local.").font(.callout)
                 if !service.installing {

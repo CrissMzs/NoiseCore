@@ -12,6 +12,15 @@ struct NoiseORTSession {
     char *input;
     char *output;
 };
+int noise_ort_available(const char *path) {
+    if (!path) return 0;
+    void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!library) return 0;
+    const OrtApiBase *(*base)(void) = (const OrtApiBase *(*)(void))dlsym(library, "OrtGetApiBase");
+    int available = base && base()->GetApi(ORT_API_VERSION) != NULL;
+    dlclose(library);
+    return available;
+}
 #define CHECK(call) do { OrtStatus *err = (call); if (err) { s->api->ReleaseStatus(err); goto cleanup; } } while (0)
 void noise_ort_close(NoiseORTSession *s) {
     if (!s) return;
@@ -74,6 +83,7 @@ cleanup:
 }
 #else
 // Development builds without an embedded runtime retain all non-neural features.
+int noise_ort_available(const char *library) { return 0; }
 NoiseORTSession *noise_ort_open(const char *library,const char *model) { return 0; }
 int noise_ort_run(NoiseORTSession *s,float *input,float *output) { return 0; }
 void noise_ort_close(NoiseORTSession *s) {}

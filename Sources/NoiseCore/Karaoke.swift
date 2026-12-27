@@ -47,7 +47,7 @@ public enum KaraokeDSP {
             }
         }
         let prediction = try predict(tensor)
-        guard prediction.count == tensor.count else { throw NoiseError.invalidResponse }
+        guard prediction.count == tensor.count,prediction.allSatisfy({$0.isFinite}) else { throw NoiseError.invalidResponse }
         var output = Array(repeating:[Float](repeating:0,count:length),count:2)
         var weight = [Float](repeating:0,count:length)
         for channel in 0..<2 {
@@ -81,7 +81,23 @@ public enum KaraokeDSP {
 
 public enum KaraokeEngine {
     public static let checksum = "f4f365207c56deb115bceedff3ad8fe98a751c745f9e370cecec6226b8b47184"
+    /// Development tests can explicitly supply the verified runtime built by
+    /// prepare-ort.sh. Distributed applications use only their bundled library.
+    private static var runtimeURL:URL? {
+        #if DEBUG && os(macOS)
+        if let path=ProcessInfo.processInfo.environment["NOISE_ORT_LIBRARY"],path.hasPrefix("/"){
+            return URL(fileURLWithPath:path)
+        }
+        #endif
+        return Bundle.main.privateFrameworksURL?.appendingPathComponent("libonnxruntime.dylib")
+    }
+    public static var runtimeAvailable:Bool{
+        guard let url=runtimeURL else{return false}
+        return noise_ort_available(url.path)==1
+    }
+    public static func modelAvailable(at url:URL)->Bool{(try? verified(url)) != nil}
     public static func install(to model:URL) async throws {
+        guard runtimeAvailable else{throw NoiseError.invalidConfiguration("Nøise K requiere la aplicación macOS con ONNX Runtime empaquetado.")}
         let url = URL(string:"https://huggingface.co/Politrees/UVR_resources/resolve/main/models/MDXNet/UVR_MDXNET_9482.onnx")!
         let connection = URLSession(configuration:.ephemeral)
         defer { connection.finishTasksAndInvalidate() }
@@ -101,9 +117,10 @@ public enum KaraokeEngine {
     public static func render(source:URL,model:URL,destination:URL,progress:@Sendable (Double)->Void) async throws {
         _ = try verified(model)
         let reader = try PCMFileReader(url:source)
-        guard reader.duration <= 360 else { throw NoiseError.invalidFile }
-        guard let library = Bundle.main.privateFrameworksURL?.appendingPathComponent("libonnxruntime.dylib"),
-              let session = noise_ort_open(library.path,model.path) else { throw NoiseError.invalidFile }
+        guard reader.duration.isFinite,reader.duration>0,reader.duration <= 360 else { throw NoiseError.invalidFile }
+        guard let library=runtimeURL,runtimeAvailable else {throw NoiseError.invalidConfiguration("Nøise K requiere ONNX Runtime. Ejecuta la aplicación macOS empaquetada.")}
+        guard let session = noise_ort_open(library.path,model.path) else {throw NoiseError.invalidConfiguration("El modelo Nøise K no pudo iniciar el motor ONNX.")}
+
         defer { noise_ort_close(session) }
         let folder = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
@@ -111,6 +128,11 @@ public enum KaraokeEngine {
         defer { try? FileManager.default.removeItem(at:temp) }
         let hz = Double(KaraokeDSP.rate)
         let length = Int((reader.duration*hz).rounded(.down))
+        guard length>0 else{throw NoiseError.invalidFile}
+        let required=Int64(length)*8+32*1024*1024
+        if let free=try? folder.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,Int64(free)<required{
+            throw NoiseError.invalidConfiguration("No hay suficiente espacio libre para el instrumental.")
+        }
         guard let format = AVAudioFormat(standardFormatWithSampleRate:hz,channels:2) else { throw NoiseError.invalidFile }
         var file:AVAudioFile? = try AVAudioFile(forWriting:temp,settings:format.settings)
         var offset = 0
@@ -147,6 +169,8 @@ public enum KaraokeEngine {
         }
         file = nil
         try Task.checkCancellation()
+        let rendered=try AVAudioFile(forReading:temp)
+        guard rendered.length==Int64(length),rendered.processingFormat.channelCount==2 else{throw NoiseError.invalidFile}
         try FileManager.default.moveItem(at:temp,to:destination)
     }
 }

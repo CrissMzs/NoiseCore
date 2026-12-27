@@ -3,7 +3,7 @@
 Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 "Implementado" significa código inicial escrito, no validado en hardware real.
 
-Estado consolidado en 0.73.0. La columna de implementación no deduce avance por revisiones manuales. La validación externa se registra por separado. La cobertura escrita no equivale a una certificación 1:1.
+Estado base consolidado en 0.73.0, con incrementos detallados al final. La columna de implementación no deduce avance por revisiones manuales. La validación externa se registra por separado. La cobertura escrita no equivale a una certificación 1:1. La interfaz macOS actual se acepta como referencia provisional por indicación de Criss (26 dic 2026); el rediseño se aplaza y no se cuenta como pendiente de esta entrega.
 Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren otra comparación.
 
 | Área | Estado del código | Implementación nativa / condiciones externas |
@@ -156,3 +156,18 @@ siguen pendientes. Compilación pendiente de CI; no se declara estabilidad.
 ### iOS 0.3.1
 
 Navegación de colecciones, biblioteca personal Spotify e importación de coincidencias sin audio externo; ajustes de preparación, pausa y confirmación de Share y selección remota. Pendiente validación y paridad total.
+
+
+### macOS 0.75.0
+
+Telegram: monitor de autorización independiente de la cola, identidad de
+cuenta vía getMe, recuperación tras cierre, validación de los formularios
+de autorización y credenciales privadas; no se amplía la obtención de
+música de fuentes externas. Sesión real del propietario aún sin verificar.
+Nøise K: diagnóstico del motor compilado, checksum del modelo al iniciar,
+cancelación serializada, validación del espacio y archivo resultante.
+El paquete macOS incluye TDLib y ONNX Runtime; ejecutar directamente el
+esquema sin runtime no activa la separación. El workflow ejecuta una prueba
+de inferencia con señal artificial y el modelo fijado. Pendiente resultado.
+La paridad visual se da por aceptada como criterio de esta fase, no como
+certificación de equivalencia gráfica. iOS no cambia.

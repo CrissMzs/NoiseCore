@@ -35,6 +35,7 @@ final class TelegramStoreCoordinator:ObservableObject {
     @Published private(set) var configured=false
     @Published private(set) var authorization=""
     @Published private(set) var ready=false
+    @Published private(set) var linkedAccount:String?
     @Published private(set) var busy=false
     @Published private(set) var status=""
     @Published private(set) var audio:[TelegramAudio]=[]
@@ -62,6 +63,7 @@ final class TelegramStoreCoordinator:ObservableObject {
     private var epoch=UUID()
     private var session:UUID?
     private var connection:Task<Void,Never>?
+    private var authorizationMonitor:Task<Void,Never>?
     private var operation:Task<Void,Never>?
     private var closeTask:Task<Void,Never>?
     private var loop:Task<Void,Never>?
@@ -92,14 +94,14 @@ final class TelegramStoreCoordinator:ObservableObject {
         try? disk?.write(value,name:"telegram-auto-prepare")
     }
     func suspend() {
-        epoch=UUID();connection?.cancel();connection=nil;operation?.cancel();operation=nil;loop?.cancel();loop=nil
+        epoch=UUID();authorizationMonitor?.cancel();authorizationMonitor=nil;connection?.cancel();connection=nil;operation?.cancel();operation=nil;loop?.cancel();loop=nil
         if let key=session {
             let api=self.api,previous=closeTask
             closeTask=Task { _ = await previous?.value;try? await api.close(key) }
         }
-        session=nil;chat=nil;botID=nil;ready=false;busy=false;authorization="";progress=nil;fileTitle="";found=[];moreResults=false;queryText="";queryOffset=""
+        session=nil;chat=nil;botID=nil;ready=false;linkedAccount=nil;busy=false;authorization="";progress=nil;fileTitle="";found=[];moreResults=false;queryText="";queryOffset=""
     }
-    func reconnectIfNeeded() {if owner,configured,!state.jobs.isEmpty,!ready {connect()}}
+    func reconnectIfNeeded() {if owner,configured,!ready {connect()}}
     func setCredentials(id:String,hash:String) {
         guard owner,let vault,let apiID=Int32(id.trimmingCharacters(in:.whitespacesAndNewlines)),!busy else{return}
         do {
@@ -132,8 +134,25 @@ final class TelegramStoreCoordinator:ObservableObject {
                     if authorization != "authorizationStateWaitTdlibParameters",!authorization.isEmpty {break}
                     try await Task.sleep(for:.milliseconds(250))
                 }
+                if generation==epoch,session==key{startAuthorizationMonitor(generation,key)}
             }catch{
                 if generation==epoch {status=error.localizedDescription;let key=session;session=nil;if let key{try? await api.close(key)}}
+            }
+        }
+    }
+    private func startAuthorizationMonitor(_ generation:UUID,_ key:UUID){
+        authorizationMonitor?.cancel()
+        authorizationMonitor=Task{[weak self] in
+            while !Task.isCancelled{
+                guard let self,self.epoch==generation,self.session==key,self.owner,self.model?.isOffline==false else{return}
+                if !self.busy{
+                    // Check authorization even when no queue item is active. Do not
+                    // wait for a bot message to discover an expired Telegram login.
+                    self.busy=true
+                    await self.updateAuthorization(generation,key)
+                    if self.epoch==generation{self.busy=false}
+                }
+                do{try await Task.sleep(for:.seconds(self.ready ? 30:3))}catch{return}
             }
         }
     }
@@ -142,8 +161,15 @@ final class TelegramStoreCoordinator:ObservableObject {
             let result=try await api.authorization(key)
             guard generation==epoch else{return}
             authorization=result["@type"].string ?? ""
+            if authorization != "authorizationStateReady",ready{ready=false;linkedAccount=nil;chat=nil;botID=nil;loop?.cancel();loop=nil}
             switch authorization {
             case "authorizationStateReady":
+                if linkedAccount==nil{
+                    let me=try await api.request(key,"getMe")
+                    guard generation==epoch,session==key,TelegramValue.integer(me["id"]) != nil else{return}
+                    let name=[me["first_name"].string,me["last_name"].string].compactMap{$0}.filter{!$0.isEmpty}.joined(separator:" ")
+                    linkedAccount=String(name.prefix(80))
+                }
                 if chat==nil {try await openChat(generation,key)}
             case "authorizationStateWaitPhoneNumber":status="Introduce el número de tu cuenta de Telegram con código de país."
             case "authorizationStateWaitCode":status="Escribe el código que recibiste en Telegram."
@@ -151,27 +177,19 @@ final class TelegramStoreCoordinator:ObservableObject {
             case "authorizationStateWaitEmailAddress":status="Telegram requiere una dirección de correo."
             case "authorizationStateWaitEmailCode":status="Introduce el código enviado por correo."
             case "authorizationStateWaitRegistration":status="Necesitas una cuenta de Telegram ya registrada."
-            case "authorizationStateClosed":session=nil;ready=false;status="Conexión cerrada."
+            case "authorizationStateWaitOtherDeviceConfirmation":status="Confirma el inicio de sesión desde el otro dispositivo de Telegram."
+            case "authorizationStateLoggingOut","authorizationStateClosing":ready=false;status="Cerrando sesión de Telegram…"
+            case "authorizationStateClosed":
+                session=nil;ready=false;linkedAccount=nil;chat=nil;botID=nil;authorization="";loop?.cancel();loop=nil
+                status="Conexión cerrada. Pulsa Conectar para recuperar la sesión."
             default:status="Esperando autorización de Telegram."
             }
         }catch {if generation==epoch {status=error.localizedDescription}}
     }
     func submitAuthorization(_ value:String) {
         guard owner,let key=session,!busy,model?.isOffline==false,!value.isEmpty else{return}
-        let generation=epoch,method:String,body:[String:JSONValue]
-        switch authorization {
-        case "authorizationStateWaitPhoneNumber":
-            method="setAuthenticationPhoneNumber";body=["phone_number":.string(value)]
-        case "authorizationStateWaitCode":
-            method="checkAuthenticationCode";body=["code":.string(value)]
-        case "authorizationStateWaitPassword":
-            method="checkAuthenticationPassword";body=["password":.string(value)]
-        case "authorizationStateWaitEmailAddress":
-            method="setAuthenticationEmailAddress";body=["email_address":.string(value)]
-        case "authorizationStateWaitEmailCode":
-            method="checkAuthenticationEmailCode";body=["code":.object(["@type":.string("emailAddressAuthenticationCode"),"code":.string(value)])]
-        default:return
-        }
+        guard let phase=TelegramAuthorizationPhase(rawValue:authorization),let submission=phase.submission(value)else{return}
+        let generation=epoch,method=submission.method,body=submission.body
         busy=true
         operation=Task {
             defer{if generation==epoch{busy=false;operation=nil}}
@@ -497,7 +515,7 @@ final class TelegramStoreCoordinator:ObservableObject {
     }
     func pause(){operation?.cancel();stopBatch();status="Transferencia pausada. Se conservan los archivos y la cola."}
     func unlink(){
-        guard !busy,let vault,let disk else{return}
+        guard owner,!busy,let vault,let disk else{return}
         let generation=epoch,key=session
         busy=true
         operation=Task {
@@ -513,7 +531,7 @@ final class TelegramStoreCoordinator:ObservableObject {
                 try vault.remove()
                 let root=disk.root.appendingPathComponent("telegram")
                 if FileManager.default.fileExists(atPath:root.path){try FileManager.default.removeItem(at:root)}
-                credentials=nil;configured=false;session=nil;chat=nil;botID=nil;ready=false;authorization="";loop?.cancel();loop=nil;found=[];moreResults=false
+                credentials=nil;configured=false;session=nil;chat=nil;botID=nil;ready=false;linkedAccount=nil;authorization="";authorizationMonitor?.cancel();authorizationMonitor=nil;loop?.cancel();loop=nil;found=[];moreResults=false
                 state.jobs.removeAll{$0.after != nil};state.autoAdvance=false;state.chat=nil;state.frontier=nil;state.staged=[];state.pressed=[]
                 audio=[];callbacks=[];messages=[];save();status="Telegram desvinculado."
             }catch{if generation==epoch{status=error.localizedDescription}}
@@ -582,6 +600,7 @@ struct TelegramStoreView:View {
                         if service.busy,service.progress != nil{Button("Pausar transferencia"){service.pause()}}
                     }
                 }
+                if let account=service.linkedAccount,!account.isEmpty{Label(account,systemImage:"person.crop.circle").font(.caption).foregroundStyle(.secondary)}
                 if !service.status.isEmpty {Text(service.status).font(.callout).foregroundStyle(.secondary)}
                 if let progress=service.progress {Text(service.fileTitle).lineLimit(1);ProgressView(value:progress).tint(model.color)}
                 else if service.busy {ProgressView().controlSize(.small)}

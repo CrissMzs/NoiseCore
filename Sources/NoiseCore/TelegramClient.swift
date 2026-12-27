@@ -37,6 +37,28 @@ public struct TelegramFailure:LocalizedError,Sendable {
     }
     public init(code:Int,message:String="No se pudo completar la operación") { self.code=code;self.message=message }
 }
+/// Only authentication methods required by a previously registered account.
+public enum TelegramAuthorizationPhase:String,Sendable {
+    case parameters="authorizationStateWaitTdlibParameters",phone="authorizationStateWaitPhoneNumber"
+    case code="authorizationStateWaitCode",password="authorizationStateWaitPassword"
+    case email="authorizationStateWaitEmailAddress",emailCode="authorizationStateWaitEmailCode"
+    case ready="authorizationStateReady",closed="authorizationStateClosed",closing="authorizationStateClosing"
+    case loggingOut="authorizationStateLoggingOut",registration="authorizationStateWaitRegistration"
+    case otherDevice="authorizationStateWaitOtherDeviceConfirmation"
+    public func submission(_ value:String)->(method:String,body:[String:JSONValue])? {
+        guard !value.isEmpty,value.utf8.count<=1024 else{return nil}
+        let trimmed=value.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard self == .password || !trimmed.isEmpty else{return nil}
+        switch self {
+        case .phone:return ("setAuthenticationPhoneNumber",["phone_number":.string(trimmed)])
+        case .code:return ("checkAuthenticationCode",["code":.string(trimmed)])
+        case .password:return ("checkAuthenticationPassword",["password":.string(value)])
+        case .email:return ("setAuthenticationEmailAddress",["email_address":.string(trimmed)])
+        case .emailCode:return ("checkAuthenticationEmailCode",["code":.object(["@type":.string("emailAddressAuthenticationCode"),"code":.string(trimmed)])])
+        default:return nil
+        }
+    }
+}
 public struct TelegramAudio:Identifiable,Equatable,Sendable {
     public let id:Int64,fileID:Int32,title:String,artist:String,name:String,size:Int64,duration:Double
     public init?(_ message:JSONValue,allowOutgoing:Bool=false) {
@@ -143,7 +165,7 @@ public actor TelegramClient {
             let id=Int32(raw)
             if value["@type"].string=="updateAuthorizationState" {
                 let state=value["authorization_state"]
-                if state["@type"].string=="authorizationStateClosed" {closed.insert(id)}
+                if id==client,state["@type"].string=="authorizationStateClosed" {closed.insert(id)}
                 if id==client {authState=state}
             }
             guard id==client,let extra=value["@extra"].string,waiting.contains(extra) else{continue}
@@ -156,7 +178,7 @@ public actor TelegramClient {
         if let active=session {try await close(active)}
         guard let library else{throw NoiseError.invalidResponse}
         let id=library.create();guard id>0 else{throw NoiseError.invalidResponse}
-        let key=UUID();client=id;session=key;authState=nil
+        let key=UUID();client=id;session=key;authState=nil;closed.removeAll()
         return key
     }
     public func close(_ key:UUID)async throws {

@@ -1,4 +1,4 @@
-# NøiseCore · 0.74.0
+# NøiseCore · 0.75.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -24,7 +24,7 @@ terminada. La referencia auditada corresponde a Nøise **4.2.12**.
 ## Tu MacBook Air M2
 
 Requisitos: macOS 14 o posterior y Xcode/Command Line Tools con Swift 5.9+.
-No se necesita Node, Docker ni una dependencia externa.
+No se necesita Node ni Docker. Para Telegram y Nøise K completos utiliza el paquete macOS: TDLib y ONNX Runtime se incorporan durante el empaquetado.
 
 ```bash
 git clone https://github.com/CrissMzs/NoiseCore.git
@@ -61,6 +61,19 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.75.0
+
+- Telegram: seguimiento continuo de la autorización, comprobación de identidad
+  de la cuenta y recuperación de sesión cerrada; credenciales en llavero.
+- Nøise K: comprobación real del runtime y checksum del modelo, cancelación
+  serializada, validación de espacio y del instrumental generado.
+- La interfaz actual se acepta como referencia provisional; el nuevo diseño
+  se realizará en una fase diferente. No se modifican las pantallas generales.
+- Para usar Nøise K en Mac, ejecuta `bash scripts/build-app.sh` y abre
+  `dist/Nøise.app`; el Run de Package.swift sin runtime no puede separar voz.
+  El workflow incluye inferencia con el modelo fijado y una señal de prueba
+  artificial; aún se requiere confirmar la sesión Telegram del propietario.
 
 ## Novedades 0.74.0
 
