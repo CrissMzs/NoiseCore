@@ -1,0 +1,369 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+import NoiseCore
+
+@main
+@MainActor
+struct NoiseiOSApp:App{
+    @StateObject private var model=MobileModel()
+    @AppStorage("ios.theme") private var theme="Monocromático"
+    @Environment(\.scenePhase) private var phase
+    var body:some Scene{
+        WindowGroup{
+            MobileRoot(model:model)
+                .preferredColorScheme(theme=="Claro" ? .light:theme=="Sistema" ? nil:.dark)
+                .task{await model.startup()}
+                .onChange(of:phase){_,new in
+                    if new == .background{model.player.persist()}
+                    if new == .active{model.refresh();model.pump()}
+                }
+        }
+    }
+}
+private struct NoiseLogo:View{
+    var body:some View{HStack(spacing:3){ForEach([8,15,25,15,8].indices,id:\.self){i in Capsule().frame(width:3,height:CGFloat([8,15,25,15,8][i]))}}.accessibilityHidden(true)}
+}
+private struct MobileSurface{
+    var theme:String
+    var dark:Bool
+    var background:Color{theme=="Monocromático" ? Color(white:0.125):theme=="OLED" ? .black:dark ? Color(red:0.09,green:0.08,blue:0.13):Color(white:0.97)}
+    var panel:Color{theme=="Monocromático" ? Color(white:0.19):theme=="OLED" ? Color(white:0.10):dark ? Color(red:0.17,green:0.15,blue:0.22):.white}
+    var accent:Color{theme=="Monocromático" ? .white:dark ? Color(red:0.72,green:0.64,blue:1):Color(red:0.47,green:0.38,blue:0.8)}
+}
+private enum MobileRoute:Hashable{case favorites,downloads,playlist(String),album(String),artist(String),settings}
+@MainActor
+struct MobileRoot:View{
+    @ObservedObject var model:MobileModel
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("ios.theme") private var theme="Monocromático"
+    @State private var tab=0
+    @State private var search=""
+    @State private var showPlayer=false
+    @State private var showSettings=false
+    @State private var showImport=false
+    @State private var newPlaylist=false
+    @State private var name=""
+    @State private var path:[MobileRoute]=[]
+    private var colors:MobileSurface{MobileSurface(theme:theme,dark:scheme == .dark)}
+    var body:some View{
+        NavigationStack(path:$path){
+            ScrollView{
+                VStack(alignment:.leading,spacing:18){
+                    switch tab{
+                    case 0:home
+                    case 1:searchPage
+                    default:libraryPage
+                    }
+                }.padding(18).frame(maxWidth:900)
+            }
+            .background(colors.background)
+            .toolbar{
+                ToolbarItem(placement:.principal){HStack(spacing:6){NoiseLogo();Text("Nøise").font(.title2.bold())}}
+                ToolbarItem(placement:.topBarTrailing){Button{showSettings=true}label:{Image(systemName:"gearshape")}.accessibilityLabel("Ajustes")}
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for:MobileRoute.self){route in
+                ScrollView{destination(route).padding(18)}.background(colors.background)
+            }
+            .safeAreaInset(edge:.bottom,spacing:0){
+                VStack(spacing:0){
+                    MobileMiniPlayer(model:model,player:model.player,surface:colors){showPlayer=true}
+                    Divider()
+                    HStack{
+                        tabButton(0,"Inicio","house")
+                        tabButton(1,"Buscar","magnifyingglass")
+                        tabButton(2,"Biblioteca","square.stack")
+                    }.padding(.vertical,8).background(colors.background)
+                }.background(colors.background)
+            }
+        }
+        .tint(colors.accent)
+        .sheet(isPresented:$showSettings){MobileSettings(model:model)}
+        .fullScreenCover(isPresented:$showPlayer){MobileNowPlaying(model:model,player:model.player,surface:colors){showPlayer=false}}
+        .fileImporter(isPresented:$showImport,allowedContentTypes:[.audio],allowsMultipleSelection:true){result in
+            switch result{case .success(let urls):Task{await model.importFiles(urls)};case .failure(let error):model.notice=error.localizedDescription}
+        }
+        .alert("Nueva playlist",isPresented:$newPlaylist){TextField("Nombre",text:$name);Button("Crear"){model.createPlaylist(name);name=""};Button("Cancelar",role:.cancel){}}
+        .alert("Nøise",isPresented:Binding(get:{model.notice != nil},set:{if !$0{model.notice=nil}})){Button("Aceptar"){model.notice=nil}}message:{Text(model.notice ?? "")}
+    }
+    private func tabButton(_ value:Int,_ title:String,_ symbol:String)->some View{
+        Button{withAnimation(.easeInOut(duration:0.19)){tab=value;path=[]}}label:{
+            VStack(spacing:4){Image(systemName:symbol).font(.system(size:21,weight:.medium));Text(title).font(.caption2.bold())}
+                .frame(maxWidth:.infinity).foregroundStyle(tab==value ? colors.accent:.secondary)
+        }.buttonStyle(.plain).accessibilityAddTraits(tab==value ? .isSelected:[])
+    }
+    private var home:some View{
+        VStack(alignment:.leading,spacing:16){
+            Text("Inicio").font(.largeTitle.bold())
+            if model.member==nil && model.catalog.isEmpty{
+                VStack(alignment:.leading,spacing:13){
+                    Text("Tu música, en tu iPhone").font(.title2.bold())
+                    Text("Inicia sesión con tu Nøise o importa tus archivos de audio.").foregroundStyle(.secondary)
+                    Button("Iniciar sesión"){showSettings=true}.buttonStyle(.borderedProminent)
+                    Button("Importar archivos"){showImport=true}.buttonStyle(.bordered)
+                }.padding(19).frame(maxWidth:.infinity,alignment:.leading).background(colors.panel,in:RoundedRectangle(cornerRadius:18))
+            }
+            if !model.playlists.isEmpty{
+                Text("Tus playlists").font(.title2.bold())
+                ScrollView(.horizontal,showsIndicators:false){HStack(spacing:13){ForEach(model.playlists.prefix(10)){p in
+                    NavigationLink(value:MobileRoute.playlist(p.id)){VStack(alignment:.leading,spacing:6){MobileArt(model:model,playlist:p).frame(width:125,height:125);Text(p.name).font(.subheadline.bold()).lineLimit(1)}.frame(width:125)}
+                        .buttonStyle(.plain)
+                }}}
+            }
+            if model.busy{ProgressView("Sincronizando biblioteca…")}
+            Text("Música").font(.title2.bold())
+            songList(Array(model.visible.prefix(80)))
+        }
+    }
+    private var searchPage:some View{
+        VStack(alignment:.leading,spacing:14){
+            Text("Buscar").font(.largeTitle.bold())
+            HStack{Image(systemName:"magnifyingglass");TextField("Canciones, artistas y álbumes",text:$search).autocorrectionDisabled();if !search.isEmpty{Button{search=""}label:{Image(systemName:"xmark.circle.fill")}}}
+                .padding(12).background(colors.panel,in:RoundedRectangle(cornerRadius:12))
+            if !search.isEmpty{songList(Array(model.visible.filter{$0.matches(search)}.prefix(200)))}
+            else{Text("Encuentra música en tu biblioteca.").foregroundStyle(.secondary)}
+        }
+    }
+    private var libraryPage:some View{
+        VStack(alignment:.leading,spacing:14){
+            HStack{Text("Biblioteca").font(.largeTitle.bold());Spacer();Button{newPlaylist=true}label:{Image(systemName:"plus.circle").font(.title2)}}
+            NavigationLink(value:MobileRoute.favorites){libraryRow("Favoritas",symbol:"heart.fill",detail:"\(model.favorites.count) canciones")}
+            NavigationLink(value:MobileRoute.downloads){libraryRow("Descargadas",symbol:"arrow.down.circle",detail:"\(model.localTracks.count) disponibles")}
+            if model.member==nil{Button{showImport=true}label:{libraryRow("Importar archivos",symbol:"folder",detail:"Almacenamiento local")}}
+            ForEach(model.playlists){p in
+                NavigationLink(value:MobileRoute.playlist(p.id)){
+                    HStack(spacing:12){MobileArt(model:model,playlist:p).frame(width:54,height:54);VStack(alignment:.leading){Text(p.name).font(.headline);Text("\(p.trackIDs.count) canciones").font(.caption).foregroundStyle(.secondary)};Spacer();if p.pinned{Image(systemName:"pin.fill")}}
+                }.buttonStyle(.plain)
+            }
+        }.buttonStyle(.plain)
+    }
+    private func libraryRow(_ name:String,symbol:String,detail:String)->some View{
+        HStack(spacing:12){Image(systemName:symbol).font(.title2).frame(width:54,height:54).background(colors.panel,in:RoundedRectangle(cornerRadius:10));VStack(alignment:.leading){Text(name).font(.headline);Text(detail).font(.caption).foregroundStyle(.secondary)};Spacer();Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)}
+    }
+    @ViewBuilder private func destination(_ route:MobileRoute)->some View{
+        switch route{
+        case .favorites:collection("Favoritas",rows:model.favorites)
+        case .downloads:
+            VStack(alignment:.leading,spacing:13){
+                Text("Descargadas").font(.largeTitle.bold())
+                if !model.pendingDownloads.isEmpty{
+                    HStack{Text("\(model.pendingDownloads.count) pendientes");Spacer();Button("Reanudar"){model.pump()}}
+                    if let progress=model.progress{ProgressView(value:progress)}
+                }
+                songList(model.localTracks)
+            }
+        case .playlist(let id):
+            if let p=model.playlists.first(where:{$0.id==id}){
+                VStack(alignment:.leading,spacing:14){
+                    MobileArt(model:model,playlist:p).frame(maxWidth:220,maxHeight:220).frame(maxWidth:.infinity)
+                    collection(p.name,rows:model.rows(p.trackIDs),playlist:p)
+                    Menu("Administrar playlist"){
+                        Button(p.pinned ? "Desfijar":"Fijar"){model.edit(.init(.pin,target:p.id,flag:!p.pinned))}
+                        Button(p.isPublic ? "Hacer privada":"Hacer pública"){model.edit(.init(.visibility,target:p.id,flag:!p.isPublic))}
+                    }
+                }
+            }
+        case .album(let key):let rows=model.catalog.filter{$0.albumKey==key};collection(rows.first?.albumLabel ?? "Álbum",rows:rows)
+        case .artist(let key):let rows=model.catalog.filter{$0.artist.folded==key};collection(rows.first?.artistLabel ?? "Artista",rows:rows)
+        case .settings:MobileSettings(model:model)
+        }
+    }
+    private func collection(_ title:String,rows:[Track],playlist:Playlist?=nil)->some View{
+        VStack(alignment:.leading,spacing:14){
+            Text(title).font(.largeTitle.bold())
+            HStack{
+                Button{if let first=rows.first(where:{model.playable($0)}){model.play(first,in:rows)}}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent)
+                if model.member != nil{Button{model.enqueue(rows,playlist:playlist)}label:{Image(systemName:"arrow.down.circle")}.buttonStyle(.bordered)}
+            }
+            songList(rows)
+        }
+    }
+    private func songList(_ rows:[Track])->some View{
+        LazyVStack(spacing:12){
+            ForEach(rows){song in
+                HStack(spacing:11){
+                    Button{model.play(song,in:rows)}label:{
+                        HStack(spacing:11){MobileArt(model:model,track:song).frame(width:46,height:46)
+                            VStack(alignment:.leading,spacing:3){Text(song.title).font(.subheadline.bold()).lineLimit(1);Text(song.artistLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)};Spacer(minLength:0)}
+                    }.buttonStyle(.plain)
+                    if model.localURL(song) != nil{Image(systemName:"arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary)}
+                    Menu{
+                        Button(model.library.favorites.contains(song.id) ? "Quitar favorita":"Agregar a favoritas"){model.favorite(song)}
+                        if model.member != nil,model.localURL(song)==nil{Button("Descargar"){model.enqueue([song])}}
+                        Menu("Agregar a playlist"){ForEach(model.playlists){p in Button(p.name){model.edit(.init(.addTrack,target:p.id,text:song.id))}}}
+                        NavigationLink("Ver álbum",value:MobileRoute.album(song.albumKey))
+                        NavigationLink("Ver artista",value:MobileRoute.artist(song.artist.folded))
+                    }label:{Image(systemName:"ellipsis").frame(width:34,height:42)}
+                }
+            }
+        }
+    }
+}
+@MainActor
+struct MobileArt:View{
+    @ObservedObject var model:MobileModel
+    var track:Track?=nil
+    var playlist:Playlist?=nil
+    @State private var image:UIImage?
+    @State private var loaded:String?
+    private var key:String{(model.member?.id ?? "guest")+"|"+(playlist?.id ?? track?.id ?? "")+"|"+(playlist?.cover ?? track?.coverKey ?? "")+"|"+(playlist?.trackIDs.joined(separator:",") ?? "")}
+    var body:some View{
+        ZStack{
+            RoundedRectangle(cornerRadius:9).fill(.secondary.opacity(0.18))
+            if let image,loaded==key{GeometryReader{g in Image(uiImage:image).resizable().scaledToFill().frame(width:g.size.width,height:g.size.height).clipped()}}
+            else{NoiseLogo().foregroundStyle(.secondary)}
+        }.aspectRatio(1,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:9))
+            .task(id:key+"|"+String(model.online)+"|"+String(model.offline)){
+                let current=key
+                let result:UIImage?
+                if let playlist{result=await model.playlistArt(playlist)}else if let track{result=await model.artwork(track)}else{result=nil}
+                guard !Task.isCancelled,current==key else{return}
+                if let result{image=result;loaded=current}
+            }
+    }
+}
+@MainActor
+private struct MobileMiniPlayer:View{
+    @ObservedObject var model:MobileModel
+    @ObservedObject var player:MobilePlayer
+    var surface:MobileSurface
+    var expand:()->Void
+    var body:some View{
+        if let track=player.track{
+            VStack(spacing:0){
+                HStack(spacing:10){
+                    Button(action:expand){HStack(spacing:10){MobileArt(model:model,track:track).frame(width:42,height:42);VStack(alignment:.leading){Text(track.title).font(.subheadline.bold()).lineLimit(1);Text(track.artistLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)};Spacer(minLength:0)}}.buttonStyle(.plain)
+                    Button{player.toggle()}label:{Image(systemName:player.playing || player.loading ? "pause.fill":"play.fill").frame(width:34,height:42)}
+                    Button{player.next()}label:{Image(systemName:"forward.end.fill").frame(width:34,height:42)}
+                }.padding(8)
+                ProgressView(value:min(1,player.position/max(1,player.duration))).tint(surface.accent)
+            }.background(surface.panel,in:RoundedRectangle(cornerRadius:12)).clipShape(RoundedRectangle(cornerRadius:12)).padding(.horizontal,9).padding(.bottom,6)
+        }
+    }
+}
+@MainActor
+private struct MobileNowPlaying:View{
+    @ObservedObject var model:MobileModel
+    @ObservedObject var player:MobilePlayer
+    var surface:MobileSurface
+    var close:()->Void
+    @State private var page=0
+    @State private var seeking=false
+    @State private var draft=0.0
+    var body:some View{
+        VStack(spacing:15){
+            HStack{Button(action:close){Image(systemName:"chevron.down").font(.title2)};Spacer();Text("Reproduciendo").font(.subheadline.bold());Spacer();Button{withAnimation(.easeInOut(duration:0.22)){page=page==0 ? 1:0}}label:{Image(systemName:page==1 ? "music.note":"quote.bubble").font(.title2)}}.padding(.top,14)
+            if page==0{
+                MobileArt(model:model,track:player.track).frame(maxWidth:400,maxHeight:400).frame(maxHeight:.infinity)
+            }else{
+                MobileLyrics(model:model,player:player).frame(maxHeight:.infinity)
+            }
+            if let song=player.track{
+                HStack{
+                    VStack(alignment:.leading,spacing:4){Text(song.title).font(.title2.bold()).lineLimit(1);Text(song.artistLabel).foregroundStyle(.secondary).lineLimit(1)}
+                    Spacer()
+                    Button{model.favorite(song)}label:{Image(systemName:model.library.favorites.contains(song.id) ? "heart.fill":"heart").font(.title2)}
+                }
+            }
+            Slider(value:Binding(get:{seeking ? draft:min(player.position,max(1,player.duration))},set:{draft=$0;if !seeking{player.seek($0)}}),in:0...max(1,player.duration),onEditingChanged:{active in if active{draft=player.position;seeking=true}else{player.seek(draft);seeking=false}})
+            HStack{Text(format(player.position));Spacer();Text(format(player.duration))}.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            HStack(spacing:35){
+                Button{player.previous()}label:{Image(systemName:"backward.end.fill").font(.title)}
+                Button{player.toggle()}label:{ZStack{Circle().fill(surface.accent).frame(width:68,height:68);if player.loading{ProgressView().tint(.black)}else{Image(systemName:player.playing ? "pause.fill":"play.fill").font(.title).foregroundStyle(surface.background)}}}
+                Button{player.next()}label:{Image(systemName:"forward.end.fill").font(.title)}
+            }.frame(maxWidth:.infinity)
+            HStack{Button{withAnimation(.easeInOut(duration:0.22)){page=page==1 ? 0:1}}label:{Label("Letras",systemImage:"quote.bubble")};Spacer();Menu{ForEach(Array(player.queue.enumerated()),id:\.offset){index,track in Button(track.title){player.jump(index)}}}label:{Label("Cola",systemImage:"list.bullet")}}
+            if let error=player.error{Text(error).font(.caption).foregroundStyle(.red)}
+        }.padding(24).background(surface.background.ignoresSafeArea()).tint(surface.accent)
+    }
+    private func format(_ seconds:Double)->String{let t=Int(max(0,seconds.isFinite ? seconds:0));return String(format:"%d:%02d",t/60,t%60)}
+}
+@MainActor
+private struct MobileLyrics:View{
+    @ObservedObject var model:MobileModel
+    @ObservedObject var player:MobilePlayer
+    var body:some View{
+        VStack(alignment:.leading){
+            if let doc=model.lyrics{
+                HStack{Text("Letras").font(.headline);Spacer();Button{model.saveLyrics()}label:{Image(systemName:model.lyricsSaved ? "checkmark.circle.fill":"arrow.down.circle")}}
+                if doc.instrumental{ContentUnavailableView("Instrumental",systemImage:"music.note")}
+                else if doc.lines.isEmpty{ScrollView{Text(doc.plain).font(.title2.bold()).frame(maxWidth:.infinity,alignment:.leading)}}
+                else{
+                    let lines=LyricPresentation.grouped(doc.lines)
+                    let active=LyricPresentation.active(lines,position:player.position)
+                    ScrollViewReader{proxy in
+                        ScrollView{LazyVStack(alignment:.leading,spacing:20){
+                            ForEach(lines){line in
+                                Button{player.seek(line.time)}label:{
+                                    Group{
+                                        if model.lyricPrefs.wordSync,line.id==active,let words=line.words,!words.isEmpty{
+                                            words.reduce(Text("")){text,word in text+Text(word.text).foregroundColor(.primary.opacity(0.35+0.65*word.progress(at:player.position)))}
+                                        }else{Text(line.text.isEmpty ? "♪":line.text).foregroundStyle(line.id==active ? .primary:.secondary)}
+                                    }.font(.system(size:26,weight:.bold)).frame(maxWidth:.infinity,alignment:.leading).multilineTextAlignment(.leading)
+                                }.buttonStyle(.plain).id(line.id)
+                            }
+                        }.padding(.vertical,28)}
+                        .onChange(of:active){_,value in if let value{withAnimation(.easeInOut(duration:0.3)){proxy.scrollTo(value,anchor:.center)}}}
+                        .onAppear{if let active{proxy.scrollTo(active,anchor:.center)}}
+                    }
+                }
+            }else if model.lyricsLoading{ProgressView("Buscando letra…").frame(maxWidth:.infinity,maxHeight:.infinity)}
+            else{ContentUnavailableView("Sin letra disponible",systemImage:"quote.bubble")}
+        }
+    }
+}
+@MainActor
+struct MobileSettings:View{
+    @ObservedObject var model:MobileModel
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("ios.theme") private var theme="Monocromático"
+    @State private var supabase=""
+    @State private var key=""
+    @State private var worker=""
+    @State private var owner=""
+    @State private var email=""
+    @State private var password=""
+    @State private var signing=false
+    @State private var importConfig=false
+    var body:some View{
+        NavigationStack{
+            Form{
+                Section("Cuenta"){
+                    if let user=model.member{
+                        Text(user.email ?? "Cuenta Nøise");Text(model.syncStatus).foregroundStyle(.secondary)
+                        Button("Sincronizar"){model.refresh()}
+                        Button("Cerrar sesión",role:.destructive){Task{await model.signOut()}}
+                    }else{
+                        TextField("URL Supabase",text:$supabase).textInputAutocapitalization(.never)
+                        SecureField("Clave publishable o anon",text:$key)
+                        TextField("URL Worker R2",text:$worker).textInputAutocapitalization(.never)
+                        TextField("UUID propietario",text:$owner).textInputAutocapitalization(.never)
+                        Button("Importar configuración JSON"){importConfig=true}
+                        TextField("Correo",text:$email).keyboardType(.emailAddress).textInputAutocapitalization(.never)
+                        SecureField("Contraseña",text:$password)
+                        Button(signing ? "Iniciando…":"Iniciar sesión"){
+                            signing=true;Task{defer{signing=false;password=""};do{try await model.signIn(Deployment(supabaseUrl:supabase,supabaseKey:key,workerUrl:worker,ownerId:owner),email:email,password:password);dismiss()}catch{model.notice=error.localizedDescription}}
+                        }.disabled(signing || email.isEmpty || password.isEmpty)
+                    }
+                }
+                Section("Apariencia"){Picker("Tema",selection:$theme){ForEach(["Monocromático","Claro","Oscuro","OLED","Sistema"],id:\.self){Text($0).tag($0)}}}
+                Section("Audio y descargas"){Toggle("Modo sin conexión",isOn:$model.offline);Button("Reanudar descargas"){model.pump()}}
+                Section("Letras"){
+                    Toggle("Lyrics Sync",isOn:Binding(get:{model.lyricPrefs.wordSync},set:{var prefs=model.lyricPrefs;prefs.wordSync=$0;model.lyricPrefs=prefs}))
+                    Toggle("Lyrics Kanji",isOn:Binding(get:{model.lyricPrefs.preferKanji},set:{var prefs=model.lyricPrefs;prefs.preferKanji=$0;model.lyricPrefs=prefs}))
+                    Picker("Proveedor",selection:Binding(get:{model.lyricPrefs.provider},set:{var prefs=model.lyricPrefs;prefs.provider=$0;model.lyricPrefs=prefs})){ForEach(LyricProvider.allCases){Text($0.label).tag($0)}}
+                }
+                Section{Text("NøiseCore iOS · 0.1.0").foregroundStyle(.secondary)}
+            }.navigationTitle("Ajustes").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
+            .onAppear{if let c=model.config{populate(c)}}
+            .fileImporter(isPresented:$importConfig,allowedContentTypes:[.json]){result in
+                do{let url=try result.get();let accessed=url.startAccessingSecurityScopedResource();defer{if accessed{url.stopAccessingSecurityScopedResource()}};populate(try Deployment.importJSON(Data(contentsOf:url)))}
+                catch{model.notice=error.localizedDescription}
+            }
+            .alert("Nøise",isPresented:Binding(get:{model.notice != nil},set:{if !$0{model.notice=nil}})){Button("Aceptar"){model.notice=nil}}message:{Text(model.notice ?? "")}
+        }
+        .preferredColorScheme(theme=="Claro" ? .light:theme=="Sistema" ? nil:.dark)
+    }
+    private func populate(_ c:Deployment){supabase=c.supabaseUrl;key=c.supabaseKey;worker=c.workerUrl;owner=c.ownerId}
+}

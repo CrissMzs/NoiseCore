@@ -416,3 +416,9 @@ El checkpoint [0.1.0](https://github.com/CrissMzs/NoiseCore/commit/24514b8eab329
 compiló correctamente en macOS Apple Silicon y pasó ocho pruebas automatizadas.
 
 Consulta [el avance por función](docs/PARITY.md) y [contratos y validación](docs/ARCHITECTURE.md).
+
+## Cliente nativo iOS (desarrollo)
+
+Abre `Apps/NoiseiOS/NoiseiOS.xcodeproj` y selecciona el esquema **NoiseiOS**.
+La versión iOS 0.1.0 es independiente de la versión macOS y comparte el paquete
+NoiseCore. Consulta [alcance y configuración](Apps/NoiseiOS/README.md).

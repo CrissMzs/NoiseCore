@@ -122,3 +122,12 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 - 0.72.0 · Cierre de ventana a la barra de menús, recuperación de ventana única, reproducción y colas en segundo plano, persistencia al cerrar explícitamente.
 
 - 0.73.0 · Ajustes nativos con navegación animada, tema monocromático predeterminado para nuevas configuraciones, panel de letras lateral persistente, transporte superior redistribuido, apertura visible y opción de inicio de sesión macOS, miniaturas de playlists con caché local y lectura de letras LRC enriquecidas locales.
+
+## Cliente iOS nativo (0.1.0)
+
+Target separado `Apps/NoiseiOS/NoiseiOS.xcodeproj` con SwiftUI/AVFoundation,
+Keychain y el núcleo compartido. Primera integración de navegación móvil,
+biblioteca/catálogo, autenticación, diario offline, importación local,
+reproducción local prioritaria, descargas reanudables, portadas y letras con
+sincronización real. No equivale a paridad 1:1: ver Apps/NoiseiOS/README.md
+para las áreas pendientes, requisitos de firma y pruebas de dispositivo.
