@@ -171,3 +171,7 @@ esquema sin runtime no activa la separación. El workflow ejecuta una prueba
 de inferencia con señal artificial y el modelo fijado. Pendiente resultado.
 La paridad visual se da por aceptada como criterio de esta fase, no como
 certificación de equivalencia gráfica. iOS no cambia.
+
+### macOS 0.75.1
+
+Bloqueo de sesión Telegram que no coincida con la identidad previamente vinculada y desvinculación local explícita; comprobación de duración y formato de instrumentales locales antes de aplicarlos.

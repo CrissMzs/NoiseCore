@@ -1,4 +1,4 @@
-# NøiseCore · 0.75.0
+# NøiseCore · 0.75.1
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -61,6 +61,10 @@ service_role, una clave secreta de R2 ni guardes un token en el repositorio.
 No se han ejecutado migraciones ni escrituras administrativas contra
 producción; las operaciones de biblioteca solo se envían por acciones del
 usuario autenticado.
+
+## Novedades 0.75.1
+
+Vinculación de sesión Telegram a la identidad de cuenta, desvinculación local explícita y validación de duración real de instrumentales antes de activar Nøise K.
 
 ## Novedades 0.75.0
 

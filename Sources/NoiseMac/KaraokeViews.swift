@@ -65,6 +65,7 @@ final class KaraokeCoordinator:ObservableObject {
     }
     func ready(_ source:URL) -> Bool { preparedURL(source) != nil }
     func saveReceived(_ temporary:URL,source:URL)throws {
+        guard KaraokeEngine.validBacking(temporary,for:source) else{throw NoiseError.invalidFile}
         let target=destination(source).deletingPathExtension().appendingPathExtension("mp3")
         try FileManager.default.createDirectory(at:target.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         if FileManager.default.fileExists(atPath:target.path){return}
@@ -73,7 +74,10 @@ final class KaraokeCoordinator:ObservableObject {
     }
     func toggle(_ source:URL) {
         if active == source { active=nil;backing=nil }
-        else if let prepared=preparedURL(source) { backing=prepared;voice=0;active=source }
+        else if let prepared=preparedURL(source) {
+            guard KaraokeEngine.validBacking(prepared,for:source)else{status="El instrumental guardado no coincide con la duración de la pista. Elimina la copia y vuelve a prepararla.";return}
+            backing=prepared;voice=0;active=source
+        }
     }
     func remove(_ url:URL) {
         if active == url { toggle(url) }
@@ -215,6 +219,7 @@ struct KaraokePanel:View {
             if service.checkingInstallation && !ready{
                 ProgressView("Comprobando motor y modelo…").controlSize(.small)
             } else if !service.runtimeAvailable && !ready{
+                if let source,let song=player.track,!service.ready(source){KaraokeReceiveButton(model:model,relay:model.karaokeRelay,song:song)}
                 Text("El motor ONNX no está incluido en esta compilación de desarrollo. Abre Nøise.app generado con scripts/build-app.sh.").font(.callout)
             } else if !service.installed && !ready {
                 if let source,let song=player.track,!service.ready(source){KaraokeReceiveButton(model:model,relay:model.karaokeRelay,song:song)}

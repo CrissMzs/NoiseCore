@@ -22,6 +22,7 @@ struct TelegramSearchResult:Identifiable,Equatable {
     let queryID:String
 }
 private struct TelegramQueueState:Codable {
+    var accountID:Int64?
     var chat:Int64?
     var frontier:Int64?
     var jobs:[TelegramWork]=[]
@@ -36,6 +37,8 @@ final class TelegramStoreCoordinator:ObservableObject {
     @Published private(set) var authorization=""
     @Published private(set) var ready=false
     @Published private(set) var linkedAccount:String?
+    @Published private(set) var identityConflict=false
+    var canDisconnectLocally:Bool{configured && session==nil && !busy}
     @Published private(set) var busy=false
     @Published private(set) var status=""
     @Published private(set) var audio:[TelegramAudio]=[]
@@ -99,7 +102,7 @@ final class TelegramStoreCoordinator:ObservableObject {
             let api=self.api,previous=closeTask
             closeTask=Task { _ = await previous?.value;try? await api.close(key) }
         }
-        session=nil;chat=nil;botID=nil;ready=false;linkedAccount=nil;busy=false;authorization="";progress=nil;fileTitle="";found=[];moreResults=false;queryText="";queryOffset=""
+        session=nil;chat=nil;botID=nil;ready=false;linkedAccount=nil;identityConflict=false;busy=false;authorization="";progress=nil;fileTitle="";found=[];moreResults=false;queryText="";queryOffset=""
     }
     func reconnectIfNeeded() {if owner,configured,!ready {connect()}}
     func setCredentials(id:String,hash:String) {
@@ -164,9 +167,15 @@ final class TelegramStoreCoordinator:ObservableObject {
             if authorization != "authorizationStateReady",ready{ready=false;linkedAccount=nil;chat=nil;botID=nil;loop?.cancel();loop=nil}
             switch authorization {
             case "authorizationStateReady":
+                if identityConflict{return}
                 if linkedAccount==nil{
                     let me=try await api.request(key,"getMe")
-                    guard generation==epoch,session==key,TelegramValue.integer(me["id"]) != nil else{return}
+                    guard generation==epoch,session==key,let id=TelegramValue.integer(me["id"]),id>0 else{return}
+                    if let bound=state.accountID,bound != id{
+                        identityConflict=true;ready=false;status="Esta sesión pertenece a otra cuenta de Telegram. Desvincúlala antes de continuar.";return
+                    }
+                    let previous=state;state.accountID=id
+                    guard save()else{state=previous;publishState();return}
                     let name=[me["first_name"].string,me["last_name"].string].compactMap{$0}.filter{!$0.isEmpty}.joined(separator:" ")
                     linkedAccount=String(name.prefix(80))
                 }
@@ -514,8 +523,8 @@ final class TelegramStoreCoordinator:ObservableObject {
         }
     }
     func pause(){operation?.cancel();stopBatch();status="Transferencia pausada. Se conservan los archivos y la cola."}
-    func unlink(){
-        guard owner,!busy,let vault,let disk else{return}
+    func unlink(localOnly:Bool=false){
+        guard owner,!busy,let vault,let disk,!localOnly || session==nil else{return}
         let generation=epoch,key=session
         busy=true
         operation=Task {
@@ -524,16 +533,16 @@ final class TelegramStoreCoordinator:ObservableObject {
                 if let key {
                     _ = try await api.request(key,"logOut")
                     try await api.close(key)
-                }else if configured {
-                    status="Conecta Telegram para cerrar su sesión de forma segura.";return
+                }else if configured && !localOnly {
+                    status="Conecta Telegram para cerrar su sesión de forma segura, o elimina el vínculo local.";return
                 }
                 guard generation==epoch else{return}
                 try vault.remove()
                 let root=disk.root.appendingPathComponent("telegram")
                 if FileManager.default.fileExists(atPath:root.path){try FileManager.default.removeItem(at:root)}
-                credentials=nil;configured=false;session=nil;chat=nil;botID=nil;ready=false;linkedAccount=nil;authorization="";authorizationMonitor?.cancel();authorizationMonitor=nil;loop?.cancel();loop=nil;found=[];moreResults=false
-                state.jobs.removeAll{$0.after != nil};state.autoAdvance=false;state.chat=nil;state.frontier=nil;state.staged=[];state.pressed=[]
-                audio=[];callbacks=[];messages=[];save();status="Telegram desvinculado."
+                credentials=nil;configured=false;session=nil;chat=nil;botID=nil;ready=false;linkedAccount=nil;identityConflict=false;authorization="";authorizationMonitor?.cancel();authorizationMonitor=nil;loop?.cancel();loop=nil;found=[];moreResults=false
+                state.jobs.removeAll{$0.after != nil};for i in state.jobs.indices{state.jobs[i].autoImport=false};state.autoAdvance=false;state.accountID=nil;state.chat=nil;state.frontier=nil;state.staged=[];state.pressed=[]
+                authorizedAutoImport=false;try? disk.write(false,name:"telegram-auto-prepare");audio=[];callbacks=[];messages=[];save();status=localOnly ? "Vínculo local eliminado. Si existe una sesión remota, revócala desde Telegram.":"Telegram desvinculado."
             }catch{if generation==epoch{status=error.localizedDescription}}
         }
     }
@@ -565,6 +574,9 @@ struct TelegramStoreView:View {
                     Text("Puedes utilizar el mismo API ID y API hash de Nøise. Inicia sesión una vez en este Mac.").font(.caption).foregroundStyle(.secondary)
                 }else if !service.ready {
                     if service.authorization.isEmpty {Button("Conectar"){service.connect()}.buttonStyle(.borderedProminent).disabled(service.busy || model.isOffline)}
+                    if service.canDisconnectLocally || service.identityConflict || service.authorization=="authorizationStateReady"{
+                        Button(service.canDisconnectLocally ? "Eliminar vínculo local":"Desvincular",role:.destructive){unlink=true}.disabled(service.busy)
+                    }
                     if ["authorizationStateWaitPhoneNumber","authorizationStateWaitCode","authorizationStateWaitPassword","authorizationStateWaitEmailAddress","authorizationStateWaitEmailCode"].contains(service.authorization) {
                         SecureField(service.authorization=="authorizationStateWaitPhoneNumber" ? "Número de teléfono":service.authorization=="authorizationStateWaitPassword" ? "Contraseña" : service.authorization=="authorizationStateWaitEmailAddress" ? "Correo":"Código",text:$secret).textFieldStyle(.roundedBorder)
                         Button("Continuar"){service.submitAuthorization(secret);secret=""}.buttonStyle(.borderedProminent).disabled(service.busy || secret.isEmpty || model.isOffline)
@@ -624,7 +636,7 @@ struct TelegramStoreView:View {
                 }
             }
         }.confirmationDialog("¿Finalizar esta solicitud?",isPresented:$finish){Button("Finalizar",role:.destructive){service.finishCurrent()}}message:{Text("Confirma que el bot dejó de responder antes de enviar la siguiente solicitud.")}
-         .confirmationDialog("¿Desvincular Telegram?",isPresented:$unlink){Button("Cerrar sesión",role:.destructive){service.unlink()}}
+         .confirmationDialog("¿Desvincular Telegram?",isPresented:$unlink){Button(service.canDisconnectLocally ? "Eliminar vínculo local":"Cerrar sesión",role:.destructive){service.unlink(localOnly:service.canDisconnectLocally)}}message:{if service.canDisconnectLocally{Text("Se borrarán las credenciales y la sesión local. Si existe una sesión remota, ciérrala desde Telegram.")}else{Text("Se cerrará la sesión de Telegram vinculada a este Mac.")}}
     }
     private var searchSection:some View {
         VStack(alignment:.leading,spacing:8) {

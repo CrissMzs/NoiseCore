@@ -96,6 +96,17 @@ public enum KaraokeEngine {
         return noise_ort_available(url.path)==1
     }
     public static func modelAvailable(at url:URL)->Bool{(try? verified(url)) != nil}
+    /// Validate a locally prepared backing against the actual source duration
+    /// before playback. An invalid or truncated copy must never replace it.
+    public static func validBacking(_ backing:URL,for source:URL)->Bool{
+        guard backing.isFileURL,source.isFileURL,backing != source,
+              let a=try? AVAudioFile(forReading:source),let b=try? AVAudioFile(forReading:backing),
+              a.length>0,b.length>0,a.processingFormat.sampleRate>0,b.processingFormat.sampleRate>0,
+              (1...2).contains(b.processingFormat.channelCount) else{return false}
+        let original=Double(a.length)/a.processingFormat.sampleRate
+        let derived=Double(b.length)/b.processingFormat.sampleRate
+        return original.isFinite && derived.isFinite && abs(original-derived)<=0.12
+    }
     public static func install(to model:URL) async throws {
         guard runtimeAvailable else{throw NoiseError.invalidConfiguration("Nøise K requiere la aplicación macOS con ONNX Runtime empaquetado.")}
         let url = URL(string:"https://huggingface.co/Politrees/UVR_resources/resolve/main/models/MDXNet/UVR_MDXNET_9482.onnx")!
