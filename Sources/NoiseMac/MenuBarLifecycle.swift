@@ -12,10 +12,18 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
     private var closingToTray = false
     private var terminating = false
 
+    func applicationWillFinishLaunching(_ notification:Notification){
+        NSApp.setActivationPolicy(.regular)
+    }
+    func applicationShouldRestoreApplicationState(_ app:NSApplication)->Bool{false}
+    func applicationShouldSaveApplicationState(_ app:NSApplication)->Bool{false}
+
     func start(_ model: AppModel) {
         self.model = model
         guard !started else { return }
         started = true
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps:true)
         // This task is owned by the process, not the disposable window view.
         Task { await model.startup() }
     }
@@ -25,6 +33,8 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
         mainWindow = window
         closingToTray = false
+        window.isRestorable=false
+        NSApp.setActivationPolicy(.regular)
         NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
                                                name: NSWindow.willCloseNotification, object: window)
     }

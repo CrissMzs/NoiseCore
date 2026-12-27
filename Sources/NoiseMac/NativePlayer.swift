@@ -238,11 +238,12 @@ final class NativePlayer: ObservableObject {
         wantsPlay = play && !heldForShare; loading = true; error = nil; started = false
         if heldForShare{onShareStart?(song,position)}
         saveSnapshot(force: true)
-        flight = Task { [weak self] in
+        flight = Task(priority:.userInitiated) { [weak self] in
             guard let self, let resolve = self.resolve else { return }
             defer{if generation==epoch{flight=nil}}
             do {
-                let url = try await resolve(song)
+                let url:URL
+                if let local=localURL?(song){url=local}else{url=try await resolve(song)}
                 try Task.checkCancellation()
                 guard generation == epoch else { return }
                 currentLocal=url.isFileURL

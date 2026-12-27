@@ -51,9 +51,9 @@ enum Route: Hashable {
     }
 }
 enum ThemeMode: String, CaseIterable, Identifiable {
-    case light, dark, oled, system
+    case monochrome, light, dark, oled, system
     var id: String { rawValue }
-    var label: String { switch self { case .light: return "Claro"; case .dark: return "Oscuro"; case .oled: return "OLED"; case .system: return "Sistema" } }
+    var label: String { switch self { case .monochrome: return "Monocromático"; case .light: return "Claro"; case .dark: return "Oscuro"; case .oled: return "OLED"; case .system: return "Sistema" } }
 }
 struct Palette: Identifiable, Hashable {
     var id: String; var label: String; var rgb: UInt32
@@ -378,6 +378,7 @@ final class AppModel: ObservableObject {
     @Published var route: Route = .home
     @Published var search = ""
     @Published var settings = false
+    @Published var lyricsSidebar = false
     @Published private(set) var expandedPlayer = false
     @Published var theme: ThemeMode {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") }
@@ -432,7 +433,7 @@ final class AppModel: ObservableObject {
     init() {
         root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("NøiseCore", isDirectory: true)
         store = OfflineStore(root: root.appendingPathComponent("guest"))
-        theme = ThemeMode(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "light") ?? .light
+        theme = ThemeMode(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "monochrome") ?? .monochrome
         paletteID = UserDefaults.standard.string(forKey: "palette") ?? "lavender"
         pressure.setEventHandler { [weak self] in
             guard let self else { return }
@@ -596,7 +597,7 @@ final class AppModel: ObservableObject {
     }
     private var paletteCache=[String:AppearancePalette]()
     func appearance(dark:Bool)->AppearancePalette?{
-        guard paletteID != "lavender" else{return nil}
+        guard theme != .monochrome,paletteID != "lavender" else{return nil}
         let dynamic=paletteID=="dynamic"
         guard let rgb=dynamic ? coverColors.first:Palette.all.first(where:{$0.id==paletteID})?.rgb else{return nil}
         let second=coverColors.dropFirst().first
@@ -608,6 +609,7 @@ final class AppModel: ObservableObject {
         return value
     }
     var color:Color{
+        if theme == .monochrome{return .white}
         let dark=theme == .dark || theme == .oled || (theme == .system && NSApp.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua)
         return Color(hex:appearance(dark:dark)?.accent ?? (dark ? 0xb5a3ff:0x7761cc))
     }
@@ -2140,6 +2142,17 @@ final class AppModel: ObservableObject {
             downloadTasks[id]?.cancel();downloadProgress[id]=nil
         }}
     }
+    func cachePlaylistArtwork(_ playlist:Playlist){
+        let epoch=generation,cover=playlist.cover,tiles=CollectionArtwork.tiles(items(playlist))
+        Task(priority:.utility){[weak self] in
+            guard let self,self.generation==epoch else{return}
+            if let cover,await self.personalArtwork(cover) != nil{return}
+            for track in tiles{
+                guard self.generation==epoch,!Task.isCancelled else{return}
+                _ = await self.artwork(track)
+            }
+        }
+    }
     func enqueueDownloads(_ tracks:[Track]){
         cancelStage()
         guard account != nil else{return}
@@ -2405,8 +2418,7 @@ final class AppModel: ObservableObject {
         else if let cached=lyricsSession[cacheKey]{lyrics=cached}
         else if let cached=LyricDiskCache.read(currentStore,trackID:track.id,variant:cacheKey){lyrics=cached}
         else if prefs.effectiveProvider != .karalyr,let legacy=try? currentStore.read(LyricsDocument.self,name:"lyrics-"+OfflineStore.digest(track.id)){lyrics=legacy}
-        if checkLocal,let path=track.localPath, saved == nil {
-            let url=URL(fileURLWithPath:path)
+        if checkLocal,let url=localAudio(track), saved == nil {
             lyricsLoading=lyrics==nil
             lyricsTask=Task { [weak self] in
                 let result=await Task.detached(priority:.utility){LocalLyrics.read(beside:url)}.value
@@ -2418,7 +2430,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard !isOffline else{return}
-        if let doc=lyricsSession[cacheKey],doc.rank(preferences:prefs)>0{return}
+        if let doc=lyricsSession[cacheKey],doc.rank(preferences:prefs)>0,(!prefs.wordSync || doc.hasWords || doc.instrumental){return}
         if let local=lyrics,(local.instrumental || !prefs.wordSync || local.hasWords),
            (!prefs.preferKanji || local.japaneseScore != 1),
            prefs.effectiveProvider == .auto || local.source==prefs.effectiveProvider{return}

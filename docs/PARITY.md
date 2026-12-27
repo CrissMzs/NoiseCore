@@ -3,7 +3,7 @@
 Fuente: CrissMzs/sonora, árbol a7a5750bf42ef2a9b13ebbb29dae6ce6c8e6eb6c.
 "Implementado" significa código inicial escrito, no validado en hardware real.
 
-Estado consolidado en 0.72.0. La columna de implementación no deduce avance por revisiones manuales. La validación externa se registra por separado. La cobertura escrita no equivale a una certificación 1:1.
+Estado consolidado en 0.73.0. La columna de implementación no deduce avance por revisiones manuales. La validación externa se registra por separado. La cobertura escrita no equivale a una certificación 1:1.
 Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren otra comparación.
 
 | Área | Estado del código | Implementación nativa / condiciones externas |
@@ -120,3 +120,5 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 - 0.71.0 · Procesamiento de audio nativo en streaming progresivo compatible mediante MediaToolbox: ecualización, normalización y amplitud visual sin descargar la pista de nuevo. Se conserva la reproducción cuando el formato no admite el tap.
 
 - 0.72.0 · Cierre de ventana a la barra de menús, recuperación de ventana única, reproducción y colas en segundo plano, persistencia al cerrar explícitamente.
+
+- 0.73.0 · Ajustes nativos con navegación animada, tema monocromático predeterminado para nuevas configuraciones, panel de letras lateral persistente, transporte superior redistribuido, apertura visible y opción de inicio de sesión macOS, miniaturas de playlists con caché local y lectura de letras LRC enriquecidas locales.

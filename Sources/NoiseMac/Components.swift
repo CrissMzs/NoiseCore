@@ -7,21 +7,23 @@ import NoiseCore
 struct NoiseColors {
     var dark: Bool
     var oled: Bool
+    var monochrome: Bool
     var accent: Color
     private var palette:AppearancePalette?
-    var background: Color { Color(hex: palette?.background ?? (oled ? 0x000000 : dark ? 0x171520 : 0xfaf9fd)) }
-    var panel: Color { Color(hex: palette?.panel ?? (oled ? 0x000000 : dark ? 0x211e2c : 0xffffff)) }
-    var raised: Color { Color(hex: palette?.raised ?? (oled ? 0x101010 : dark ? 0x252132 : 0xffffff)) }
-    var soft: Color { Color(hex: palette?.soft ?? (oled ? 0x151515 : dark ? 0x282435 : 0xf0edf7)) }
-    var line: Color { Color(hex: palette?.line ?? (oled ? 0x292929 : dark ? 0x353041 : 0xe9e5f0)) }
-    var text: Color { Color(hex: palette?.text ?? (dark ? 0xf9f7ff : 0x171521)) }
-    var muted: Color { Color(hex: palette?.muted ?? (dark ? 0xb6b0c2 : 0x696576)) }
-    var selected: Color { Color(hex: palette?.selected ?? (oled ? 0x251c3b : dark ? 0x3b315c : 0xece7ff)) }
+    var background: Color { if monochrome {return Color(hex:0x202020)}; return Color(hex: palette?.background ?? (oled ? 0x000000 : dark ? 0x171520 : 0xfaf9fd)) }
+    var panel: Color { if monochrome {return Color(hex:0x252525)}; return Color(hex: palette?.panel ?? (oled ? 0x000000 : dark ? 0x211e2c : 0xffffff)) }
+    var raised: Color { if monochrome {return Color(hex:0x303030)}; return Color(hex: palette?.raised ?? (oled ? 0x101010 : dark ? 0x252132 : 0xffffff)) }
+    var soft: Color { if monochrome {return Color(hex:0x303030)}; return Color(hex: palette?.soft ?? (oled ? 0x151515 : dark ? 0x282435 : 0xf0edf7)) }
+    var line: Color { if monochrome {return Color(hex:0x404040)}; return Color(hex: palette?.line ?? (oled ? 0x292929 : dark ? 0x353041 : 0xe9e5f0)) }
+    var text: Color { if monochrome {return Color(hex:0xffffff)}; return Color(hex: palette?.text ?? (dark ? 0xf9f7ff : 0x171521)) }
+    var muted: Color { if monochrome {return Color(hex:0xbcbcbc)}; return Color(hex: palette?.muted ?? (dark ? 0xb6b0c2 : 0x696576)) }
+    var selected: Color { if monochrome {return Color(hex:0x414141)}; return Color(hex: palette?.selected ?? (oled ? 0x251c3b : dark ? 0x3b315c : 0xece7ff)) }
     init(model: AppModel, scheme: ColorScheme,forceDark:Bool=false) {
+        monochrome = model.theme == .monochrome
         oled = model.theme == .oled
-        dark = forceDark || oled || model.theme == .dark || (model.theme == .system && scheme == .dark)
+        dark = forceDark || monochrome || oled || model.theme == .dark || (model.theme == .system && scheme == .dark)
         palette=model.appearance(dark:dark)
-        accent=Color(hex:palette?.accent ?? (dark ? 0xb5a3ff:0x7761cc))
+        accent=monochrome ? .white : Color(hex:palette?.accent ?? (dark ? 0xb5a3ff:0x7761cc))
     }
 }
 @MainActor
@@ -120,7 +122,7 @@ struct SongArt: View {
         ZStack {
             RoundedRectangle(cornerRadius: radius).fill(LinearGradient(colors: [model.color.opacity(0.38), model.color.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
             if loadedKey == artworkKey, let image { GeometryReader { g in Image(nsImage: image).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped() }.transition(.opacity) }
-            else { NoiseMark().padding(15).foregroundStyle(model.color.opacity(0.62)) }
+            else { GeometryReader{g in NoiseMark().padding(min(15,g.size.width*0.18)).foregroundStyle(model.color.opacity(0.62))} }
         }
         .clipShape(RoundedRectangle(cornerRadius: radius))
         .aspectRatio(1, contentMode: .fit)

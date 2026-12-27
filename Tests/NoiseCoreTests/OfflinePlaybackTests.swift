@@ -25,4 +25,15 @@ final class OfflinePlaybackTests: XCTestCase {
         XCTAssertEqual(doc.lines.first?.text,"Hola")
         XCTAssertEqual(doc.lines.first?.time,2.3)
     }
+    func testLocalEnhancedLyricsPreserveProviderWordTimings() throws {
+        let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        defer{try? FileManager.default.removeItem(at:dir)}
+        let audio=dir.appendingPathComponent("demo.mp3")
+        try Data("[00:01.00]<00:01.00>Red <00:01.50>blue<00:02.00>".utf8).write(to:audio.deletingPathExtension().appendingPathExtension("lrc"))
+        let doc=try XCTUnwrap(LocalLyrics.read(beside:audio))
+        XCTAssertTrue(doc.hasWords)
+        XCTAssertEqual(doc.lines.first?.words?.last?.start,1.5)
+        XCTAssertEqual(doc.lines.first?.words?.last?.end,2)
+    }
 }

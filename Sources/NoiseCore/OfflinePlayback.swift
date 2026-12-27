@@ -28,7 +28,8 @@ public enum LocalLyrics {
                   info.isRegularFile == true, info.isSymbolicLink != true,
                   let size = info.fileSize, (1...524288).contains(size),
                   let data = try? Data(contentsOf:file), let text = String(data:data,encoding:.utf8) else { continue }
-            let lines = LyricsDocument.parse(text)
+            let rich = RichLyrics.enhancedLRC(text)
+            let lines = rich.contains(where:{$0.words?.isEmpty==false}) ? rich : LyricsDocument.parse(text)
             if !lines.isEmpty { return LyricsDocument(lines:lines) }
             if !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { return LyricsDocument(plain:text) }
         }

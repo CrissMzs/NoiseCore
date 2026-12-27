@@ -11,7 +11,7 @@ struct NoiseMacApp: App {
     var body: some Scene {
         Window("Nøise", id: MenuBarLifecycle.windowID) {
             MainView(model: model)
-                .frame(minWidth: 820, minHeight: 530)
+                .frame(minWidth: 1000, minHeight: 530)
                 .preferredColorScheme(model.theme == .light ? .light : model.theme == .system ? nil : .dark)
                 .tint(model.color)
                 .environment(\.locale,Locale(identifier:language=="en" ? "en":"es"))
@@ -19,6 +19,7 @@ struct NoiseMacApp: App {
                 .onAppear { lifecycle.start(model) }
         }
         .defaultSize(width: 1180, height: 780)
+        .noiseLaunchWindow()
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Ajustes de Nøise…") { model.settings = true }.keyboardShortcut(",", modifiers: .command)
@@ -40,5 +41,13 @@ struct NoiseMacApp: App {
                 .accessibilityLabel("Nøise")
         }
         .menuBarExtraStyle(.menu)
+    }
+}
+
+private extension Scene{
+    func noiseLaunchWindow()->some Scene{
+        if #available(macOS 15.0, *){
+            return self.defaultLaunchBehavior(.presented).restorationBehavior(.disabled)
+        }else{return self}
     }
 }

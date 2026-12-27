@@ -1,5 +1,8 @@
 import SwiftUI
+import AppKit
+import Combine
 import UniformTypeIdentifiers
+import ServiceManagement
 import NoiseCore
 
 @MainActor
@@ -15,43 +18,128 @@ struct SettingsView: View {
     @State private var notice = ""
     @State private var signing = false
     @State private var importing = false
-    @State private var tab = "Cuenta"
+    @State private var tab = "General"
+    @State private var loginStatus = SMAppService.mainApp.status
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    @Namespace private var tabAnimation
+    private var colors:NoiseColors{NoiseColors(model:model,scheme:scheme)}
+    private var motion:Animation?{systemReduceMotion || disableMotion ? nil:.easeInOut(duration:0.22)}
+    private let tabs=[("General","gearshape"),("Cuenta","person.crop.circle"),("Apariencia","paintbrush"),("Audio","waveform"),("Servicios","link"),("Acerca de","info.circle")]
     @State private var editingProfile=false
     @State private var appearanceSection="General"
     @AppStorage("noiseLanguage") private var language="es"
     @AppStorage("noiseReferenceBase") private var referenceBase="https://crissmzs.github.io/sonora/"
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Text("Ajustes").font(.title.bold())
+        HStack(spacing:0){
+            VStack(alignment:.leading,spacing:7){
+                HStack(spacing:8){
+                    NoiseMark().frame(width:26,height:26).foregroundStyle(colors.accent)
+                    Text("Ajustes").font(.title2.bold())
+                }.padding(.horizontal,10).padding(.bottom,18)
+                ForEach(tabs.indices,id:\.self){index in
+                    let entry=tabs[index]
+                    Button{withAnimation(motion){tab=entry.0}}label:{
+                        HStack(spacing:10){
+                            Image(systemName:entry.1).frame(width:22)
+                            Text(LocalizedStringKey(entry.0=="Audio" ? "Audio y descargas":entry.0)).font(.system(size:13,weight:.semibold))
+                            Spacer(minLength:0)
+                        }.foregroundStyle(tab==entry.0 ? colors.text:colors.muted)
+                            .padding(11).frame(maxWidth:.infinity,alignment:.leading)
+                            .background{
+                                if tab==entry.0{
+                                    RoundedRectangle(cornerRadius:10).fill(colors.selected)
+                                        .matchedGeometryEffect(id:"selectedSettingsTab",in:tabAnimation)
+                                }
+                            }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(tab==entry.0 ? .isSelected:[])
+                }
                 Spacer()
-                IconButton(symbol: "xmark.circle.fill", label: "Cerrar") { dismiss() }
-            }
-            Picker("Ajustes", selection: $tab) {
-                Text("Cuenta").tag("Cuenta")
-                Text("Apariencia").tag("Apariencia")
-                Text("Audio y descargas").tag("Audio")
-                Text("Servicios").tag("Servicios")
-                Text("Acerca de").tag("Acerca de")
-            }.pickerStyle(.segmented).labelsHidden()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 17) {
-                    if tab == "Cuenta" { accountTab }
-                    else if tab == "Apariencia" { appearanceTab }
-                    else if tab == "Audio" { KaraokePanel(model:model,player:model.player,service:model.karaoke);KaraokeRelaySettings(model:model,relay:model.karaokeRelay);Divider();AudioSettingsPanel(player:model.player);Divider();OfflineSettingsPanel(model:model);Divider();LyricSettingsPanel(model:model);Divider();AutoplaySettingsPanel(model:model) }
-                    else if tab == "Servicios" { TextField("URL pública de Nøise",text:$referenceBase).textFieldStyle(.roundedBorder);Divider();MacAlertsView(inbox:model.inbox,owner:model.approvals?.admin==true);Divider();SpotifySettings(model:model);if model.telegram.owner { Divider();Button { model.navigate(.telegram);dismiss() } label: { Label("Vincular Telegram",systemImage:"paperplane") } };Divider();DJServiceSettings(model:model);Divider();Toggle("Tienda integrada",isOn:Binding(get:{model.storeEnabled},set:{model.setStoreEnabled($0)})) }
-                    else { aboutTab }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(2)
-            }
-            if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
-            HStack { Spacer(); Button("Listo") { dismiss() }.buttonStyle(.borderedProminent) }
-        }.padding(24).frame(width: 630, height: 560)
-        .onAppear { populate() }
+                Text("NøiseCore · 0.73.0").font(.caption).foregroundStyle(colors.muted).padding(10)
+            }.padding(14).frame(width:200).background(colors.panel)
+            Rectangle().fill(colors.line).frame(width:1)
+            VStack(alignment:.leading,spacing:0){
+                HStack{
+                    VStack(alignment:.leading,spacing:4){
+                        Text(LocalizedStringKey(tab=="Audio" ? "Audio y descargas":tab)).font(.system(size:25,weight:.bold))
+                        Text(tabSubtitle).font(.callout).foregroundStyle(colors.muted)
+                    }
+                    Spacer()
+                    IconButton(symbol:"xmark.circle.fill",label:"Cerrar",color:colors.muted){dismiss()}
+                }.padding(22)
+                Rectangle().fill(colors.line).frame(height:1)
+                ScrollView{
+                    VStack(alignment:.leading,spacing:16){
+                        if tab=="General"{generalTab}
+                        else if tab=="Cuenta"{settingsCard{accountTab}}
+                        else if tab=="Apariencia"{appearanceTab}
+                        else if tab=="Audio"{
+                            settingsCard{KaraokePanel(model:model,player:model.player,service:model.karaoke)}
+                            settingsCard{KaraokeRelaySettings(model:model,relay:model.karaokeRelay)}
+                            settingsCard{AudioSettingsPanel(player:model.player)}
+                            settingsCard{OfflineSettingsPanel(model:model)}
+                            settingsCard{LyricSettingsPanel(model:model)}
+                            settingsCard{AutoplaySettingsPanel(model:model)}
+                        }else if tab=="Servicios"{
+                            settingsCard{Text("Nøise").font(.headline);TextField("URL pública de Nøise",text:$referenceBase).textFieldStyle(.roundedBorder);MacAlertsView(inbox:model.inbox,owner:model.approvals?.admin==true)}
+                            settingsCard{SpotifySettings(model:model)}
+                            if model.telegram.owner{settingsCard{Button{model.navigate(.telegram);dismiss()}label:{Label("Vincular Telegram",systemImage:"paperplane")}}}
+                            settingsCard{DJServiceSettings(model:model)}
+                            settingsCard{Toggle("Tienda integrada",isOn:Binding(get:{model.storeEnabled},set:{model.setStoreEnabled($0)}))}
+                        }else{settingsCard{aboutTab}}
+                    }.id(tab).transition(motion == nil ? .identity:.opacity.combined(with:.offset(x:8)))
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(20)
+                }
+                Rectangle().fill(colors.line).frame(height:1)
+                HStack{
+                    if !notice.isEmpty{Text(notice).font(.caption).foregroundStyle(colors.muted).textSelection(.enabled)}
+                    Spacer()
+                    Button("Listo"){dismiss()}.buttonStyle(.borderedProminent)
+                }.padding(15)
+            }.background(colors.background)
+        }.frame(width:760,height:570).foregroundStyle(colors.text).tint(colors.accent)
+        .onAppear { populate();loginStatus=SMAppService.mainApp.status }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in loginStatus=SMAppService.mainApp.status}
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
             do {
                 guard let url = try result.get().first else { return }
                 try model.importConfiguration(url); populate(); notice = "Credenciales importadas."
             } catch { notice = error.localizedDescription }
+        }
+    }
+    private var tabSubtitle:LocalizedStringKey{
+        switch tab{
+        case "General":return "Comportamiento de Nøise en tu Mac"
+        case "Cuenta":return "Perfil, sesión y sincronización"
+        case "Apariencia":return "Personaliza tu experiencia"
+        case "Audio":return "Reproducción, letras y almacenamiento"
+        case "Servicios":return "Integraciones y notificaciones"
+        default:return "Cliente nativo de macOS"
+        }
+    }
+    private func settingsCard<Content:View>(@ViewBuilder content:()->Content)->some View{
+        VStack(alignment:.leading,spacing:13,content:content)
+            .frame(maxWidth:.infinity,alignment:.leading).padding(16)
+            .background(colors.raised,in:RoundedRectangle(cornerRadius:14))
+            .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(colors.line,lineWidth:1))
+    }
+    private var generalTab:some View{
+        settingsCard{
+            Label("Inicio y ventana",systemImage:"macwindow").font(.headline)
+            Toggle("Abrir al iniciar",isOn:Binding(get:{loginStatus == .enabled || loginStatus == .requiresApproval},set:{enabled in
+                do{
+                    if enabled{try SMAppService.mainApp.register()}else{try SMAppService.mainApp.unregister()}
+                    notice=""
+                }catch{notice=error.localizedDescription}
+                loginStatus=SMAppService.mainApp.status
+            })).toggleStyle(.switch)
+            Text("Abre Nøise cuando inicias sesión en macOS. Al cerrar la ventana, la reproducción continúa en la barra de menús.").font(.caption).foregroundStyle(colors.muted)
+            if loginStatus == .requiresApproval{
+                Button("Autorizar en Ajustes del Sistema"){SMAppService.openSystemSettingsLoginItems()}
+            }else if loginStatus == .notFound{
+                Text("Instala la aplicación en Aplicaciones para activar el inicio automático.").font(.caption).foregroundStyle(colors.muted)
+            }
         }
     }
     private var accountTab: some View {
@@ -119,8 +207,24 @@ struct SettingsView: View {
             }.pickerStyle(.segmented).labelsHidden()
             if appearanceSection=="General" {
                 Text("Modo de apariencia").font(.headline)
-                Picker("Tema",selection:$model.theme){ForEach(ThemeMode.allCases){theme in Text(LocalizedStringKey(theme.label)).tag(theme)}}.pickerStyle(.segmented)
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:10)],spacing:10){
+                    ForEach(ThemeMode.allCases){theme in
+                        Button{withAnimation(motion){model.theme=theme}}label:{
+                            VStack(alignment:.leading,spacing:8){
+                                HStack{
+                                    Image(systemName:theme == .light ? "sun.max":theme == .system ? "circle.lefthalf.filled":"moon.fill")
+                                    Spacer()
+                                    if model.theme==theme{Image(systemName:"checkmark.circle.fill")}
+                                }
+                                Text(LocalizedStringKey(theme.label)).font(.caption.bold())
+                            }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
+                                .background(colors.raised,in:RoundedRectangle(cornerRadius:10))
+                                .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(model.theme==theme ? colors.accent:colors.line,lineWidth:1))
+                        }.buttonStyle(.plain)
+                    }
+                }
                 Picker("Idioma",selection:$language){Text("Español").tag("es");Text("English").tag("en")}.pickerStyle(.segmented)
+                if model.theme != .monochrome{
                 Text("Color de acento").font(.headline)
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:105),spacing:12)],spacing:12){
                     ForEach(Palette.all){palette in
@@ -135,6 +239,7 @@ struct SettingsView: View {
                         }.buttonStyle(NoiseCardSurface())
                     }
                 }
+                }
             }else if appearanceSection=="Diseño"{
                 CollectionDesignSettings()
                 HomeSettings(model:model)
@@ -145,13 +250,13 @@ struct SettingsView: View {
                 PlayerAppearance(section:"Reproducción")
                 MomentPreviewSettings()
             }
-        }
+        }.animation(motion,value:appearanceSection)
     }
     private var aboutTab: some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.72.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.73.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             ReleaseStrip(permanent:true)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

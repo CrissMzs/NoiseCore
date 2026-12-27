@@ -46,6 +46,8 @@ struct MainView: View {
                     DesktopPlayerBar(model:model,player:model.player,colors:colors)
                     if model.share.party != nil{PartyRibbon(model:model,share:model.share)}
                     Rectangle().fill(colors.line).frame(height:1)
+                    HStack(spacing:0){
+                    VStack(spacing:0){
                     if case .chat(let peer, let name) = model.route {
                         ChatPageView(model: model, peer: peer, name: name).id(peer)
                             .padding(.horizontal, 30).padding(.bottom, 14)
@@ -64,6 +66,14 @@ struct MainView: View {
                      .transition(reduceMotion ? .identity : .opacity)
                      .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:model.route)
                     }
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                    if model.lyricsSidebar {
+                        Rectangle().fill(colors.line).frame(width:1)
+                        DesktopLyricsSidebar(model:model,player:model.player,colors:colors)
+                            .frame(width:280)
+                            .transition(reduceMotion ? .identity:.move(edge:.trailing).combined(with:.opacity))
+                    }
+                    }.animation(reduceMotion ? nil:.easeInOut(duration:0.23),value:model.lyricsSidebar)
                 }.background(colors.background)
             }.opacity(model.expandedPlayer ? 0:1).allowsHitTesting(!model.expandedPlayer)
                 .accessibilityHidden(model.expandedPlayer)
@@ -156,7 +166,7 @@ struct MainView: View {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(model.playlists) { p in
-                        nav(.playlist(p.id), icon: p.pinned ? "pin.fill" : "music.note.list", title: p.name)
+                        playlistNav(p)
                     }
                     if !model.isOffline{ForEach(model.linked){p in nav(.personPlaylist(p.ownerID,p.playlistID),icon:"link",title:p.name)}}
                 }
@@ -169,6 +179,20 @@ struct MainView: View {
                 IconButton(symbol: "arrow.clockwise", label: "Sincronizar") { model.refresh() }.disabled(model.account == nil || model.busy || model.isOffline)
             }.padding(.horizontal, 9)
         }.padding(.horizontal, 14).padding(.bottom, 10).frame(width: 218).background(colors.panel)
+    }
+    private func playlistNav(_ playlist:Playlist)->some View{
+        let route=Route.playlist(playlist.id)
+        return Button{model.navigate(route,topLevel:true)}label:{
+            HStack(spacing:9){
+                CollectionCover(model:model,tracks:model.items(playlist),cover:playlist.cover,radius:5)
+                    .frame(width:30,height:30)
+                Text(playlist.name).font(.system(size:13,weight:.semibold)).lineLimit(1)
+                Spacer(minLength:0)
+                if playlist.pinned{Image(systemName:"pin.fill").font(.caption2)}
+            }.padding(.horizontal,8).frame(height:42).contentShape(Rectangle())
+                .foregroundStyle(model.route==route ? colors.text:colors.muted)
+                .modifier(FocusedNavSurface(selected:model.route==route,tint:colors.accent,selection:colors.selected))
+        }.buttonStyle(.plain)
     }
     private func smallLabel(_ label: String) -> some View {
         Text(label).font(.system(size: 10, weight: .bold)).tracking(1.05).foregroundStyle(colors.muted).padding(.horizontal, 10)
@@ -601,7 +625,7 @@ struct MainView: View {
             Button { if let first = playable.randomElement() { model.player.shuffle = true; model.play(first, in: rows) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large).disabled(playable.isEmpty)
             if model.account != nil,showDownload,rows.contains(where:{!$0.isLocal}){
                 let complete=rows.allSatisfy{$0.isLocal || model.downloadIDs.contains($0.id)}
-                Button{if complete{model.navigate(.downloads)}else{model.enqueueDownloads(rows)}}label:{
+                Button{if case .playlist(let id)=model.route,let playlist=model.playlist(id){model.cachePlaylistArtwork(playlist)};if complete{model.navigate(.downloads)}else{model.enqueueDownloads(rows)}}label:{
                     Image(systemName:complete ? "checkmark.circle.fill":"arrow.down.circle").font(.system(size:19)).foregroundStyle(complete ? model.color:.primary)
                 }.buttonStyle(.bordered).controlSize(.large).help(complete ? "Colección descargada":"Descargar colección")
             }
