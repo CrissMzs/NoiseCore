@@ -282,6 +282,10 @@ struct FullPlayer: View {
                         VStack(spacing:8){
                             LyricsPanel(model:model,player:player,colors:colors)
                                 .frame(maxWidth:.infinity,maxHeight:.infinity)
+                            if !disableWaves && !disableMotion && !reduceMotion,player.track != nil{
+                                LyricRibbons(active:player.playing,color:colors.monochrome ? .white : colors.accent,amplitude:{player.visualAmplitude})
+                                    .frame(height: min(86,max(38,g.size.height*0.10)))
+                            }
                             if !carMode,let track=player.track,!track.isLocal{
                                 NoiseDataPanel(model:model,subject:.init(kind:.song,id:track.id,tracks:[track]),compact:true)
                             }
@@ -345,7 +349,7 @@ struct FullPlayer: View {
             .onDisappear {player.useVisualMeter(false,owner:"expanded")}
             .onChange(of:visualMeterActive){_,value in player.useVisualMeter(value,owner:"expanded")}
     }
-    private var visualMeterActive:Bool{!disableWaves && !disableMotion && !reduceMotion && (player.flowMode || player.djMode || player.momentsMode)}
+    private var visualMeterActive:Bool{!disableWaves && !disableMotion && !reduceMotion && (showLyrics || player.flowMode || player.djMode || player.momentsMode)}
 }
 @MainActor
 struct LyricsPanel: View {

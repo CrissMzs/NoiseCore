@@ -123,6 +123,8 @@ Referencia congelada: Nøise 4.2.12; los cambios posteriores de la PWA requieren
 
 - 0.73.0 · Ajustes nativos con navegación animada, tema monocromático predeterminado para nuevas configuraciones, panel de letras lateral persistente, transporte superior redistribuido, apertura visible y opción de inicio de sesión macOS, miniaturas de playlists con caché local y lectura de letras LRC enriquecidas locales.
 
+- 0.73.1 · Ondas de letras panorámicas basadas en amplitud real, sin alterar el transporte, con preferencias de movimiento.
+
 ## Cliente iOS nativo (0.1.0)
 
 Target separado `Apps/NoiseiOS/NoiseiOS.xcodeproj` con SwiftUI/AVFoundation,
