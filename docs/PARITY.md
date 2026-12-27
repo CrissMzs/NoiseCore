@@ -133,3 +133,7 @@ biblioteca/catálogo, autenticación, diario offline, importación local,
 reproducción local prioritaria, descargas reanudables, portadas y letras con
 sincronización real. No equivale a paridad 1:1: ver Apps/NoiseiOS/README.md
 para las áreas pendientes, requisitos de firma y pruebas de dispositivo.
+
+### iOS 0.2.0
+
+Integración móvil de estadísticas, Flow, DJ, ADN, Moments, Connections/Universe, Sessions, Wrapped, Amigos/Chat/Blend, búsqueda Deezer/Spotify, Data, ondas de letras, modo carro, portadas animadas y DSP nativo de diez bandas. Crossfade y editor básico de mezclas. Ver README del target por limitaciones y validaciones pendientes; no se declara paridad visual ni funcional completa.

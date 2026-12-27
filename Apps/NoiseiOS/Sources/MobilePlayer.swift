@@ -15,7 +15,36 @@ final class MobilePlayer: ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var loading = false
     @Published var error: String?
-    private let engine = AVPlayer()
+    private var engine = AVPlayer()
+    var audioPreferences=NativeAudioPreferences(){didSet{effects?.configure(audioPreferences,visual:visualActive);incomingEffects?.configure(audioPreferences,visual:visualActive)}}
+    private var effects:StreamAudioEffects?
+    private var incomingEffects:StreamAudioEffects?
+    private var visualActive=false
+    var visualAmplitude:Double{playing ? effects?.amplitude ?? 0:0}
+    func useVisualMeter(_ active:Bool){visualActive=active;effects?.configure(audioPreferences,visual:active);incomingEffects?.configure(audioPreferences,visual:active)}
+    private func installEffects(_ item:AVPlayerItem,incoming:Bool=false){
+        guard let effect=StreamAudioEffects()else{return}
+        effect.configure(audioPreferences,visual:visualActive)
+        if incoming{incomingEffects=effect}else{effects=effect}
+        Task{[weak self,weak item] in
+            guard let self,let item,let tracks=try? await item.asset.loadTracks(withMediaType:.audio),let track=tracks.first else{return}
+            guard incoming ? self.incomingEffects === effect : self.effects === effect else{return}
+            item.audioMix=effect.mix(track:track)
+        }
+    }
+
+    private var localPlayback=false
+    private(set) var entry=UUID()
+    var sample:((Track,UUID,Double,Double,Bool)->Void)?
+    var boundary:((ListenBoundary)->Void)?
+    var fillQueue:((Track)->[Track])?
+    var crossfade:Double=0
+    var mixForPair:((Track,Track)->MixPlan?)?
+    private var overlap:AVPlayer?
+    private var overlapStart:Double=0
+    private var overlapTarget:Int?
+    private var overlapPlan:MixPlan?
+    private var overlapFlight:Task<Void,Never>?
     private var clock: Any?
     private var status: NSKeyValueObservation?
     private var ended: NSObjectProtocol?
@@ -34,15 +63,27 @@ final class MobilePlayer: ObservableObject {
     var save: ((PlaybackSnapshot)->Void)?
 
     init() {
-        clock = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds:0.15,preferredTimescale:600),queue:.main){[weak self] value in
+        attachClock()
+        setupNotifications()
+        installCommands()
+    }
+    private func attachClock(){
+        let observed=engine
+        clock = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds:0.15,preferredTimescale:600),queue:.main){[weak self,weak observed] value in
             Task { @MainActor in
-                guard let self,self.track != nil,value.seconds.isFinite else{return}
+                guard let self,self.engine === observed,self.track != nil,value.seconds.isFinite else{return}
                 self.position=max(0,value.seconds)
                 self.playing=self.engine.timeControlStatus == .playing
                 if self.wantsPlay,self.engine.currentItem?.status == .readyToPlay {self.loading=self.engine.timeControlStatus == .waitingToPlayAtSpecifiedRate}
+                if self.playing,let track=self.track{
+                    self.sample?(track,self.entry,self.position,self.duration,self.localPlayback)
+                    self.updateOverlap()
+                }
                 if Date().timeIntervalSince(self.lastSave)>5{self.persist()}
             }
         }
+    }
+    private func setupNotifications(){
         interruption=NotificationCenter.default.addObserver(forName:AVAudioSession.interruptionNotification,object:nil,queue:.main){[weak self] notification in
             let type=notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             let options=notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
@@ -56,7 +97,6 @@ final class MobilePlayer: ObservableObject {
             let reason=notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue{Task{@MainActor in self?.pause()}}
         }
-        installCommands()
     }
     private func activate() throws {
         let session=AVAudioSession.sharedInstance()
@@ -74,6 +114,7 @@ final class MobilePlayer: ObservableObject {
         queue=restored;index=i;load(selected,offset:snapshot.position,play:false)
     }
     private func load(_ song:Track,offset:Double,play:Bool){
+        boundary?(.switchTrack);entry=UUID();cancelOverlap()
         flight?.cancel();epoch=UUID();let token=epoch
         clearItem()
         track=song;position=max(0,offset);duration=song.duration;wantsPlay=play;playing=false;error=nil
@@ -96,8 +137,9 @@ final class MobilePlayer: ObservableObject {
     }
     private func install(_ url:URL,offset:Double,token:UUID){
         guard token==epoch else{return}
+        localPlayback=url.isFileURL
         let item=AVPlayerItem(url:url)
-        engine.replaceCurrentItem(with:item)
+        engine.replaceCurrentItem(with:item);installEffects(item)
         status=item.observe(\.status,options:[.initial,.new]){[weak self,weak item] _,_ in
             Task{@MainActor in
                 guard let self,let item,self.epoch==token,self.engine.currentItem===item else{return}
@@ -112,7 +154,7 @@ final class MobilePlayer: ObservableObject {
             }
         }
         ended=NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:item,queue:.main){[weak self] _ in
-            Task{@MainActor in guard let self,self.epoch==token else{return};self.next()}
+            Task{@MainActor in guard let self,self.epoch==token else{return};self.boundary?(.ended);self.next()}
         }
         if offset>0{
             engine.seek(to:CMTime(seconds:offset,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero){[weak self] _ in
@@ -130,14 +172,15 @@ final class MobilePlayer: ObservableObject {
         if engine.currentItem==nil || engine.currentItem?.status == .failed {load(track,offset:position,play:true);return}
         wantsPlay=true;begin();persist()
     }
-    func pause(){wantsPlay=false;engine.pause();playing=false;loading=false;persist();publish()}
+    func pause(){boundary?(.pause);cancelOverlap();wantsPlay=false;engine.pause();playing=false;loading=false;persist();publish()}
     func seek(_ time:Double){
         guard time.isFinite,track != nil else{return}
-        position=min(max(0,time),max(0,duration))
+        boundary?(.seek);cancelOverlap();position=min(max(0,time),max(0,duration))
         engine.seek(to:CMTime(seconds:position,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
         persist();publish()
     }
     func next(){
+        if !queue.indices.dropFirst(index+1).contains(where:{canPlay?(queue[$0]) ?? true}),let track,let more=fillQueue?(track),!more.isEmpty{queue += more}
         guard let i=queue.indices.dropFirst(index+1).first(where:{canPlay?(queue[$0]) ?? true})else{pause();return}
         index=i;load(queue[i],offset:0,play:true)
     }
@@ -151,12 +194,67 @@ final class MobilePlayer: ObservableObject {
         index=i;load(queue[i],offset:0,play:true)
     }
     func stop(){
-        flight?.cancel();epoch=UUID();clearItem()
+        boundary?(.reset);cancelOverlap();flight?.cancel();epoch=UUID();clearItem()
         wantsPlay=false;playing=false;loading=false;track=nil;queue=[];position=0;duration=0;error=nil
         didChange?(nil);MPNowPlayingInfoCenter.default().nowPlayingInfo=nil
     }
+    private func cancelOverlap(){
+        overlapFlight?.cancel();overlapFlight=nil;overlap?.pause();overlap=nil;overlapTarget=nil;overlapPlan=nil;incomingEffects=nil;engine.volume=1
+    }
+    private func updateOverlap(){
+        guard wantsPlay,duration>0,queue.indices.contains(index+1)else{return}
+        let next=queue[index+1]
+        let custom=track.flatMap{mixForPair?($0,next)}
+        let seconds=custom?.duration ?? crossfade
+        guard seconds>0,seconds.isFinite else{return}
+        let start=custom.map{$0.window(outDuration:duration,inDuration:next.duration).outStart} ?? max(0,duration-seconds)
+        if overlap==nil,overlapFlight==nil,position>=max(0,start-5),position<start+0.5{
+            let token=epoch,target=index+1
+            overlapFlight=Task{[weak self] in
+                guard let self else{return}
+                defer{if self.epoch==token{self.overlapFlight=nil}}
+                do{
+                    let url:URL
+                    if let file=self.localURL?(next){url=file}else if let resolve=self.remoteURL{url=try await resolve(next)}else{return}
+                    guard self.epoch==token,!Task.isCancelled,self.wantsPlay,self.position<=start+0.5 else{return}
+                    let incoming=AVPlayer(url:url);incoming.volume=0
+                    let offset=custom.map{$0.window(outDuration:self.duration,inDuration:next.duration).inStart} ?? 0
+                    if offset>0{await incoming.seek(to:CMTime(seconds:offset,preferredTimescale:600))}
+                    guard self.epoch==token,!Task.isCancelled,self.wantsPlay else{return}
+                    if let item=incoming.currentItem{self.installEffects(item,incoming:true)}
+                    self.overlap=incoming;self.overlapStart=start;self.overlapTarget=target;self.overlapPlan=custom
+                }catch{}
+            }
+        }
+        guard let incoming=overlap,incoming.currentItem?.status == .readyToPlay,position>=overlapStart else{return}
+        if incoming.rate==0{incoming.play()}
+        let elapsed=position-overlapStart
+        let f=min(1,max(0,elapsed/max(0.1,seconds)))
+        if let plan=overlapPlan{
+            engine.volume=Float(MixPlan.clamp(MixPlan.curveValue(plan.outVolume,at:f),0,1))
+            incoming.volume=Float(MixPlan.clamp(MixPlan.curveValue(plan.inVolume,at:f),0,1))
+        }else{engine.volume=Float(1-f);incoming.volume=Float(f)}
+        if f>=0.98 || position>=duration-0.12,let target=overlapTarget,queue.indices.contains(target){
+            let at=incoming.currentTime().seconds
+            guard at.isFinite,at>0 else{return}
+            let song=queue[target]
+            // Keep the incoming AVPlayer alive rather than re-opening/retiming the same file.
+            boundary?(.ended);entry=UUID();flight?.cancel();epoch=UUID()
+            let token=epoch
+            engine.pause();status=nil
+            if let ended{NotificationCenter.default.removeObserver(ended);self.ended=nil}
+            if let clock{engine.removeTimeObserver(clock);self.clock=nil}
+            engine.replaceCurrentItem(with:nil);engine=incoming;effects=incomingEffects;incomingEffects=nil;engine.volume=1;overlap=nil;overlapTarget=nil;overlapPlan=nil
+            track=song;index=target;duration=song.duration;position=at;localPlayback=localURL?(song) != nil;playing=true;loading=false
+            if let item=engine.currentItem{
+                if item.duration.seconds.isFinite,item.duration.seconds>0{duration=item.duration.seconds}
+                ended=NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:item,queue:.main){[weak self] _ in Task{@MainActor in guard let self,self.epoch==token else{return};self.boundary?(.ended);self.next()}}
+            }
+            attachClock();didChange?(song);persist();publish()
+        }
+    }
     private func clearItem(){
-        engine.pause();status=nil
+        engine.pause();status=nil;effects=nil
         if let ended{NotificationCenter.default.removeObserver(ended);self.ended=nil}
         engine.replaceCurrentItem(with:nil)
     }

@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14), .iOS(.v17)],
     products: [
         .library(name: "NoiseCore", targets: ["NoiseCore"]),
+        .library(name: "NoiseStreamDSP", targets: ["NoiseStreamDSP"]),
         .executable(name: "NoiseMac", targets: ["NoiseMac"])
     ],
     targets: [

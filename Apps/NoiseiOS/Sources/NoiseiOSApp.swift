@@ -15,23 +15,23 @@ struct NoiseiOSApp:App{
                 .preferredColorScheme(theme=="Claro" ? .light:theme=="Sistema" ? nil:.dark)
                 .task{await model.startup()}
                 .onChange(of:phase){_,new in
-                    if new == .background{model.player.persist()}
-                    if new == .active{model.refresh();model.pump()}
+                    if new == .background{model.player.persist();model.saveListening()}
+                    if new == .active{model.refresh();model.pump();model.syncStats()}
                 }
         }
     }
 }
-private struct NoiseLogo:View{
+struct NoiseLogo:View{
     var body:some View{HStack(spacing:3){ForEach([8,15,25,15,8].indices,id:\.self){i in Capsule().frame(width:3,height:CGFloat([8,15,25,15,8][i]))}}.accessibilityHidden(true)}
 }
-private struct MobileSurface{
+struct MobileSurface{
     var theme:String
     var dark:Bool
     var background:Color{theme=="Monocromático" ? Color(white:0.125):theme=="OLED" ? .black:dark ? Color(red:0.09,green:0.08,blue:0.13):Color(white:0.97)}
     var panel:Color{theme=="Monocromático" ? Color(white:0.19):theme=="OLED" ? Color(white:0.10):dark ? Color(red:0.17,green:0.15,blue:0.22):.white}
     var accent:Color{theme=="Monocromático" ? .white:dark ? Color(red:0.72,green:0.64,blue:1):Color(red:0.47,green:0.38,blue:0.8)}
 }
-private enum MobileRoute:Hashable{case favorites,downloads,playlist(String),album(String),artist(String),settings}
+private enum MobileRoute:Hashable{case favorites,downloads,playlist(String),album(String),artist(String),settings,experience(MobileExperience)}
 @MainActor
 struct MobileRoot:View{
     @ObservedObject var model:MobileModel
@@ -64,7 +64,7 @@ struct MobileRoot:View{
             }
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for:MobileRoute.self){route in
-                ScrollView{destination(route).padding(18)}.background(colors.background)
+                if case .experience(let experience)=route{MobileExperiencePage(model:model,experience:experience).background(colors.background)}else{ScrollView{destination(route).padding(18)}.background(colors.background)}
             }
             .safeAreaInset(edge:.bottom,spacing:0){
                 VStack(spacing:0){
@@ -74,7 +74,7 @@ struct MobileRoot:View{
                         tabButton(0,"Inicio","house")
                         tabButton(1,"Buscar","magnifyingglass")
                         tabButton(2,"Biblioteca","square.stack")
-                    }.padding(.vertical,8).background(colors.background)
+                    }.padding(.horizontal,8).padding(.vertical,7).background(colors.panel)
                 }.background(colors.background)
             }
         }
@@ -90,12 +90,26 @@ struct MobileRoot:View{
     private func tabButton(_ value:Int,_ title:String,_ symbol:String)->some View{
         Button{withAnimation(.easeInOut(duration:0.19)){tab=value;path=[]}}label:{
             VStack(spacing:4){Image(systemName:symbol).font(.system(size:21,weight:.medium));Text(title).font(.caption2.bold())}
-                .frame(maxWidth:.infinity).foregroundStyle(tab==value ? colors.accent:.secondary)
+                .frame(maxWidth:.infinity).padding(.vertical,7).background(tab==value ? colors.accent.opacity(0.13):.clear,in:RoundedRectangle(cornerRadius:15)).foregroundStyle(tab==value ? colors.accent:.secondary)
         }.buttonStyle(.plain).accessibilityAddTraits(tab==value ? .isSelected:[])
     }
     private var home:some View{
         VStack(alignment:.leading,spacing:16){
-            Text("Inicio").font(.largeTitle.bold())
+            Text(MomentPeriod.at().greeting).font(.system(size:34,weight:.heavy)).tracking(-1)
+            if !model.visible.isEmpty{
+                MobileFeatureHero(model:model,colors:colors)
+                LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:8){
+                    ForEach([MobileExperience.flow,.dj,.moments,.wrapped,.friends,.store],id:\.self){item in
+                        NavigationLink(value:MobileRoute.experience(item)){
+                            HStack(spacing:10){
+                                Image(systemName:item.icon).font(.headline).frame(width:40,height:44).background(colors.accent.opacity(0.16))
+                                Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                Spacer(minLength:4)
+                            }.background(colors.panel,in:RoundedRectangle(cornerRadius:11)).clipShape(RoundedRectangle(cornerRadius:11))
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
             if model.member==nil && model.catalog.isEmpty{
                 VStack(alignment:.leading,spacing:13){
                     Text("Tu música, en tu iPhone").font(.title2.bold())
@@ -131,6 +145,9 @@ struct MobileRoot:View{
             NavigationLink(value:MobileRoute.favorites){libraryRow("Favoritas",symbol:"heart.fill",detail:"\(model.favorites.count) canciones")}
             NavigationLink(value:MobileRoute.downloads){libraryRow("Descargadas",symbol:"arrow.down.circle",detail:"\(model.localTracks.count) disponibles")}
             if model.member==nil{Button{showImport=true}label:{libraryRow("Importar archivos",symbol:"folder",detail:"Almacenamiento local")}}
+            ForEach([MobileExperience.wrapped,.dna,.connections,.universe,.friends,.store,.sessions],id:\.self){item in
+                NavigationLink(value:MobileRoute.experience(item)){libraryRow(item.title,symbol:item.icon,detail:item.subtitle)}
+            }
             ForEach(model.playlists){p in
                 NavigationLink(value:MobileRoute.playlist(p.id)){
                     HStack(spacing:12){MobileArt(model:model,playlist:p).frame(width:54,height:54);VStack(alignment:.leading){Text(p.name).font(.headline);Text("\(p.trackIDs.count) canciones").font(.caption).foregroundStyle(.secondary)};Spacer();if p.pinned{Image(systemName:"pin.fill")}}
@@ -158,32 +175,35 @@ struct MobileRoot:View{
                 VStack(alignment:.leading,spacing:14){
                     MobileArt(model:model,playlist:p).frame(maxWidth:220,maxHeight:220).frame(maxWidth:.infinity)
                     collection(p.name,rows:model.rows(p.trackIDs),playlist:p)
+                    MobileMixEditor(model:model,playlist:p)
                     Menu("Administrar playlist"){
                         Button(p.pinned ? "Desfijar":"Fijar"){model.edit(.init(.pin,target:p.id,flag:!p.pinned))}
                         Button(p.isPublic ? "Hacer privada":"Hacer pública"){model.edit(.init(.visibility,target:p.id,flag:!p.isPublic))}
+                        Button(p.mix.enabled ? "Desactivar mezclas":"Activar mezclas"){model.edit(.init(.mixEnabled,target:p.id,flag:!p.mix.enabled))}
                     }
                 }
             }
         case .album(let key):let rows=model.catalog.filter{$0.albumKey==key};collection(rows.first?.albumLabel ?? "Álbum",rows:rows)
         case .artist(let key):let rows=model.catalog.filter{$0.artist.folded==key};collection(rows.first?.artistLabel ?? "Artista",rows:rows)
         case .settings:MobileSettings(model:model)
+        case .experience(let experience):MobileExperiencePage(model:model,experience:experience)
         }
     }
     private func collection(_ title:String,rows:[Track],playlist:Playlist?=nil)->some View{
         VStack(alignment:.leading,spacing:14){
             Text(title).font(.largeTitle.bold())
             HStack{
-                Button{if let first=rows.first(where:{model.playable($0)}){model.play(first,in:rows)}}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent)
+                Button{if let first=rows.first(where:{model.playable($0)}){model.play(first,in:rows,playlist:playlist)}}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent)
                 if model.member != nil{Button{model.enqueue(rows,playlist:playlist)}label:{Image(systemName:"arrow.down.circle")}.buttonStyle(.bordered)}
             }
-            songList(rows)
+            songList(rows,playlist:playlist)
         }
     }
-    private func songList(_ rows:[Track])->some View{
+    private func songList(_ rows:[Track],playlist:Playlist?=nil)->some View{
         LazyVStack(spacing:12){
             ForEach(rows){song in
                 HStack(spacing:11){
-                    Button{model.play(song,in:rows)}label:{
+                    Button{model.play(song,in:rows,playlist:playlist)}label:{
                         HStack(spacing:11){MobileArt(model:model,track:song).frame(width:46,height:46)
                             VStack(alignment:.leading,spacing:3){Text(song.title).font(.subheadline.bold()).lineLimit(1);Text(song.artistLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)};Spacer(minLength:0)}
                     }.buttonStyle(.plain)
@@ -207,7 +227,13 @@ struct MobileArt:View{
     var playlist:Playlist?=nil
     @State private var image:UIImage?
     @State private var loaded:String?
-    private var key:String{(model.member?.id ?? "guest")+"|"+(playlist?.id ?? track?.id ?? "")+"|"+(playlist?.cover ?? track?.coverKey ?? "")+"|"+(playlist?.trackIDs.joined(separator:",") ?? "")}
+    private var key:String{
+        let account=model.member?.id ?? "guest"
+        let identifier=playlist?.id ?? track?.id ?? ""
+        let cover=playlist?.cover ?? track?.coverKey ?? ""
+        let songs=playlist?.trackIDs.joined(separator:",") ?? ""
+        return [account,identifier,cover,songs].joined(separator:"|")
+    }
     var body:some View{
         ZStack{
             RoundedRectangle(cornerRadius:9).fill(.secondary.opacity(0.18))
@@ -251,13 +277,17 @@ private struct MobileNowPlaying:View{
     @State private var page=0
     @State private var seeking=false
     @State private var draft=0.0
+    @State private var experience:MobileExperience?
+    @State private var carMode=false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View{
         VStack(spacing:15){
             HStack{Button(action:close){Image(systemName:"chevron.down").font(.title2)};Spacer();Text("Reproduciendo").font(.subheadline.bold());Spacer();Button{withAnimation(.easeInOut(duration:0.22)){page=page==0 ? 1:0}}label:{Image(systemName:page==1 ? "music.note":"quote.bubble").font(.title2)}}.padding(.top,14)
             if page==0{
-                MobileArt(model:model,track:player.track).frame(maxWidth:400,maxHeight:400).frame(maxHeight:.infinity)
+                MobileAnimatedArt(model:model,track:player.track).frame(maxWidth:400,maxHeight:400).frame(maxHeight:.infinity)
             }else{
                 MobileLyrics(model:model,player:player).frame(maxHeight:.infinity)
+                if model.wavesEnabled && !reduceMotion{LyricRibbons(active:player.playing,color:surface.accent,amplitude:{player.visualAmplitude}).frame(height:55)}
             }
             if let song=player.track{
                 HStack{
@@ -273,14 +303,29 @@ private struct MobileNowPlaying:View{
                 Button{player.toggle()}label:{ZStack{Circle().fill(surface.accent).frame(width:68,height:68);if player.loading{ProgressView().tint(.black)}else{Image(systemName:player.playing ? "pause.fill":"play.fill").font(.title).foregroundStyle(surface.background)}}}
                 Button{player.next()}label:{Image(systemName:"forward.end.fill").font(.title)}
             }.frame(maxWidth:.infinity)
-            HStack{Button{withAnimation(.easeInOut(duration:0.22)){page=page==1 ? 0:1}}label:{Label("Letras",systemImage:"quote.bubble")};Spacer();Menu{ForEach(Array(player.queue.enumerated()),id:\.offset){index,track in Button(track.title){player.jump(index)}}}label:{Label("Cola",systemImage:"list.bullet")}}
+            HStack{
+                Button{withAnimation(.easeInOut(duration:0.22)){page=page==1 ? 0:1}}label:{Image(systemName:"quote.bubble")}.accessibilityLabel("Letras")
+                Spacer()
+                Button{experience = .connections}label:{Image(systemName:"globe.americas")}.accessibilityLabel("Nøise Connections")
+                Spacer()
+                Button{experience = .data}label:{Image(systemName:"sparkles")}.accessibilityLabel("Nøise Data")
+                Spacer()
+                Button{carMode=true}label:{Image(systemName:"car")}.accessibilityLabel("Modo carro")
+                Spacer()
+                Menu{ForEach(Array(player.queue.enumerated()),id:\.offset){index,track in Button(track.title){player.jump(index)}}}label:{Image(systemName:"list.bullet")}.accessibilityLabel("Cola")
+            }.font(.title3)
             if let error=player.error{Text(error).font(.caption).foregroundStyle(.red)}
         }.padding(24).background(surface.background.ignoresSafeArea()).tint(surface.accent)
+            .sheet(item:$experience){experience in NavigationStack{MobileExperiencePage(model:model,experience:experience)}}
+            .fullScreenCover(isPresented:$carMode){MobileCarView(model:model,player:player)}
+            .onAppear{player.useVisualMeter(model.wavesEnabled && page==1 && !reduceMotion)}
+            .onDisappear{player.useVisualMeter(false)}
+            .onChange(of:page){_,value in player.useVisualMeter(value==1 && model.wavesEnabled && !reduceMotion)}
     }
     private func format(_ seconds:Double)->String{let t=Int(max(0,seconds.isFinite ? seconds:0));return String(format:"%d:%02d",t/60,t%60)}
 }
 @MainActor
-private struct MobileLyrics:View{
+struct MobileLyrics:View{
     @ObservedObject var model:MobileModel
     @ObservedObject var player:MobilePlayer
     var body:some View{
@@ -348,13 +393,23 @@ struct MobileSettings:View{
                     }
                 }
                 Section("Apariencia"){Picker("Tema",selection:$theme){ForEach(["Monocromático","Claro","Oscuro","OLED","Sistema"],id:\.self){Text($0).tag($0)}}}
-                Section("Audio y descargas"){Toggle("Modo sin conexión",isOn:$model.offline);Button("Reanudar descargas"){model.pump()}}
+                Section("Audio y descargas"){
+                    Toggle("Modo sin conexión",isOn:$model.offline)
+                    Toggle("Reproducción automática",isOn:$model.autoplayEnabled)
+                    HStack{Text("Crossfade");Slider(value:$model.crossfade,in:0...12,step:1);Text("\(Int(model.crossfade)) s").monospacedDigit()}
+                    Toggle("Portadas animadas",isOn:$model.motionEnabled)
+                    Toggle("Ondas de audio",isOn:$model.wavesEnabled)
+                    Toggle("Normalización",isOn:$model.audioPrefs.normalization)
+                    NavigationLink("Nøise EQ"){MobileEQSettings(model:model)}
+                    Button("Reanudar descargas"){model.pump()}
+                }
+                Section("Servicios"){NavigationLink("Inteligencia artificial"){MobileAISettings(model:model)};NavigationLink("Spotify"){MobileSpotifySettings(model:model)}}
                 Section("Letras"){
                     Toggle("Lyrics Sync",isOn:Binding(get:{model.lyricPrefs.wordSync},set:{var prefs=model.lyricPrefs;prefs.wordSync=$0;model.lyricPrefs=prefs}))
                     Toggle("Lyrics Kanji",isOn:Binding(get:{model.lyricPrefs.preferKanji},set:{var prefs=model.lyricPrefs;prefs.preferKanji=$0;model.lyricPrefs=prefs}))
                     Picker("Proveedor",selection:Binding(get:{model.lyricPrefs.provider},set:{var prefs=model.lyricPrefs;prefs.provider=$0;model.lyricPrefs=prefs})){ForEach(LyricProvider.allCases){Text($0.label).tag($0)}}
                 }
-                Section{Text("NøiseCore iOS · 0.1.0").foregroundStyle(.secondary)}
+                Section{Text("NøiseCore iOS · 0.2.0").foregroundStyle(.secondary)}
             }.navigationTitle("Ajustes").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
             .onAppear{if let c=model.config{populate(c)}}
             .fileImporter(isPresented:$importConfig,allowedContentTypes:[.json]){result in

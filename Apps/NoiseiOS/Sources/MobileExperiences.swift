@@ -1,0 +1,404 @@
+import SwiftUI
+import UIKit
+import AVFoundation
+import AuthenticationServices
+import NoiseCore
+
+enum MobileExperience:String,Identifiable,Hashable,CaseIterable{
+    case flow,dj,moments,wrapped,friends,store,dna,connections,universe,sessions,data
+    var id:String{rawValue}
+    var title:String{switch self{
+    case .flow:return "Nøise Flow";case .dj:return "Nøise DJ";case .moments:return "Moments";case .wrapped:return "Wrapped";case .friends:return "Amigos";case .store:return "Tienda";case .dna:return "Tu ADN";case .connections:return "Connections";case .universe:return "Universe";case .sessions:return "Sessions";case .data:return "Nøise Data"
+    }}
+    var icon:String{switch self{
+    case .flow:return "infinity";case .dj:return "waveform";case .moments:return "moon.stars";case .wrapped:return "chart.bar.xaxis";case .friends:return "person.2";case .store:return "bag";case .dna:return "point.3.connected.trianglepath.dotted";case .connections:return "globe.americas";case .universe:return "sparkles";case .sessions:return "clock.arrow.circlepath";case .data:return "text.magnifyingglass"
+    }}
+    var subtitle:String{switch self{
+    case .flow:return "Una sesión hecha para ti";case .dj:return "Escucha lo que te apetece";case .moments:return "Música para este momento";case .wrapped:return "Tus estadísticas de escucha";case .friends:return "Comparte tus gustos";case .store:return "Explora el catálogo";case .dna:return "Cómo aprende Nøise";case .connections:return "Explora artistas relacionados";case .universe:return "Tu universo musical";case .sessions:return "Historial de escucha";case .data:return "Descubre esta canción"
+    }}
+}
+@MainActor
+struct MobileFeatureHero:View{
+    @ObservedObject var model:MobileModel
+    let colors:MobileSurface
+    @State private var busy=false
+    var body:some View{
+        VStack(alignment:.leading,spacing:14){
+            HStack{NoiseLogo().scaleEffect(1.3);Text("Nøise Flow").font(.title2.bold());Spacer();Image(systemName:"infinity").font(.title)}
+            Text("La música que conecta contigo.").font(.subheadline).foregroundStyle(.secondary)
+            HStack{
+                ForEach(Array(model.rows(model.recent).prefix(3))){track in MobileArt(model:model,track:track).frame(width:48,height:48)}
+                Spacer()
+                Button{busy=true;Task{let rows=await model.flow();if let first=rows.first{model.play(first,in:rows)};busy=false}}label:{if busy{ProgressView()}else{Label("Escuchar",systemImage:"play.fill").font(.headline)}}.buttonStyle(.borderedProminent).disabled(busy)
+            }
+        }.padding(19).background(LinearGradient(colors:[colors.panel,colors.accent.opacity(0.10)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22))
+    }
+}
+@MainActor
+struct MobileExperiencePage:View{
+    @ObservedObject var model:MobileModel
+    let experience:MobileExperience
+    @State private var rows:[Track]=[]
+    @State private var busy=false
+    @State private var error:String?
+    @State private var prompt=""
+    @State private var reply=""
+    @State private var intent:DJIntent?
+    @State private var seen=Set<String>()
+    @State private var connection:ConnectionTree?
+    @State private var selectedPeer:SocialPerson?
+    @State private var storeKind=StoreKind.track
+    @State private var storeResults:[StoreItem]=[]
+    @State private var useSpotify=false
+    @State private var nextIndex=0
+    @State private var hasMore=false
+    @State private var period=ListeningSummary.Period.month
+    @State private var data:NoiseDataResult?
+    @State private var minute=Calendar.current.component(.hour,from:Date())*60+Calendar.current.component(.minute,from:Date())
+    var body:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:18){
+                HStack{Image(systemName:experience.icon).font(.system(size:30));Spacer();NoiseLogo()}
+                    .foregroundStyle(.secondary)
+                Text(experience.title).font(.system(size:36,weight:.heavy)).tracking(-1.6)
+                Text(experience.subtitle).font(.subheadline).foregroundStyle(.secondary)
+                content
+                if busy{ProgressView().frame(maxWidth:.infinity).padding()}
+                if let error{Text(error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)}
+            }.padding(18).frame(maxWidth:800)
+        }.navigationBarTitleDisplayMode(.inline)
+        .task(id:experience){await refresh()}
+        .sheet(item:$selectedPeer){peer in NavigationStack{MobileChat(model:model,peer:peer)}}
+    }
+    @ViewBuilder private var content:some View{
+        switch experience{
+        case .flow:
+            Button("Crear otra sesión"){Task{await refresh()}}.buttonStyle(.bordered)
+            playButton;trackRows
+        case .dj:
+            VStack(alignment:.leading,spacing:12){
+                Text(model.djPrefs.useDJ ? "Modo híbrido":"Modo offline").font(.caption.bold()).foregroundStyle(.secondary)
+                HStack{TextField("¿Qué quieres escuchar?",text:$prompt).textFieldStyle(.roundedBorder).onSubmit(submitDJ);Button(action:submitDJ){Image(systemName:"paperplane.fill")}.disabled(busy || prompt.isEmpty)}
+                if !reply.isEmpty{Text(reply).padding(14).frame(maxWidth:.infinity,alignment:.leading).background(.secondary.opacity(0.12),in:RoundedRectangle(cornerRadius:16))}
+                if intent?.comand=="ask"{HStack{Button("Sí"){prompt="Sí";submitDJ()};Button("No"){prompt="No";submitDJ()}}.buttonStyle(.bordered)}
+            }
+            playButton;trackRows
+        case .moments:momentView;playButton;trackRows
+        case .wrapped:wrappedView
+        case .sessions:sessionsView
+        case .dna:dnaView
+        case .connections,.universe:connectionsView
+        case .friends:socialView
+        case .store:storeView
+        case .data:
+            if let data{Text(data.text).font(.body).textSelection(.enabled)}
+            else{Text("Configura un proveedor de IA en Ajustes → Servicios para conocer más sobre la canción.").foregroundStyle(.secondary)}
+        }
+    }
+    private var playButton:some View{
+        Button{if let first=rows.first{model.play(first,in:rows)}}label:{Label("Reproducir sesión",systemImage:"play.fill").frame(maxWidth:.infinity)}.buttonStyle(.borderedProminent).disabled(rows.isEmpty)
+    }
+    private var trackRows:some View{
+        LazyVStack(spacing:9){
+            ForEach(rows){track in Button{model.play(track,in:rows)}label:{HStack(spacing:12){MobileArt(model:model,track:track).frame(width:50,height:50);VStack(alignment:.leading){Text(track.title).font(.headline).lineLimit(1);Text(track.artistLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)};Spacer();Image(systemName:"play.fill").font(.caption)}}.buttonStyle(.plain)}
+        }
+    }
+    private var momentView:some View{
+        let sky=MomentAtmosphere(minute:minute)
+        return VStack(alignment:.leading,spacing:15){
+            ZStack(alignment:.topLeading){
+                LinearGradient(colors:[Color(red:sky.top.red,green:sky.top.green,blue:sky.top.blue),Color(red:sky.bottom.red,green:sky.bottom.green,blue:sky.bottom.blue)],startPoint:.top,endPoint:.bottom)
+                VStack(alignment:.leading){Image(systemName:sky.sunOpacity>sky.moonOpacity ? "sun.max.fill":"moon.stars.fill").font(.system(size:44));Spacer();Text(sky.name).font(.largeTitle.bold());Text(String(format:"%02d:%02d",minute/60,minute%60)).monospacedDigit()}.padding(22).foregroundStyle(.white)
+            }.frame(height:210).clipShape(RoundedRectangle(cornerRadius:22))
+            Slider(value:Binding(get:{Double(minute)},set:{minute=Int($0)}),in:0...1439,step:1)
+            Button("Volver al momento actual"){minute=Calendar.current.component(.hour,from:Date())*60+Calendar.current.component(.minute,from:Date());Task{await refresh()}}.font(.caption)
+        }
+    }
+    private var wrappedView:some View{
+        let summary=WrappedSummary(rows:model.listening.rows)
+        let stats=ListeningSummary(rows:model.listening.rows,period:period)
+        return VStack(alignment:.leading,spacing:16){
+            VStack(alignment:.leading,spacing:12){
+                Text(summary.monthLabel).font(.headline)
+                Text("\(Int(summary.seconds/60))").font(.system(size:68,weight:.black,design:.rounded))
+                Text("minutos de música").font(.headline)
+                Text(summary.personality.name).font(.title2.bold());Text(summary.personality.detail).font(.subheadline)
+                Text("Racha: \(summary.current) días").font(.caption.bold())
+            }.padding(20).frame(maxWidth:.infinity,alignment:.leading).background(LinearGradient(colors:[.purple.opacity(0.55),.indigo.opacity(0.24)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22))
+            Picker("Periodo",selection:$period){ForEach(ListeningSummary.Period.allCases){p in Text(p.label).tag(p)}}.pickerStyle(.segmented)
+            Text("Artistas más escuchados").font(.title3.bold())
+            ForEach(stats.topArtists.prefix(8)){rank in
+                VStack(alignment:.leading,spacing:5){HStack{Text(rank.name);Spacer();Text("\(Int(rank.seconds/60)) min").font(.caption).foregroundStyle(.secondary)};ProgressView(value:rank.seconds,total:max(1,stats.topArtists.first?.seconds ?? 1))}
+            }
+            Text("Canciones más escuchadas").font(.title3.bold())
+            ForEach(stats.topSongs.prefix(8)){rank in HStack{Text(rank.name).lineLimit(1);Spacer();Text("\(rank.plays)").font(.caption.monospacedDigit())}}
+            if !summary.capsule.isEmpty{Button("Guardar Nøise Capsule"){model.edit(.init(.createCapsule,target:UUID().uuidString.lowercased(),text:summary.capsuleName,trackIDs:summary.capsule.map(\.trackID)))}.buttonStyle(.borderedProminent)}
+        }
+    }
+    private var sessionsView:some View{
+        VStack(alignment:.leading,spacing:12){
+            if model.sessions.visible().isEmpty{Text("Las sesiones del día aparecen a partir de las 20:00.").foregroundStyle(.secondary)}
+            ForEach(model.sessions.visible()){session in
+                Button{let tracks=model.rows(session.trackIDs);if let first=tracks.first{model.play(first,in:tracks)}}label:{HStack{Image(systemName:"clock").font(.title2);VStack(alignment:.leading){Text(session.day).bold();Text("\(Int(session.seconds/60)) min · \(session.trackIDs.count) canciones").font(.caption).foregroundStyle(.secondary)};Spacer();Image(systemName:"play.circle")}.padding(15).background(.secondary.opacity(0.10),in:RoundedRectangle(cornerRadius:14))}.buttonStyle(.plain)
+            }
+        }
+    }
+    private var dnaView:some View{
+        let report=try? DNAReport(.object(["rows":.array(model.listening.rows.map(\.raw)),"favorites":.array(model.library.favorites.map{.string($0)})]),catalog:model.catalog)
+        return VStack(alignment:.leading,spacing:12){
+            ForEach(DNAReport.rules.indices,id:\.self){index in let rule=DNAReport.rules[index];HStack{Text(rule.1);Spacer();Text(String(format:"%.0f",report?.counts[rule.0] ?? 0)).font(.headline.monospacedDigit())}.padding(12).background(.secondary.opacity(0.10),in:RoundedRectangle(cornerRadius:12))}
+            Text("Tus artistas").font(.title3.bold())
+            ForEach(Array((report?.artists ?? [:]).keys.sorted().prefix(12)),id:\.self){key in HStack{Text(key);Spacer();Text(String(format:"%.1f",report?.artists[key] ?? 0)).monospacedDigit()}}
+        }
+    }
+    private var connectionsView:some View{
+        VStack(alignment:.leading,spacing:12){
+            if let connection{
+                HStack{MobileArt(model:model,track:connection.root).frame(width:86,height:86);VStack(alignment:.leading){Text(connection.root.artistLabel).font(.title2.bold());Text("\(connection.nodes.count) conexiones").font(.caption)};Spacer()}
+                LazyVStack(spacing:8){
+                    ForEach(connection.nodes){node in
+                        Button{connectionRefresh(node.connection.track)}label:{HStack{Circle().fill(.secondary.opacity(0.4)).frame(width:9,height:9);MobileArt(model:model,track:node.connection.track).frame(width:44,height:44);Text(node.connection.label).font(.subheadline.bold());Spacer();Image(systemName:"chevron.right").font(.caption)}.padding(.leading,CGFloat(node.level-1)*14)}.buttonStyle(.plain)
+                    }
+                }
+            }else{Text("Reproduce una canción o importa música para explorar conexiones.").foregroundStyle(.secondary)}
+        }
+    }
+    private var socialView:some View{
+        VStack(alignment:.leading,spacing:14){
+            if let social=model.social{
+                HStack{Text("Tu código");Spacer();Text(social.code).font(.headline.monospaced());Button{UIPasteboard.general.string=social.code}label:{Image(systemName:"doc.on.doc")}}
+                HStack{TextField("Código de amigo",text:$prompt).textFieldStyle(.roundedBorder);Button("Agregar"){Task{await run{try await model.addFriend(prompt);prompt=""}}}}
+                ForEach(social.friends){person in Button{selectedPeer=person}label:{HStack{Image(systemName:"person.crop.circle.fill").font(.largeTitle);Text(person.name).font(.headline);Spacer();Image(systemName:"message")}}.buttonStyle(.plain)}
+                if social.friends.isEmpty{Text("Agrega a alguien con su código.").foregroundStyle(.secondary)}
+            }else{Text("Inicia sesión y conéctate para acceder a Amigos.").foregroundStyle(.secondary)}
+            Button("Actualizar"){Task{await refresh()}}.buttonStyle(.bordered)
+        }
+    }
+    private var storeView:some View{
+        VStack(alignment:.leading,spacing:12){
+            Picker("Servicio",selection:$useSpotify){Text("Deezer").tag(false);Text("Spotify").tag(true)}.pickerStyle(.segmented)
+            Picker("Tipo",selection:$storeKind){ForEach(StoreKind.allCases){k in Text(k.label).tag(k)}}.pickerStyle(.segmented)
+            HStack{TextField("Buscar en tienda",text:$prompt).textFieldStyle(.roundedBorder).onSubmit{searchStore(reset:true)};Button{searchStore(reset:true)}label:{Image(systemName:"magnifyingglass")}}
+            ForEach(storeResults){item in
+                HStack{
+                    AsyncImage(url:item.cover){image in image.resizable().scaledToFill()}placeholder:{Image(systemName:"music.note").frame(maxWidth:.infinity,maxHeight:.infinity)}.frame(width:48,height:48).clipShape(RoundedRectangle(cornerRadius:8))
+                    VStack(alignment:.leading){Text(item.title).font(.headline).lineLimit(1);Text(item.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)}
+                    Spacer()
+                    if let track=item.match(in:model.catalog),model.playable(track){Button{model.play(track,in:[track])}label:{Image(systemName:"play.circle.fill")}}
+                }
+            }
+            if hasMore{Button("Mostrar más"){searchStore(reset:false)}.disabled(busy)}
+        }
+    }
+    private func run(_ task:()async throws->Void)async{busy=true;error=nil;defer{busy=false};do{try await task()}catch{self.error=error.localizedDescription}}
+    private func refresh()async{
+        await run{
+            switch experience{
+            case .flow:rows=await model.flow()
+            case .moments:rows=MomentSelection(catalog:model.visible,daily:model.listening.rows,hourly:model.moments.rows).tracks.filter{model.playable($0)}
+            case .connections,.universe:if let root=model.player.track ?? model.visible.first{connection=await model.connections(root,universe:experience == .universe)}
+            case .friends:try await model.refreshSocial()
+            case .data:if let root=model.player.track{data=try await model.noiseData(root)}
+            default:break
+            }
+        }
+    }
+    private func connectionRefresh(_ track:Track){Task{await run{connection=await model.connections(track,universe:experience == .universe)}}}
+    private func submitDJ(){let text=prompt.trimmingCharacters(in:.whitespacesAndNewlines);guard !text.isEmpty,!busy else{return};prompt="";Task{await run{let result=try await model.dj(text,previous:intent,seen:seen);intent=result.0;reply=result.0.response;rows=result.1;seen.formUnion(rows.map(\.id))}}}
+    private func searchStore(reset:Bool){guard !prompt.isEmpty,!busy else{return};Task{await run{let result=try await model.searchStore(prompt,kind:storeKind,useSpotify:useSpotify,index:reset ? 0:nextIndex);if reset{storeResults=[];nextIndex=0};storeResults += result.items;nextIndex += result.advance;hasMore=result.hasNext}}}
+}
+
+@MainActor
+struct MobileChat:View{
+    @ObservedObject var model:MobileModel
+    let peer:SocialPerson
+    @State private var messages:[ChatMessage]=[]
+    @State private var text=""
+    @State private var blend:BlendState?
+    @State private var error:String?
+    @State private var sending=false
+    @Environment(\.dismiss) private var dismiss
+    var body:some View{
+        VStack(spacing:8){
+            if let blend,blend.status != .new{
+                VStack(alignment:.leading,spacing:8){
+                    Label("Nøise Blend",systemImage:"circle.hexagongrid.fill").font(.headline)
+                    switch blend.status{
+                    case .invited:HStack{Button("Aceptar"){updateBlend(.accept)};Button("Rechazar"){updateBlend(.reject)}}
+                    case .waiting:HStack{Text("Invitación pendiente");Button("Cancelar"){updateBlend(.cancel)}}
+                    case .ready:Button("Guardar Blend"){model.edit(.init(.createBlend,target:blend.id ?? UUID().uuidString.lowercased(),text:"Blend · "+peer.name,trackIDs:blend.tracks))}
+                    default:Text(blend.status.rawValue).font(.caption)
+                    }
+                }.padding().frame(maxWidth:.infinity,alignment:.leading).background(.secondary.opacity(0.12),in:RoundedRectangle(cornerRadius:14))
+            }
+            ScrollViewReader{proxy in
+                ScrollView{
+                    LazyVStack(spacing:10){
+                        ForEach(messages,id:\.key){message in
+                            HStack{if message.from==model.member?.id{Spacer(minLength:40)};Text(message.text.isEmpty ? message.ref:message.text).padding(12).background(.secondary.opacity(message.from==model.member?.id ? 0.25:0.12),in:RoundedRectangle(cornerRadius:16));if message.from != model.member?.id{Spacer(minLength:40)}}.id(message.key)
+                        }
+                    }.padding(.vertical,10)
+                }.onChange(of:messages.last?.key){_,key in if let key{withAnimation(.easeOut(duration:0.2)){proxy.scrollTo(key,anchor:.bottom)}}}
+            }
+            if let error{Text(error).font(.caption).foregroundStyle(.red)}
+            HStack{TextField("Mensaje",text:$text,axis:.vertical).textFieldStyle(.roundedBorder);Button(action:send){Image(systemName:"paperplane.fill")}.disabled(sending || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)}
+        }.padding().navigationTitle(peer.name).navigationBarTitleDisplayMode(.inline)
+        .toolbar{ToolbarItem(placement:.cancellationAction){Button("Cerrar"){dismiss()}};ToolbarItem(placement:.primaryAction){Menu{Button("Invitar a Blend"){updateBlend(.invite)};Button("Actualizar Blend"){updateBlend(.status)};Button("Actualizar mensajes"){Task{await refresh()}}}label:{Image(systemName:"circle.hexagongrid")}}}
+        .task{await refresh();do{blend=try await model.blend(peer.id,action:.status)}catch{};while !Task.isCancelled{try? await Task.sleep(for:.seconds(5));if !Task.isCancelled{await refresh()}}}
+    }
+    private func refresh()async{do{let new=try await model.messages(peer.id);guard !Task.isCancelled else{return};messages=ChatMessage.merge(messages,new)}catch{if !Task.isCancelled{self.error=error.localizedDescription}}}
+    private func send(){let outgoing=text;guard !outgoing.isEmpty else{return};sending=true;Task{defer{sending=false};do{let message=try await model.send(peer.id,text:outgoing);messages=ChatMessage.merge(messages,[message]);if text==outgoing{text=""};error=nil}catch{self.error=error.localizedDescription}}}
+    private func updateBlend(_ action:BlendAction){Task{do{let result=try await model.blend(peer.id,action:action,invitation:blend?.invitationID);withAnimation(.spring(response:0.45,dampingFraction:0.75)){blend=result}}catch{self.error=error.localizedDescription}}}
+}
+
+@MainActor
+struct MobileMixEditor:View{
+    @ObservedObject var model:MobileModel
+    let playlist:Playlist
+    @State private var selected=0
+    @State private var plan=MixPlan()
+    @State private var message=""
+    private var tracks:[Track]{model.rows(playlist.trackIDs)}
+    var body:some View{
+        if tracks.count>=2{
+            DisclosureGroup("Modo mezclas"){
+                VStack(alignment:.leading,spacing:12){
+                    Toggle("Mezclas de playlist",isOn:Binding(get:{playlist.mix.enabled},set:{model.edit(.init(.mixEnabled,target:playlist.id,flag:$0))}))
+                    Picker("Transición",selection:$selected){ForEach(0..<(tracks.count-1),id:\.self){i in Text(tracks[i].title+" → "+tracks[i+1].title).tag(i)}}
+                    HStack{Text("Duración");Slider(value:$plan.duration,in:1...25,step:1);Text("\(Int(plan.duration)) s")}
+                    if tracks.indices.contains(selected+1){
+                        let a=tracks[selected],b=tracks[selected+1]
+                        let window=plan.window(outDuration:a.duration,inDuration:b.duration)
+                        Text("Salida: "+a.title).font(.caption.bold())
+                        Slider(value:Binding(get:{window.outStart},set:{plan.outOffset=a.duration-plan.duration*plan.outRate-$0}),in:0...max(1,a.duration-plan.duration*plan.outRate),step:0.5)
+                        Text(String(format:"%.1f s",window.outStart)).font(.caption.monospacedDigit())
+                        Text("Entrada: "+b.title).font(.caption.bold())
+                        Slider(value:$plan.inOffset,in:0...max(1,b.duration-plan.duration),step:0.5)
+                        Button("Guardar transición"){save(a,b)}.buttonStyle(.borderedProminent)
+                    }
+                    if !message.isEmpty{Text(message).font(.caption).foregroundStyle(.secondary)}
+                }.padding(.vertical,10)
+            }.padding(14).background(.secondary.opacity(0.10),in:RoundedRectangle(cornerRadius:14)).onAppear(perform:load).onChange(of:selected){_,_ in load()}
+        }
+    }
+    private func load(){if tracks.indices.contains(selected+1){plan=playlist.mix.plan(tracks[selected].id,tracks[selected+1].id)};message=""}
+    private func save(_ a:Track,_ b:Track){
+        if selected>0{let prior=tracks[selected-1],previous=playlist.mix.plan(prior.id,a.id);guard plan.canFollow(previous:previous,previousDuration:prior.duration,currentDuration:a.duration,nextDuration:b.duration)else{message="La transición se cruza con la anterior.";return}}
+        if tracks.indices.contains(selected+2){let c=tracks[selected+2],next=playlist.mix.plan(b.id,c.id);guard next.canFollow(previous:plan,previousDuration:a.duration,currentDuration:b.duration,nextDuration:c.duration)else{message="La transición se cruza con la siguiente.";return}}
+        model.edit(.init(.mixPair,target:playlist.id,text:PlaylistMix.key(a.id,b.id),mixPlan:plan));message="Transición guardada"
+    }
+}
+@MainActor
+struct MobileAISettings:View{
+    @ObservedObject var model:MobileModel
+    @State private var key=""
+    @State private var status=""
+    var body:some View{
+        Form{
+            Picker("Proveedor",selection:$model.djPrefs.provider){ForEach(DJProvider.allCases){Text($0.label).tag($0)}}
+            Toggle("Usar IA para DJ",isOn:$model.djPrefs.useDJ)
+            SecureField("Clave API",text:$key)
+            Button("Guardar en llavero"){Task{do{try await model.saveAI(key);key="";status="Credencial guardada"}catch{status=error.localizedDescription}}}.disabled(key.isEmpty)
+            Text(status).font(.caption)
+        }.navigationTitle("Inteligencia artificial").onChange(of:model.djPrefs){_,_ in model.saveDJPrefs()}
+    }
+}
+@MainActor
+final class MobileSpotifyAuth:NSObject,ObservableObject,ASWebAuthenticationPresentationContextProviding{
+    private var session:ASWebAuthenticationSession?
+    func presentationAnchor(for session:ASWebAuthenticationSession)->ASPresentationAnchor{
+        UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.flatMap(\.windows).first(where:{$0.isKeyWindow}) ?? ASPresentationAnchor()
+    }
+    func connect(_ login:SpotifyLogin,completion:@escaping (Result<URL,Error>)->Void){
+        let auth=ASWebAuthenticationSession(url:login.url,callbackURLScheme:SpotifyLogin.scheme){url,error in
+            Task{@MainActor in if let url{completion(.success(url))}else{completion(.failure(error ?? NoiseError.invalidResponse))}}
+        };auth.presentationContextProvider=self;session=auth
+        if !auth.start(){completion(.failure(NoiseError.invalidResponse))}
+    }
+}
+@MainActor
+struct MobileSpotifySettings:View{
+    @ObservedObject var model:MobileModel
+    @StateObject private var auth=MobileSpotifyAuth()
+    @State private var status=""
+    var body:some View{
+        Form{
+            TextField("Spotify Client ID",text:$model.spotifyClient).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Text("Callback: "+SpotifyLogin.callback).font(.caption).textSelection(.enabled)
+            Button("Conectar Spotify"){do{let login=try model.spotifyLogin();auth.connect(login){result in Task{do{try await model.connectSpotify(login,callback:result.get());status="Spotify conectado"}catch{status=error.localizedDescription}}}}catch{status=error.localizedDescription}}
+            Text(status).font(.caption)
+        }.navigationTitle("Spotify")
+    }
+}
+@MainActor
+struct MobileEQSettings:View{
+    @ObservedObject var model:MobileModel
+    var body:some View{
+        Form{
+            Toggle("Activar Nøise EQ",isOn:$model.audioPrefs.equalizer.enabled)
+            Menu("Preajustes"){ForEach(EqualizerState.presets.keys.sorted(),id:\.self){preset in Button(preset){model.audioPrefs.equalizer.preset(preset)}}}
+            ForEach(model.audioPrefs.equalizer.bands.indices,id:\.self){index in
+                VStack(alignment:.leading){HStack{Text("\(Int(model.audioPrefs.equalizer.bands[index].frequency)) Hz");Spacer();Text(String(format:"%+.1f dB",model.audioPrefs.equalizer.bands[index].gain)).monospacedDigit()};Slider(value:$model.audioPrefs.equalizer.bands[index].gain,in:-12...12,step:0.5)}
+            }
+            HStack{Text("Ganancia");Slider(value:$model.audioPrefs.equalizer.master,in:-12...6,step:0.5)}
+        }.navigationTitle("Nøise EQ")
+    }
+}
+@MainActor
+struct MobileAnimatedArt:View{
+    @ObservedObject var model:MobileModel
+    var track:Track?
+    @State private var video:URL?
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body:some View{
+        MobileArt(model:model,track:track)
+            .overlay{if model.motionEnabled,!reduce,let video{MobileVideoCover(url:video).clipShape(RoundedRectangle(cornerRadius:9))}}
+            .task(id:[track?.id ?? "",model.member?.id ?? "",String(model.motionEnabled),String(reduce)].joined(separator:"|")){
+                video=nil
+                if let track,model.motionEnabled,!reduce{let url=await model.motionURL(track);if !Task.isCancelled{withAnimation(.easeInOut(duration:0.3)){video=url}}}
+            }
+    }
+}
+struct MobileVideoCover:UIViewRepresentable{
+    let url:URL
+    final class Cover:UIView{
+        override class var layerClass:AnyClass{AVPlayerLayer.self}
+        var videoLayer:AVPlayerLayer{layer as! AVPlayerLayer}
+        var looper:AVPlayerLooper?
+        var url:URL?
+        func show(_ file:URL){
+            guard url != file else{return};url=file
+            let player=AVQueuePlayer();player.isMuted=true
+            looper=AVPlayerLooper(player:player,templateItem:AVPlayerItem(url:file))
+            videoLayer.player=player;videoLayer.videoGravity = .resizeAspectFill;player.play()
+        }
+    }
+    func makeUIView(context:Context)->Cover{let view=Cover();view.show(url);return view}
+    func updateUIView(_ uiView:Cover,context:Context){uiView.show(url)}
+    static func dismantleUIView(_ uiView:Cover,coordinator:()){uiView.videoLayer.player?.pause();uiView.videoLayer.player=nil;uiView.looper=nil}
+}
+@MainActor
+struct MobileCarView:View{
+    @ObservedObject var model:MobileModel
+    @ObservedObject var player:MobilePlayer
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body:some View{
+        GeometryReader{g in
+            VStack(spacing:10){
+                HStack{Button{dismiss()}label:{Image(systemName:"xmark.circle.fill").font(.title)};Spacer();TimelineView(.periodic(from:Date(),by:30)){time in Text(time.date.formatted(.dateTime.hour().minute())).font(.title2.monospacedDigit().bold())};Spacer();Image(systemName:"car.fill")}
+                let layout:AnyLayout=g.size.width>g.size.height ? AnyLayout(HStackLayout(spacing:24)):AnyLayout(VStackLayout(spacing:16))
+                layout{
+                    VStack(spacing:12){
+                        MobileAnimatedArt(model:model,track:player.track).frame(maxWidth:min(275,g.size.width*0.65),maxHeight:g.size.height*0.52)
+                        Text(player.track?.title ?? "Nøise").font(.title2.bold()).lineLimit(1)
+                        Text(player.track?.artistLabel ?? "").foregroundStyle(.secondary).lineLimit(1)
+                        HStack(spacing:32){Button{player.previous()}label:{Image(systemName:"backward.end.fill")};Button{player.toggle()}label:{Image(systemName:player.playing ? "pause.circle.fill":"play.circle.fill").font(.system(size:53))};Button{player.next()}label:{Image(systemName:"forward.end.fill")}}.font(.title2)
+                    }.frame(maxWidth:.infinity)
+                    VStack{MobileLyrics(model:model,player:player);if model.wavesEnabled && !reduce{LyricRibbons(active:player.playing,color:.white,amplitude:{player.visualAmplitude}).frame(height:55)}}.frame(maxWidth:.infinity,maxHeight:.infinity)
+                }
+            }.padding(18)
+        }.background(.black).foregroundStyle(.white).preferredColorScheme(.dark)
+            .onAppear{player.useVisualMeter(model.wavesEnabled && !reduce)}.onDisappear{player.useVisualMeter(false)}
+    }
+}

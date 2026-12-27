@@ -303,7 +303,10 @@ public struct DiscoveryGraph:Sendable{
         }
         for id in Set(tracks.keys).union(fav).union(rank.keys){
             guard let p=rows[id]else{continue}
-            let w=log1p(tracks[id] ?? 0)+(fav.contains(id) ? 2.2:0)+(rank[id].map{1/(1+Double($0)/15)} ?? 0)
+            let listeningWeight = log1p(tracks[id] ?? 0)
+            let favoriteWeight: Double = fav.contains(id) ? 2.2 : 0
+            let recentWeight: Double = rank[id].map { index in 1.0 / (1.0 + Double(index) / 15.0) } ?? 0
+            let w = listeningWeight + favoriteWeight + recentWeight
             for a in p.names{artists[a,default:0]+=w/Double(max(1,p.names.count))}
             let tags=profile(p);for g in tags{genres[g,default:0]+=w/Double(max(1,tags.count))}
         }
