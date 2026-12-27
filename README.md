@@ -1,4 +1,4 @@
-# NøiseCore · 0.78.0
+# NøiseCore · 0.78.1
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,11 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.78.1 · Empaquetado macOS
+- Comprueba Homebrew y las dependencias nativas antes de compilar; reconoce /opt/homebrew/bin/brew aunque no esté en el PATH. Instala LAME y TDLib cuando falten.
+- Genera el paquete en un directorio temporal y solo publica la aplicación una vez verificados el icono, el ejecutable, las bibliotecas y la firma. Una compilación fallida no sobrescribe la anterior.
+- Muestra progreso al descargar ONNX Runtime.
 
 ## 0.78.0 · Aislamiento de la interfaz macOS
 
@@ -49,7 +54,7 @@ terminada. La referencia auditada corresponde a Nøise **4.2.12**.
 ## Tu MacBook Air M2
 
 Requisitos: macOS 14 o posterior y Xcode/Command Line Tools con Swift 5.9+.
-No se necesita Node ni Docker. Para Telegram y Nøise K completos utiliza el paquete macOS: TDLib y ONNX Runtime se incorporan durante el empaquetado.
+No se necesita Node ni Docker. Para Telegram y Nøise K completos utiliza el paquete macOS: TDLib y ONNX Runtime se incorporan durante el empaquetado. Instala [Homebrew](https://brew.sh) antes de ejecutar el script; el script instalará LAME y TDLib cuando falten.
 
 ```bash
 git clone https://github.com/CrissMzs/NoiseCore.git

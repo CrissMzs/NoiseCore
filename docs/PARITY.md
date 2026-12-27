@@ -203,3 +203,7 @@ Bloqueo de sesión Telegram que no coincida con la identidad previamente vincula
 - Implementado: host de hojas desacoplado de los cambios globales, observación selectiva de vistas frecuentes, lectura y reducción de portadas fuera del actor principal, comprobación de login items asíncrona.
 - Mezclas: consulta de pares indexada, contexto de dos pistas y vecinos, ajuste de marcas sin normalizar JSON, envolvente de ondas acotada reutilizable sin E/S al arrastrar, motor de preview aislado por generación y persistencia ordenada con confirmación local.
 - Pendiente de validación en MacBook Air M2: tiempos de apertura/cierre, edición y guardado con playlists grandes y descargas activas; comprobar también CPU, memoria y reproducción real mediante Instruments. Sin modificaciones de UI iOS ni del contrato PWA.
+
+### 0.78.1 · macOS · Empaquetado
+- El registro de una compilación real en el Mac de Criss confirma que Swift terminó en 112.91 s; el fallo fue posterior, por ausencia de Homebrew en el PATH.
+- Preflight de Homebrew y dependencias ARM64, empaquetado aislado hasta verificar firma y recursos, progreso de descarga de ONNX Runtime. Pendiente confirmar un empaquetado completo en macOS con Homebrew instalado.

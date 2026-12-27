@@ -9,7 +9,7 @@ if [[ ! -f "$root/$name/include/onnxruntime_c_api.h" ]]; then
   trap 'rm -rf "$work"' EXIT
   digest=b4d513ab2b26f088c66891dbbc1408166708773d7cc4163de7bdca0e9bbb7856
   echo "Expected SHA256 $digest" >&2
-  curl --fail --retry 3 -sSL "https://github.com/microsoft/onnxruntime/releases/download/v$version/$name.tgz" -o "$work/ort.tgz"
+  curl --fail --retry 3 --show-error --location --progress-bar "https://github.com/microsoft/onnxruntime/releases/download/v$version/$name.tgz" -o "$work/ort.tgz"
   echo "$digest  $work/ort.tgz" | shasum -a 256 -c - >&2
   tar -xzf "$work/ort.tgz" -C "$root"
 fi
