@@ -16,12 +16,27 @@ final class MobilePlayer: ObservableObject {
     @Published private(set) var loading = false
     @Published var error: String?
     private var engine = AVPlayer()
-    var audioPreferences=NativeAudioPreferences(){didSet{effects?.configure(audioPreferences,visual:visualActive);incomingEffects?.configure(audioPreferences,visual:visualActive)}}
+    private let pcm=LocalPCMTransport()
+    private var usingPCM=false
+    private var pcmSegment:UUID?
+    private var preparedNext:String?
+    @Published private(set) var blendProgress=0.0
+    @Published var shuffle=false{didSet{refreshMix()}}
+    enum RepeatMode:String,CaseIterable{case off,all,one}
+    @Published var repeatMode=RepeatMode.off{didSet{refreshMix()}}
+    var vocals:((URL)->(URL,Double)?)?{didSet{pcm.vocals=vocals}}
+    private var recovery:Task<Void,Never>?
+    private var retries=0
+    private var lastAdvance=Date.distantPast
+    private var advancePosition=0.0
+    private var streamOpened=Date.distantPast
+
+    var audioPreferences=NativeAudioPreferences(){didSet{effects?.configure(audioPreferences,visual:visualActive);incomingEffects?.configure(audioPreferences,visual:visualActive);pcm.applyEQ(audioPreferences.equalizer);pcm.setNormalization(audioPreferences.normalization);refreshMix()}}
     private var effects:StreamAudioEffects?
     private var incomingEffects:StreamAudioEffects?
     private var visualActive=false
-    var visualAmplitude:Double{playing ? effects?.amplitude ?? 0:0}
-    func useVisualMeter(_ active:Bool){visualActive=active;effects?.configure(audioPreferences,visual:active);incomingEffects?.configure(audioPreferences,visual:active)}
+    var visualAmplitude:Double{playing ? (usingPCM ? pcm.visualAmplitude:effects?.amplitude ?? 0):0}
+    func useVisualMeter(_ active:Bool){visualActive=active;pcm.setVisualMeter(active);effects?.configure(audioPreferences,visual:active);incomingEffects?.configure(audioPreferences,visual:active)}
     private func installEffects(_ item:AVPlayerItem,incoming:Bool=false){
         guard let effect=StreamAudioEffects()else{return}
         effect.configure(audioPreferences,visual:visualActive)
@@ -35,10 +50,10 @@ final class MobilePlayer: ObservableObject {
 
     private var localPlayback=false
     private(set) var entry=UUID()
-    var sample:((Track,UUID,Double,Double,Bool)->Void)?
+    var sample:((Track,UUID,Double,Double,Double,Bool)->Void)?
     var boundary:((ListenBoundary)->Void)?
     var fillQueue:((Track)->[Track])?
-    var crossfade:Double=0
+    var crossfade:Double=0{didSet{refreshMix()}}
     var mixForPair:((Track,Track)->MixPlan?)?
     private var overlap:AVPlayer?
     private var overlapStart:Double=0
@@ -64,6 +79,9 @@ final class MobilePlayer: ObservableObject {
 
     init() {
         attachClock()
+        pcm.onPosition={[weak self] value,playing,loading in self?.pcmPosition(value,playing:playing,loading:loading)}
+        pcm.onEnd={[weak self] in self?.advance(automatic:true)}
+        pcm.onError={[weak self] _ in guard let self,let song=self.track,self.usingPCM else{return};self.load(song,offset:self.position,play:self.wantsPlay,preferPCM:false,continuation:true)}
         setupNotifications()
         installCommands()
     }
@@ -71,12 +89,13 @@ final class MobilePlayer: ObservableObject {
         let observed=engine
         clock = engine.addPeriodicTimeObserver(forInterval: CMTime(seconds:0.15,preferredTimescale:600),queue:.main){[weak self,weak observed] value in
             Task { @MainActor in
-                guard let self,self.engine === observed,self.track != nil,value.seconds.isFinite else{return}
+                guard let self,self.engine === observed,!self.usingPCM,self.track != nil,value.seconds.isFinite else{return}
                 self.position=max(0,value.seconds)
+                if abs(self.position-self.advancePosition)>0.45{self.advancePosition=self.position;self.lastAdvance=Date();self.retries=0}
                 self.playing=self.engine.timeControlStatus == .playing
                 if self.wantsPlay,self.engine.currentItem?.status == .readyToPlay {self.loading=self.engine.timeControlStatus == .waitingToPlayAtSpecifiedRate}
                 if self.playing,let track=self.track{
-                    self.sample?(track,self.entry,self.position,self.duration,self.localPlayback)
+                    self.sample?(track,self.entry,self.position,self.duration,1,self.localPlayback)
                     self.updateOverlap()
                 }
                 if Date().timeIntervalSince(self.lastSave)>5{self.persist()}
@@ -107,37 +126,57 @@ final class MobilePlayer: ObservableObject {
         guard let i=rows.firstIndex(where:{$0.id==id})else{return}
         queue=rows;index=i;load(rows[i],offset:0,play:true)
     }
+    var transport:DeviceTransport{.init(track:track?.id,entry:track == nil ? nil:entry.uuidString.lowercased(),position:position,duration:duration,playing:playing && !loading)}
+    var wantsPlayback:Bool{wantsPlay}
+    var sharedReady:Bool{engine.currentItem?.status == .readyToPlay && !loading}
+    func prepareShared(_ song:Track,at position:Double){
+        queue=[song];index=0;load(song,offset:position,play:false,preferPCM:false,preparePaused:true)
+    }
+    func selectShared(_ song:Track,at position:Double,play:Bool){queue=[song];index=0;load(song,offset:position,play:play,preferPCM:false,preparePaused:!play)}
+    func insertNext(_ song:Track){guard !pcm.hasCommittedNext else{return};let at=min(queue.count,index+1);queue.insert(song,at:at);preparedNext=nil;refreshMix();persist()}
     func restore(_ snapshot:PlaybackSnapshot,rows:[Track]){
         let lookup=Dictionary(rows.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
         let restored=snapshot.trackIDs.compactMap{lookup[$0]}
         guard snapshot.trackIDs.indices.contains(snapshot.index),let selected=lookup[snapshot.trackIDs[snapshot.index]],let i=restored.firstIndex(where:{$0.id==selected.id})else{return}
-        queue=restored;index=i;load(selected,offset:snapshot.position,play:false)
+        queue=restored;index=i;shuffle=snapshot.shuffle;repeatMode=RepeatMode(rawValue:snapshot.repeatMode) ?? .off;load(selected,offset:snapshot.position,play:false)
     }
-    private func load(_ song:Track,offset:Double,play:Bool){
-        boundary?(.switchTrack);entry=UUID();cancelOverlap()
+    private func load(_ song:Track,offset:Double,play:Bool,preferPCM:Bool=true,continuation:Bool=false,recovering:Bool=false,preparePaused:Bool=false){
+        boundary?(continuation ? .seek:.switchTrack);if !continuation{entry=UUID()};cancelOverlap()
+        if !recovering{retries=0};lastAdvance=Date();advancePosition=offset
+        recovery?.cancel();recovery=nil
         flight?.cancel();epoch=UUID();let token=epoch
         clearItem()
         track=song;position=max(0,offset);duration=song.duration;wantsPlay=play;playing=false;error=nil
-        loading=play;didChange?(song);persist();publish()
+        loading=play || preparePaused;didChange?(song);persist();publish()
         // Restoring a nonlocal track must not sign or contact the server until Play.
-        if !play,localURL?(song)==nil{return}
-        if let file=localURL?(song){install(file,offset:offset,token:token);return}
+        if !play && !preparePaused{return}
+        if let file=localURL?(song){
+            if preferPCM && play{
+                usingPCM=true;localPlayback=true
+                flight=Task{[weak self] in
+                    guard let self else{return}
+                    do{try self.activate();try await self.pcm.start(url:file,index:self.index,offset:offset,play:self.wantsPlay);guard self.epoch==token else{return};self.pcm.setPlaying(self.wantsPlay);self.refreshMix()}
+                    catch{guard self.epoch==token,!Task.isCancelled else{return};self.pcm.stop();self.usingPCM=false;self.install(file,offset:offset,token:token)}
+                }
+            }else{install(file,offset:offset,token:token)}
+            return
+        }
         flight=Task(priority:.userInitiated){[weak self] in
             guard let self,let resolve=self.remoteURL else{return}
             do{
                 let url=try await resolve(song)
                 guard self.epoch==token,!Task.isCancelled else{return}
-                self.install(self.localURL?(song) ?? url,offset:offset,token:token)
+                if self.localURL?(song) != nil{self.load(song,offset:offset,play:self.wantsPlay,continuation:true);return};self.install(url,offset:offset,token:token)
             }catch{
                 guard self.epoch==token,!Task.isCancelled else{return}
                 if let file=self.localURL?(song){self.install(file,offset:offset,token:token);return}
-                self.loading=false;self.wantsPlay=false;self.error=error.localizedDescription;self.publish()
+                if self.recover(force:true){return};self.loading=false;self.wantsPlay=false;self.error=error.localizedDescription;self.publish()
             }
         }
     }
     private func install(_ url:URL,offset:Double,token:UUID){
         guard token==epoch else{return}
-        localPlayback=url.isFileURL
+        localPlayback=url.isFileURL;streamOpened=Date()
         let item=AVPlayerItem(url:url)
         engine.replaceCurrentItem(with:item);installEffects(item)
         status=item.observe(\.status,options:[.initial,.new]){[weak self,weak item] _,_ in
@@ -148,13 +187,13 @@ final class MobilePlayer: ObservableObject {
                     if item.duration.seconds.isFinite,item.duration.seconds>0{self.duration=item.duration.seconds}
                     self.loading=false;self.publish()
                 case .failed:
-                    self.error=item.error?.localizedDescription ?? "No se pudo reproducir.";self.wantsPlay=false;self.loading=false;self.playing=false;self.publish()
+                    if self.recover(force:true){return};self.error=item.error?.localizedDescription ?? "No se pudo reproducir.";self.wantsPlay=false;self.loading=false;self.playing=false;self.publish()
                 default:break
                 }
             }
         }
         ended=NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:item,queue:.main){[weak self] _ in
-            Task{@MainActor in guard let self,self.epoch==token else{return};self.boundary?(.ended);self.next()}
+            Task{@MainActor in guard let self,self.epoch==token else{return};self.advance(automatic:true)}
         }
         if offset>0{
             engine.seek(to:CMTime(seconds:offset,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero){[weak self] _ in
@@ -163,23 +202,31 @@ final class MobilePlayer: ObservableObject {
         }else if wantsPlay{begin()}
     }
     private func begin(){
-        do{try activate();engine.play();playing=true;publish()}
+        do{try activate();engine.play();playing=true;watch();publish()}
         catch{self.error=error.localizedDescription;wantsPlay=false;loading=false;playing=false}
     }
     func toggle(){if wantsPlay{pause()}else{resume()}}
     func resume(){
         guard let track else{return}
+        if usingPCM{wantsPlay=true;do{try activate();pcm.setPlaying(true)}catch{self.error=error.localizedDescription};return}
+        if !localPlayback,localURL?(track) != nil || (!localPlayback && Date().timeIntervalSince(streamOpened)>300){load(track,offset:position,play:true,continuation:true);return}
         if engine.currentItem==nil || engine.currentItem?.status == .failed {load(track,offset:position,play:true);return}
-        wantsPlay=true;begin();persist()
+        wantsPlay=true;lastAdvance=Date();advancePosition=position;retries=0;begin();persist()
     }
-    func pause(){boundary?(.pause);cancelOverlap();wantsPlay=false;engine.pause();playing=false;loading=false;persist();publish()}
+    func pause(){boundary?(.pause);cancelOverlap();recovery?.cancel();recovery=nil;wantsPlay=false;pcm.setPlaying(false);engine.pause();playing=false;loading=false;persist();publish()}
     func seek(_ time:Double){
         guard time.isFinite,track != nil else{return}
-        boundary?(.seek);cancelOverlap();position=min(max(0,time),max(0,duration))
+        boundary?(.seek);cancelOverlap();position=min(max(0,time),max(0,duration));lastAdvance=Date();advancePosition=position
+        if usingPCM,let track{load(track,offset:position,play:wantsPlay,continuation:true);return}
         engine.seek(to:CMTime(seconds:position,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
         persist();publish()
     }
-    func next(){
+    func next(){advance(automatic:false)}
+    private func advance(automatic:Bool){
+        if automatic{boundary?(.ended)}
+        if automatic,repeatMode == .one,let track{load(track,offset:0,play:true);return}
+        if shuffle,let i=queue.indices.filter({$0 != index && (canPlay?(queue[$0]) ?? true)}).randomElement(){index=i;load(queue[i],offset:0,play:true);return}
+        if repeatMode == .all,!queue.indices.dropFirst(index+1).contains(where:{canPlay?(queue[$0]) ?? true}),let i=queue.indices.first(where:{canPlay?(queue[$0]) ?? true}){index=i;load(queue[i],offset:0,play:true);return}
         if !queue.indices.dropFirst(index+1).contains(where:{canPlay?(queue[$0]) ?? true}),let track,let more=fillQueue?(track),!more.isEmpty{queue += more}
         guard let i=queue.indices.dropFirst(index+1).first(where:{canPlay?(queue[$0]) ?? true})else{pause();return}
         index=i;load(queue[i],offset:0,play:true)
@@ -198,11 +245,58 @@ final class MobilePlayer: ObservableObject {
         wantsPlay=false;playing=false;loading=false;track=nil;queue=[];position=0;duration=0;error=nil
         didChange?(nil);MPNowPlayingInfoCenter.default().nowPlayingInfo=nil
     }
+    private func pcmPosition(_ value:PCMClockSpan.Position,playing:Bool,loading:Bool){
+        guard usingPCM,queue.indices.contains(value.index)else{return}
+        let changed=pcmSegment != value.segment
+        if changed{
+            if pcmSegment != nil{boundary?(.switchTrack);entry=UUID()}
+            pcmSegment=value.segment;index=value.index;track=queue[index];didChange?(track);preparedNext=nil
+        }
+        self.position=value.seconds;self.duration=value.duration;self.playing=playing;self.loading=loading && wantsPlay;blendProgress=value.coverProgress
+        if playing,let track{sample?(track,entry,position,duration,value.rate,true)}
+        publish();if changed || Date().timeIntervalSince(lastSave)>5{persist()}
+        if changed{refreshMix()}
+    }
+    func refreshMix(){
+        guard usingPCM,pcm.active,!pcm.hasCommittedNext,queue.indices.contains(index)else{return}
+        let next:Int?
+        if repeatMode == .one{next=index}else if shuffle{next=nil}else{next=queue.indices.dropFirst(index+1).first(where:{canPlay?(queue[$0]) ?? true}) ?? (repeatMode == .all ? queue.indices.first:nil)}
+        guard let next,let url=localURL?(queue[next])else{pcm.setNext(url:nil,index:nil,plan:nil);preparedNext=nil;return}
+        var plan=next==index ? nil:mixForPair?(queue[index],queue[next])
+        if plan==nil,crossfade>0,next != index{var p=MixPlan();p.duration=crossfade;plan=p}
+        guard audioPreferences.gapless || plan != nil else{pcm.setNext(url:nil,index:nil,plan:nil);preparedNext=nil;return}
+        let key=queue[next].id+"|"+String(next)+"|"+String(describing:plan)
+        guard preparedNext != key else{return};preparedNext=key
+        pcm.setNext(url:url,index:next,plan:plan)
+    }
+    func cycleRepeat(){let all=RepeatMode.allCases;repeatMode=all[((all.firstIndex(of:repeatMode) ?? 0)+1)%all.count]}
+    func removeUpcoming(_ index:Int){guard index>self.index,queue.indices.contains(index),!pcm.hasCommittedNext else{return};queue.remove(at:index);preparedNext=nil;refreshMix();persist()}
+    @discardableResult private func recover(force:Bool=false)->Bool{
+        guard wantsPlay,!usingPCM,let song=track,retries<2,force || Date().timeIntervalSince(lastAdvance)>10 else{return false}
+        retries+=1;let token=epoch,at=position
+        recovery?.cancel();recovery=Task{[weak self] in
+            do{try await Task.sleep(for:.milliseconds(500))}catch{return}
+            guard let self,self.epoch==token,self.wantsPlay else{return}
+            self.load(song,offset:at,play:true,continuation:true,recovering:true)
+        };return true
+    }
+    private func watch(){
+        recovery?.cancel();let token=epoch
+        recovery=Task{[weak self] in
+            while !Task.isCancelled{
+                do{try await Task.sleep(for:.seconds(2))}catch{return}
+                guard let self,self.epoch==token,self.wantsPlay,!self.usingPCM else{return}
+                if self.duration>0,self.position>=self.duration-0.5{return}
+                if self.recover(){return}
+                if self.retries>=2,Date().timeIntervalSince(self.lastAdvance)>15{self.pause();self.error="Pulsa reproducir para recuperar el audio.";return}
+            }
+        }
+    }
     private func cancelOverlap(){
         overlapFlight?.cancel();overlapFlight=nil;overlap?.pause();overlap=nil;overlapTarget=nil;overlapPlan=nil;incomingEffects=nil;engine.volume=1
     }
     private func updateOverlap(){
-        guard wantsPlay,duration>0,queue.indices.contains(index+1)else{return}
+        guard !shuffle,repeatMode != .one,wantsPlay,duration>0,queue.indices.contains(index+1)else{return}
         let next=queue[index+1]
         let custom=track.flatMap{mixForPair?($0,next)}
         let seconds=custom?.duration ?? crossfade
@@ -248,12 +342,13 @@ final class MobilePlayer: ObservableObject {
             track=song;index=target;duration=song.duration;position=at;localPlayback=localURL?(song) != nil;playing=true;loading=false
             if let item=engine.currentItem{
                 if item.duration.seconds.isFinite,item.duration.seconds>0{duration=item.duration.seconds}
-                ended=NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:item,queue:.main){[weak self] _ in Task{@MainActor in guard let self,self.epoch==token else{return};self.boundary?(.ended);self.next()}}
+                ended=NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:item,queue:.main){[weak self] _ in Task{@MainActor in guard let self,self.epoch==token else{return};self.advance(automatic:true)}}
             }
-            attachClock();didChange?(song);persist();publish()
+            attachClock();lastAdvance=Date();advancePosition=position;watch();didChange?(song);persist();publish()
         }
     }
     private func clearItem(){
+        recovery?.cancel();recovery=nil;pcm.stop();usingPCM=false;pcmSegment=nil;preparedNext=nil;blendProgress=0;localPlayback=false
         engine.pause();status=nil;effects=nil
         if let ended{NotificationCenter.default.removeObserver(ended);self.ended=nil}
         engine.replaceCurrentItem(with:nil)
@@ -261,7 +356,7 @@ final class MobilePlayer: ObservableObject {
     func persist(){
         guard track != nil,queue.indices.contains(index)else{return}
         lastSave=Date()
-        save?(PlaybackSnapshot(trackIDs:queue.map(\.id),index:index,position:position,shuffle:false,repeatMode:"off",volume:1))
+        save?(PlaybackSnapshot(trackIDs:queue.map(\.id),index:index,position:position,shuffle:shuffle,repeatMode:repeatMode.rawValue,volume:1))
     }
     private func publish(){
         guard let track else{return}

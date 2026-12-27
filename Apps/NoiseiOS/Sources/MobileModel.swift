@@ -13,13 +13,17 @@ final class MobileModel:ObservableObject{
     @Published private(set) var journal=LibraryJournal()
     @Published private(set) var downloaded=Set<String>()
     @Published private(set) var pendingDownloads:[Track]=[]
+    @Published private(set) var automaticDownloads=AutomaticDownloads()
+    private var automaticIDs=Set<String>()
+    @Published var annualPreview=false
+    var annualPreviewOwner:Bool{member != nil && member?.id.lowercased()==config?.ownerId}
     @Published private(set) var progress:Double?
     @Published private(set) var downloadActive:String?
     @Published private(set) var lyrics:LyricsDocument?
     @Published private(set) var lyricsLoading=false
     @Published private(set) var lyricsSaved=false
     @Published private(set) var online=true
-    @Published var offline=false{didSet{UserDefaults.standard.set(offline,forKey:"ios.offline");if !offline{refresh();pump()}}}
+    @Published var offline=false{didSet{UserDefaults.standard.set(offline,forKey:"ios.offline");if !offline{refresh();pump();startSessionLoops()}else{shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;if shareSnapshot?.room?.mode == .both{player.pause()};shareSnapshot=nil;deviceSnapshot=nil}}}
     @Published var lyricPrefs=LyricPreferences(){didSet{try? store.write(lyricPrefs,name:"lyric-preferences");loadLyrics(player.track)}}
     @Published var notice:String?
     @Published private(set) var busy=false
@@ -59,6 +63,27 @@ final class MobileModel:ObservableObject{
     private var spotify:SpotifyCatalog?
     @Published var spotifyClient=""
     @Published private(set) var social:SocialDirectory?
+    @Published private(set) var approvals:ApprovalDirectory?
+    @Published private(set) var managedUsers:[ManagedUser]=[]
+    @Published private(set) var managedNext:Int?
+    @Published private(set) var shareSnapshot:ShareSnapshot?
+    @Published private(set) var deviceSnapshot:DeviceSnapshot?
+    private var shareLoop:Task<Void,Never>?
+    private var shareBusy=false
+    private var sharedPrepared:String?
+    private var sharedStarted:String?
+    private var sharePublished:DeviceTransport?
+    private var sharePublishedAt=Date.distantPast
+    private var sharedCommands=Set<String>()
+    private var partyRounds=Set<String>()
+    private var deviceID=UUID().uuidString.lowercased()
+    private var deviceLoop:Task<Void,Never>?
+    private var deviceBusy=false
+    private var deviceCommands=Set<String>()
+    private var devicePublished:DeviceTransport?
+    private var devicePublishedAt=Date.distantPast
+    private var chatCache:[String:[ChatMessage]]=[:]
+
 
 
     init(){
@@ -78,9 +103,9 @@ final class MobileModel:ObservableObject{
         player.didChange={[weak self] track in self?.loadLyrics(track);if let self,let track{self.recent.removeAll{$0==track.id};self.recent.insert(track.id,at:0);self.recent=Array(self.recent.prefix(100));try? self.store.write(self.recent,name:"recent")}}
         player.save={[weak self] snapshot in if let self{try? self.store.write(snapshot,name:"playback")}}
         player.crossfade=crossfade
-        player.sample={[weak self] track,entry,position,duration,local in
+        player.sample={[weak self] track,entry,position,duration,rate,local in
             guard let self else{return}
-            let delta=self.tracker.sample(track:track,entry:entry,position:position,duration:duration,local:local,clock:ProcessInfo.processInfo.systemUptime)
+            let delta=self.tracker.sample(track:track,entry:entry,position:position,duration:duration,rate:rate,local:local,clock:ProcessInfo.processInfo.systemUptime)
             self.record(delta)
         }
         player.boundary={[weak self] reason in guard let self else{return};let delta=self.tracker.boundary(reason);self.record(delta);self.saveListening()}
@@ -96,7 +121,7 @@ final class MobileModel:ObservableObject{
             let connected=path.status == .satisfied
             Task{@MainActor in
                 guard let self else{return};self.online=connected
-                if connected{self.refresh();self.pump()}
+                if connected{self.refresh();self.pump();self.startSessionLoops()}
             }
         }
         monitor.start(queue:DispatchQueue(label:"noise.ios.network"))
@@ -127,8 +152,9 @@ final class MobileModel:ObservableObject{
     private func invalidate(){
         epoch=UUID();refreshTask?.cancel();refreshTask=nil;syncTask?.cancel();syncTask=nil;downloadTask?.cancel();downloadTask=nil;lyricTask?.cancel()
         images.values.forEach{$0.cancel()};images=[:];memory.removeAllObjects();player.persist();player.stop()
+        shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;shareBusy=false;deviceBusy=false;shareSnapshot=nil;deviceSnapshot=nil;sharedPrepared=nil;sharedStarted=nil;sharedCommands=[];partyRounds=[];approvals=nil;managedUsers=[];chatCache=[:]
         statsTask?.cancel();statsTask=nil;graphTask?.cancel();graph=nil;social=nil;spotify=nil;originPlaylist=nil;motionCache=nil;tracker=ListeningTracker()
-        busy=false;downloadActive=nil;progress=nil;lyrics=nil;lyricsSaved=false
+        annualPreview=false;busy=false;downloadActive=nil;progress=nil;lyrics=nil;lyricsSaved=false
     }
     private func activateGuest(){
         invalidate();member=nil;store=OfflineStore(root:root.appendingPathComponent("guest"));readDisk()
@@ -151,6 +177,8 @@ final class MobileModel:ObservableObject{
         catalog=merge(guest+stored+freshDownloads)
         journal=(try? store.read(LibraryJournal.self,name:"library")) ?? LibraryJournal()
         pendingDownloads=(try? store.read([Track].self,name:"pending-downloads")) ?? []
+        automaticDownloads=(try? store.read(AutomaticDownloads.self,name:"automatic-downloads")) ?? AutomaticDownloads()
+        automaticIDs=(try? store.read(Set<String>.self,name:"automatic-ids")) ?? []
         downloaded=store.downloadedIDs(catalog)
         lyricPrefs=(try? store.read(LyricPreferences.self,name:"lyric-preferences")) ?? LyricPreferences()
         audioPrefs=(try? store.read(NativeAudioPreferences.self,name:"audio-preferences")) ?? NativeAudioPreferences()
@@ -158,6 +186,8 @@ final class MobileModel:ObservableObject{
         moments=(try? store.read(MomentJournal.self,name:"moments")) ?? MomentJournal()
         sessions=(try? store.read(ListeningSessions.self,name:"sessions")) ?? ListeningSessions()
         recent=(try? store.read([String].self,name:"recent")) ?? []
+        deviceID=(try? store.read(String.self,name:"device-id")) ?? UUID().uuidString.lowercased();try? store.write(deviceID,name:"device-id")
+        if member != nil{startSessionLoops()}
         djPrefs=(try? store.read(DJPreferences.self,name:"dj-preferences")) ?? DJPreferences()
         spotifyClient=(try? store.read(String.self,name:"spotify-client")) ?? ""
         if let uid=member?.id,let config,!spotifyClient.isEmpty{spotify=SpotifyCatalog(scope:config.supabaseUrl+"|"+uid,client:spotifyClient)}
@@ -173,6 +203,8 @@ final class MobileModel:ObservableObject{
         config=valid;client=c;activate(user,config:valid);refresh();pump()
     }
     func signOut()async{
+        if let room=shareSnapshot?.room{_ = try? await shareRequest(room.host==member?.id ? .end:.leave,args:["p_room":.string(room.id)])}
+        if ownsDevice{_ = try? await deviceRequest("release")}
         do{try await client?.signOut();client=nil;activateGuest()}
         catch{notice=error.localizedDescription}
     }
@@ -186,7 +218,7 @@ final class MobileModel:ObservableObject{
                 let rows=try await client.catalog()
                 guard self.epoch==token,!Task.isCancelled else{return}
                 try self.store.write(rows.map{$0.withoutEphemeralCover()},name:"catalog")
-                self.catalog=self.merge(rows+self.freshDownloads);self.downloaded=self.store.downloadedIDs(self.catalog);self.rebuildGraph();self.syncStats()
+                self.catalog=self.merge(rows+self.freshDownloads);self.downloaded=self.store.downloadedIDs(self.catalog);self.rebuildGraph();self.syncStats();self.pump()
                 self.flush()
             }catch{if self.epoch==token{self.syncStatus="Biblioteca local";self.notice=error.localizedDescription}}
         }
@@ -195,7 +227,7 @@ final class MobileModel:ObservableObject{
     func edit(_ operation:LibraryOperation){
         var next=journal
         if member==nil{next.base.apply(operation)}else{next.pending.append(operation)}
-        do{try store.write(next,name:"library");journal=next;flush()}
+        do{try store.write(next,name:"library");journal=next;flush();pump()}
         catch{notice=error.localizedDescription}
     }
     private func flush(){
@@ -210,13 +242,14 @@ final class MobileModel:ObservableObject{
                     let remote=try await client.flush(pending)
                     guard self.epoch==token,!Task.isCancelled else{return}
                     var next=self.journal;next.acknowledge(Set(pending.map(\.id)),remote:remote)
-                    try self.store.write(next,name:"library");self.journal=next
+                    try self.store.write(next,name:"library");self.journal=next;self.pump()
                 }while !self.journal.pending.isEmpty
                 self.syncStatus="En línea"
             }catch{if self.epoch==token{self.syncStatus="Cambios pendientes";self.notice=error.localizedDescription}}
         }
     }
     func play(_ track:Track,in tracks:[Track],playlist:Playlist?=nil){
+        if let room=shareSnapshot?.room,room.host != member?.id{notice="El anfitrión administra la reproducción. Usa los controles de Nøise Share.";return}
         let rows=tracks.filter{playable($0)}
         guard rows.contains(where:{$0.id==track.id})else{notice="Esta canción aún no está disponible sin conexión.";return}
         originPlaylist=playlist?.id
@@ -231,12 +264,33 @@ final class MobileModel:ObservableObject{
     func enqueue(_ tracks:[Track],playlist:Playlist?=nil){
         guard member != nil else{return}
         let rows=tracks.filter{localURL($0)==nil && $0.source != nil}
+        automaticIDs.subtract(rows.map(\.id));try? store.write(automaticIDs,name:"automatic-ids")
         let next=merge(pendingDownloads+rows)
         do{try store.write(next,name:"pending-downloads");pendingDownloads=next;pump()}
         catch{notice=error.localizedDescription}
         if let playlist{Task{_ = await playlistArt(playlist)}}
     }
+    func setAutomatic(_ id:String,enabled:Bool){
+        var state=automaticDownloads;state.setRule("playlist:"+id,enabled:enabled);automaticDownloads=state;try? store.write(state,name:"automatic-downloads");reconcileAutomatic();pump()
+    }
+    private func reconcileAutomatic(){
+        guard member != nil else{return}
+        let chosen=Set(playlists.filter{automaticDownloads.rules.contains("playlist:"+$0.id)}.flatMap(\.trackIDs))
+        let wanted=automaticDownloads.wanted(catalog:catalog,favorites:Set(library.favorites),playlistTracks:chosen)
+        let wantedIDs=Set(wanted.map(\.id)).subtracting(automaticDownloads.skipped)
+        let stale=automaticIDs.subtracting(wantedIDs)
+        if let active=downloadActive,stale.contains(active){downloadTask?.cancel()}
+        var next=pendingDownloads.filter{!stale.contains($0.id)};automaticIDs.subtract(stale)
+        let existing=Set(next.map(\.id)).union(downloaded)
+        if online && !offline{
+            let added=Array(wanted.filter{wantedIDs.contains($0.id) && !existing.contains($0.id) && localURL($0)==nil}.prefix(max(0,6-next.count)))
+            next += added;automaticIDs.formUnion(added.map(\.id))
+        }
+        if next != pendingDownloads{try? store.write(next,name:"pending-downloads");pendingDownloads=next}
+        try? store.write(automaticIDs,name:"automatic-ids")
+    }
     func pump(){
+        reconcileAutomatic()
         guard !offline,online,member != nil,let client,downloadTask==nil,let track=pendingDownloads.first,let source=track.source else{return}
         let token=epoch,disk=store
         downloadActive=track.id;progress=nil
@@ -244,7 +298,7 @@ final class MobileModel:ObservableObject{
             guard let self else{return}
             var completed=false
             defer{
-                if self.epoch==token{self.downloadTask=nil;self.downloadActive=nil;self.progress=nil;if completed{self.pump()}}
+                if self.epoch==token{self.downloadTask=nil;self.downloadActive=nil;self.progress=nil;if completed || !self.pendingDownloads.contains(where:{$0.id==track.id}){self.pump()}}
             }
             do{
                 if disk.audio(track)==nil{
@@ -256,7 +310,7 @@ final class MobileModel:ObservableObject{
                 guard self.epoch==token,!Task.isCancelled else{return}
                 let manifest=self.merge([track]+self.freshDownloads),next=self.pendingDownloads.filter{$0.id != track.id}
                 try disk.write(manifest,name:"download-manifest");try disk.write(next,name:"pending-downloads")
-                self.freshDownloads=manifest;self.downloaded.insert(track.id);self.pendingDownloads=next;completed=true
+                self.freshDownloads=manifest;self.downloaded.insert(track.id);self.pendingDownloads=next;self.automaticIDs.remove(track.id);try? disk.write(self.automaticIDs,name:"automatic-ids");self.player.refreshMix();completed=true
                 Task{_ = await self.artwork(track)}
             }catch{if self.epoch==token,!Task.isCancelled{self.notice="Descarga pendiente: "+error.localizedDescription}}
         }
@@ -363,7 +417,7 @@ extension MobileModel {
         for d in deltas{listening.record(d,allowLocal:member==nil);moments.record(d,allowLocal:member==nil);sessions.record(d,allowLocal:member==nil)}
         if Date().timeIntervalSince(lastStatsSave)>15{saveListening();syncStats()}
     }
-    func saveListening(){lastStatsSave=Date();try? store.write(listening,name:"listening");try? store.write(moments,name:"moments");try? store.write(sessions,name:"sessions")}
+    func saveListening(){lastStatsSave=Date();listening.retainCurrentCycles();try? store.write(listening,name:"listening");try? store.write(moments,name:"moments");try? store.write(sessions,name:"sessions")}
     func syncStats(){
         guard !offline,online,let client,let uid=member?.id,statsTask==nil else{return}
         let token=epoch
@@ -377,7 +431,7 @@ extension MobileModel {
                 let hourly=moments.patch
                 let other=try await client.syncMoments(device:moments.device,rows:hourly,expectedUID:uid)
                 guard epoch==token,!Task.isCancelled else{return};moments.acknowledge(sent:hourly,others:other);saveListening()
-            }catch{saveListening()}
+            }catch{if epoch==token{saveListening()}}
         }
     }
     func flow() async->[Track]{
@@ -421,8 +475,15 @@ extension MobileModel {
     }
     func refreshSocial()async throws{guard let client,member != nil,!offline,online else{throw NoiseError.changedAccount};let token=epoch;let result=try await client.socialDirectory();guard token==epoch else{throw NoiseError.changedAccount};social=result}
     func addFriend(_ code:String)async throws{guard let client,member != nil,!offline,online else{throw NoiseError.changedAccount};let token=epoch;let result=try await client.addFriend(code:code);guard token==epoch else{throw NoiseError.changedAccount};social=result}
-    func messages(_ peer:String)async throws->[ChatMessage]{guard let client,let uid=member?.id,!offline,online else{throw NoiseError.changedAccount};let token=epoch;let page=try await client.chat(peer:peer,expectedUID:uid);guard epoch==token else{throw NoiseError.changedAccount};return page.messages}
-    func send(_ peer:String,text:String)async throws->ChatMessage{guard let client,let uid=member?.id,!offline,online else{throw NoiseError.changedAccount};let token=epoch;let message=try await client.sendChat(peer:peer,pending:PendingChat(text:text),expectedUID:uid);guard epoch==token else{throw NoiseError.changedAccount};return message}
+    func messages(_ peer:String)async throws->[ChatMessage]{
+        guard let uid=member?.id else{throw NoiseError.noSession}
+        let key="chat-"+OfflineStore.digest(peer),cached=chatCache[peer] ?? ((try? store.read([ChatMessage].self,name:key)) ?? [])
+        guard let client,!offline,online else{return cached}
+        let token=epoch
+        let page=try await client.chat(peer:peer,expectedUID:uid)
+        guard epoch==token else{throw NoiseError.changedAccount};let merged=ChatMessage.merge(cached,page.messages);chatCache[peer]=merged;try? store.write(merged,name:key);return merged
+    }
+    func send(_ peer:String,text:String,ref:String="")async throws->ChatMessage{guard let client,let uid=member?.id,!offline,online else{throw NoiseError.changedAccount};let token=epoch;let message=try await client.sendChat(peer:peer,pending:PendingChat(text:text,ref:ref),expectedUID:uid);guard epoch==token else{throw NoiseError.changedAccount};return message}
     func blend(_ peer:String,action:BlendAction,invitation:String?=nil)async throws->BlendState{
         guard let client,let uid=member?.id,!offline,online else{throw NoiseError.changedAccount}
         let token=epoch,model=PersonalDNA(catalog:catalog,stats:listening.rows.map(\.raw),favorites:library.favorites)
@@ -444,5 +505,148 @@ extension MobileModel {
         let token=epoch,service=SpotifyCatalog(scope:config.supabaseUrl+"|"+uid,client:login.client)
         try await service.connect(login,callback:callback);guard epoch==token else{throw NoiseError.changedAccount}
         spotify=service;try store.write(spotifyClient,name:"spotify-client")
+    }
+}
+
+extension MobileModel{
+    func loadApprovals()async throws{
+        guard let client,member != nil,!offline,online else{throw NoiseError.noSession};let token=epoch
+        let directory=try await client.approvalDirectory();guard token==epoch else{throw NoiseError.changedAccount};approvals=directory
+    }
+    func review(_ item:ApprovalItem,decision:ReviewDecision)async throws{
+        guard let client,member != nil,!offline,online else{throw NoiseError.noSession};let token=epoch
+        let directory=try await client.approvalDirectory();guard token==epoch,directory.permits(decision),directory.items.contains(where:{$0.id==item.id && $0.allows(decision)}) else{throw NoiseError.unauthorized}
+        try await client.reviewSubmission(item,decision:decision);guard token==epoch else{throw NoiseError.changedAccount};try await loadApprovals();refresh()
+    }
+    func loadUsers(next:Bool=false)async throws{
+        guard let client,member != nil,!offline,online else{throw NoiseError.noSession};let token=epoch
+        let page=next ? managedNext ?? 1:1
+        let result=try await client.managedUsers(page:page);guard token==epoch else{throw NoiseError.changedAccount};managedUsers=next ? managedUsers+result.users:result.users;managedNext=result.nextPage
+    }
+    func changeUser(_ action:ManagedUserAction)async throws{
+        guard let client,let uid=member?.id,!offline,online else{throw NoiseError.noSession};let token=epoch
+        let permissions=try await client.approvalDirectory();guard token==epoch,action.permitted(by:permissions,me:uid)else{throw NoiseError.unauthorized}
+        try await client.changeManagedUser(action);guard token==epoch else{throw NoiseError.changedAccount};try await loadUsers()
+    }
+    private func startSessionLoops(){
+        guard member != nil,online,!offline else{return}
+        let token=epoch
+        if shareLoop==nil{shareLoop=Task{[weak self] in
+            while !Task.isCancelled{
+                guard let self,self.epoch==token,!self.offline else{return}
+                if self.online{await self.tickShare()}
+                do{try await Task.sleep(for:.seconds(self.shareSnapshot?.room == nil ? 20:1))}catch{return}
+            }
+        }}
+        if deviceLoop==nil{deviceLoop=Task{[weak self] in
+            while !Task.isCancelled{
+                guard let self,self.epoch==token,!self.offline else{return}
+                if self.online,self.shareSnapshot?.room==nil{await self.tickDevice()}
+                do{try await Task.sleep(for:.seconds(5))}catch{return}
+            }
+        }}
+    }
+    @discardableResult func shareRequest(_ action:ShareAction,args:[String:JSONValue]=[:])async throws->ShareSnapshot{
+        guard let client,let uid=member?.id,!offline,online,!shareBusy else{throw NoiseError.noSession}
+        let token=epoch;shareBusy=true;defer{if epoch==token{shareBusy=false}}
+        let answer=try await client.noiseShare(.init(action,args),previous:shareSnapshot,expectedUID:uid)
+        guard epoch==token,!Task.isCancelled else{throw NoiseError.changedAccount};shareSnapshot=answer;return answer
+    }
+    private func tickShare()async{
+        guard !shareBusy,let uid=member?.id else{return}
+        do{
+            let old=shareSnapshot?.room
+            let snapshot=try await shareRequest(old == nil ? .snapshot:.heartbeat,args:old.map{["p_room":.string($0.id)]} ?? [:])
+            guard let room=snapshot.room else{if old?.mode == .both{player.pause()};sharedPrepared=nil;sharedStarted=nil;return}
+            let host=room.host==uid
+            let roomArg:[String:JSONValue]=["p_room":.string(room.id)]
+            if host,let command=room.command,sharedCommands.insert(command.id).inserted{
+                if snapshot.serverNow()-command.at<=30000{
+                    switch command.type{
+                    case "select":if let song=command.track.flatMap({rows([$0]).first}),playable(song){play(song,in:[song])}
+                    case "play":player.resume()
+                    case "pause":player.pause()
+                    case "toggle":player.toggle()
+                    case "next":player.next()
+                    case "prev":player.previous()
+                    case "seek":player.seek(command.position)
+                    default:break
+                    }
+                }
+                _ = try await shareRequest(.ack,args:["p_room":.string(room.id),"p_command":.string(command.id),"p_playing":.bool(player.error==nil)])
+            }
+            if room.mode == .both{
+                if host,room.phase != "preparing",room.phase != "scheduled",let song=player.track,!song.isLocal,room.trackID != song.id,player.wantsPlayback{
+                    let transport=player.transport;player.pause()
+                    _ = try await shareRequest(.prepare,args:["p_room":.string(room.id),"p_track":.string(song.id),"p_entry":transport.entry.map{.string($0)} ?? .null,"p_position":.number(transport.position),"p_duration":.number(transport.duration),"p_playing":.bool(true)]);return
+                }
+                if let id=room.trackID,let song=rows([id]).first,playable(song){
+                    if room.phase=="preparing",sharedPrepared != room.key{
+                        if player.track?.id != id || !player.sharedReady{player.prepareShared(song,at:room.position)}else{player.pause();player.seek(room.position)}
+                        sharedPrepared=room.key;sharedStarted=nil;return
+                    }
+                    if room.phase=="preparing",sharedPrepared==room.key,player.sharedReady{
+                        _ = try await shareRequest(.ready,args:["p_room":.string(room.id),"p_generation":.number(room.generation)]);return
+                    }
+                    if room.phase=="scheduled",sharedStarted != room.key,(snapshot.secondsToStart() ?? 0)<=0.10,player.sharedReady{
+                        sharedStarted=room.key;player.resume();_ = try await shareRequest(.started,args:["p_room":.string(room.id),"p_generation":.number(room.generation)]);return
+                    }
+                    if !host,room.phase=="paused",player.wantsPlayback{player.pause()}
+                }
+            }else if host{
+                let state=player.transport,elapsed=Date().timeIntervalSince(sharePublishedAt)
+                if !player.loading,state.changed(from:sharePublished,elapsed:elapsed){
+                    sharePublished=state;sharePublishedAt=Date()
+                    let packet=ShareRequest.transport(.publish,room:room.id,transport:state)
+                    _ = try await shareRequest(packet.action,args:packet.args)
+                }
+            }
+            if host,let party=room.party{
+                if party.closed,let winner=party.winner,partyRounds.insert(party.round).inserted,let song=rows([winner]).first,playable(song){player.insertNext(song)}
+                else if !party.closed,party.remaining(position:snapshot.position())<=0{_ = try await shareRequest(.partyClose,args:roomArg.merging(["p_entry":.string(party.round)]){$1})}
+            }
+        }catch{}
+    }
+    func deviceRequest(_ action:String,args:[String:JSONValue]=[:])async throws->DeviceSnapshot{
+        guard let client,let uid=member?.id,!offline,online,!deviceBusy else{throw NoiseError.noSession}
+        let token=epoch;deviceBusy=true;defer{if epoch==token{deviceBusy=false}}
+        let result=try await client.deviceControl(action:action,device:deviceID,args:args,expectedUID:uid)
+        guard epoch==token else{throw NoiseError.changedAccount};deviceSnapshot=result;return result
+    }
+    var ownsDevice:Bool{deviceSnapshot?.session?.device==deviceID && deviceSnapshot?.active()==true}
+    private func tickDevice()async{
+        guard !deviceBusy else{return}
+        do{
+            let snapshot=try await deviceRequest("snapshot")
+            if ownsDevice,let pending=snapshot.session?.commands.first{
+                if deviceCommands.insert(pending.id).inserted,snapshot.serverMS-pending.at<30000{
+                    switch pending.type{
+                    case "select":if let id=pending.track,let song=rows([id]).first{play(song,in:[song])}
+                    case "toggle":player.toggle()
+                    case "play":player.resume()
+                    case "pause":player.pause()
+                    case "next":player.next()
+                    case "prev":player.previous()
+                    case "seek":player.seek(pending.position)
+                    case "shuffle":player.shuffle.toggle()
+                    case "repeat":player.cycleRepeat()
+                    default:break
+                    }
+                }
+                _ = try await deviceRequest("ack",args:["p_ack":.string(pending.id)])
+            }else if ownsDevice{
+                let state=player.transport,elapsed=Date().timeIntervalSince(devicePublishedAt)
+                if state.changed(from:devicePublished,elapsed:elapsed) || elapsed>25{_ = try await deviceRequest("publish",args:["p_state":state.raw]);devicePublished=state;devicePublishedAt=Date()}
+            }else if !snapshot.active(),player.wantsPlayback{_ = try await deviceRequest("claim",args:["p_label":.string(UIDevice.current.name)])}
+        }catch{}
+    }
+    func sendDeviceCommand(_ type:String)async throws{
+        guard deviceSnapshot?.session?.device != nil,!ownsDevice else{return}
+        _ = try await deviceRequest("command",args:["p_command":.object(["type":.string(type),"position":.number(0),"track":.null])])
+    }
+    func takeDevice()async throws{
+        guard let owner=deviceSnapshot?.session?.device else{return}
+        let next=try await deviceRequest("takeover",args:["p_label":.string(UIDevice.current.name),"p_command":.object(["device":.string(owner)])])
+        if ownsDevice,let id=next.session?.transport.track,let song=rows([id]).first{player.selectShared(song,at:next.position(),play:true)}
     }
 }

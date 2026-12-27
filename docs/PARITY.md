@@ -141,3 +141,14 @@ Integración móvil de estadísticas, Flow, DJ, ADN, Moments, Connections/Univer
 ### macOS 0.74.0
 
 Actualización respecto a PWA 4.3.3: Wrapped anual con 20 páginas, ventana de publicación y prueba administrativa de 2026, conservación de ciclos locales, Capsule mensual/anual hasta 50 canciones y entrada mensual independiente de recomendaciones; reglas locales de descarga de playlists, recuperación de AVPlayer con reintentos acotados y renovación en reanudación. Falta verificar compilación, comparación visual y comportamiento en hardware.
+
+
+### iOS 0.3.0
+
+Transporte PCM local compartido, editor de mezclas con curvas y velocidad,
+formas de onda de archivos locales, cola y repetición, recuperación de
+reproducción, reglas de descarga automática, Wrapped anual y deck mensual,
+base RPC Share/Party y control multidispositivo, historial de chat local
+y administración de aprobaciones y usuarios. La sincronización social
+completa, el runtime Nøise K para iOS y la paridad visual y administrativa
+siguen pendientes. Compilación pendiente de CI; no se declara estabilidad.

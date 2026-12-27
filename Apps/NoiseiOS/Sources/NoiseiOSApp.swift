@@ -41,7 +41,10 @@ struct MobileRoot:View{
     @State private var search=""
     @State private var showPlayer=false
     @State private var showSettings=false
+    @State private var showShare=false
     @State private var showImport=false
+    @State private var annual:AnnualWrapped?
+    @State private var monthly=false
     @State private var newPlaylist=false
     @State private var name=""
     @State private var path:[MobileRoute]=[]
@@ -60,6 +63,7 @@ struct MobileRoot:View{
             .background(colors.background)
             .toolbar{
                 ToolbarItem(placement:.principal){HStack(spacing:6){NoiseLogo();Text("Nøise").font(.title2.bold())}}
+                ToolbarItem(placement:.topBarLeading){if model.member != nil{Button{showShare=true}label:{Image(systemName:"person.2.wave.2")}.accessibilityLabel("Nøise Share")}}
                 ToolbarItem(placement:.topBarTrailing){Button{showSettings=true}label:{Image(systemName:"gearshape")}.accessibilityLabel("Ajustes")}
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -80,6 +84,9 @@ struct MobileRoot:View{
         }
         .tint(colors.accent)
         .sheet(isPresented:$showSettings){MobileSettings(model:model)}
+        .sheet(isPresented:$showShare){NavigationStack{MobileSharePage(model:model)}}
+        .fullScreenCover(item:$annual){summary in AnnualStoryDeck(summary:summary,artwork:{id in MobileArt(model:model,track:model.rows([id]).first)},close:{annual=nil},capsule:{model.edit(.init(.createCapsule,target:UUID().uuidString.lowercased(),text:summary.recap.capsuleName,trackIDs:summary.recap.capsule.map(\.trackID)));annual=nil;tab=2})}
+        .fullScreenCover(isPresented:$monthly){MobileMonthlyStories(model:model,summary:WrappedSummary(rows:model.listening.rows))}
         .fullScreenCover(isPresented:$showPlayer){MobileNowPlaying(model:model,player:model.player,surface:colors){showPlayer=false}}
         .fileImporter(isPresented:$showImport,allowedContentTypes:[.audio],allowsMultipleSelection:true){result in
             switch result{case .success(let urls):Task{await model.importFiles(urls)};case .failure(let error):model.notice=error.localizedDescription}
@@ -96,6 +103,16 @@ struct MobileRoot:View{
     private var home:some View{
         VStack(alignment:.leading,spacing:16){
             Text(MomentPeriod.at().greeting).font(.system(size:34,weight:.heavy)).tracking(-1)
+            TimelineView(.periodic(from:Date(),by:60)){clock in
+                let preview=model.annualPreview && model.annualPreviewOwner
+                if AnnualWindow.visible(clock.date,preview:preview){
+                    let window=AnnualWindow(now:clock.date,forcePreview:preview)
+                    Button{annual=AnnualWrapped(rows:model.listening.rows,now:clock.date,preview:preview)}label:{
+                        HStack{VStack(alignment:.leading,spacing:8){Text("NØISE / WRAPPED ANUAL").font(.caption.bold());Text("Un año. Tu universo.").font(.title.bold());Text(window.preview ? "Vista previa":"Tu historia en música").font(.caption)};Spacer();Text(String(window.year)).font(.title.bold())}.padding(20).foregroundStyle(.white).background(LinearGradient(colors:[.indigo,.purple,.black],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:20))
+                    }.buttonStyle(.plain)
+                }
+                if WrappedSummary(rows:model.listening.rows,now:clock.date).available{Button{monthly=true}label:{HStack{Image(systemName:"sparkles");Text("Tu resumen mensual").font(.headline);Spacer();Image(systemName:"chevron.right")}.padding(20).foregroundStyle(.white).background(LinearGradient(colors:[.purple,.indigo],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:18))}.buttonStyle(.plain)}
+            }
             if !model.visible.isEmpty{
                 MobileFeatureHero(model:model,colors:colors)
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:8){
@@ -176,6 +193,7 @@ struct MobileRoot:View{
                     MobileArt(model:model,playlist:p).frame(maxWidth:220,maxHeight:220).frame(maxWidth:.infinity)
                     collection(p.name,rows:model.rows(p.trackIDs),playlist:p)
                     MobileMixEditor(model:model,playlist:p)
+                    if model.member != nil{Toggle("Descargar automáticamente en este iPhone",isOn:Binding(get:{model.automaticDownloads.rules.contains("playlist:"+p.id)},set:{model.setAutomatic(p.id,enabled:$0)}))}
                     Menu("Administrar playlist"){
                         Button(p.pinned ? "Desfijar":"Fijar"){model.edit(.init(.pin,target:p.id,flag:!p.pinned))}
                         Button(p.isPublic ? "Hacer privada":"Hacer pública"){model.edit(.init(.visibility,target:p.id,flag:!p.isPublic))}
@@ -298,10 +316,12 @@ private struct MobileNowPlaying:View{
             }
             Slider(value:Binding(get:{seeking ? draft:min(player.position,max(1,player.duration))},set:{draft=$0;if !seeking{player.seek($0)}}),in:0...max(1,player.duration),onEditingChanged:{active in if active{draft=player.position;seeking=true}else{player.seek(draft);seeking=false}})
             HStack{Text(format(player.position));Spacer();Text(format(player.duration))}.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            HStack(spacing:35){
+            HStack(spacing:22){
+                Button{player.shuffle.toggle()}label:{Image(systemName:"shuffle").foregroundStyle(player.shuffle ? surface.accent:.secondary)}
                 Button{player.previous()}label:{Image(systemName:"backward.end.fill").font(.title)}
                 Button{player.toggle()}label:{ZStack{Circle().fill(surface.accent).frame(width:68,height:68);if player.loading{ProgressView().tint(.black)}else{Image(systemName:player.playing ? "pause.fill":"play.fill").font(.title).foregroundStyle(surface.background)}}}
                 Button{player.next()}label:{Image(systemName:"forward.end.fill").font(.title)}
+                Button{player.cycleRepeat()}label:{Image(systemName:player.repeatMode == .one ? "repeat.1":"repeat").foregroundStyle(player.repeatMode == .off ? .secondary:surface.accent)}
             }.frame(maxWidth:.infinity)
             HStack{
                 Button{withAnimation(.easeInOut(duration:0.22)){page=page==1 ? 0:1}}label:{Image(systemName:"quote.bubble")}.accessibilityLabel("Letras")
@@ -312,7 +332,7 @@ private struct MobileNowPlaying:View{
                 Spacer()
                 Button{carMode=true}label:{Image(systemName:"car")}.accessibilityLabel("Modo carro")
                 Spacer()
-                Menu{ForEach(Array(player.queue.enumerated()),id:\.offset){index,track in Button(track.title){player.jump(index)}}}label:{Image(systemName:"list.bullet")}.accessibilityLabel("Cola")
+                Menu{ForEach(Array(player.queue.enumerated()),id:\.offset){index,track in Button(track.title){player.jump(index)};if index>player.index{Button("Quitar "+track.title,role:.destructive){player.removeUpcoming(index)}}}}label:{Image(systemName:"list.bullet")}.accessibilityLabel("Cola")
             }.font(.title3)
             if let error=player.error{Text(error).font(.caption).foregroundStyle(.red)}
         }.padding(24).background(surface.background.ignoresSafeArea()).tint(surface.accent)
@@ -400,16 +420,19 @@ struct MobileSettings:View{
                     Toggle("Portadas animadas",isOn:$model.motionEnabled)
                     Toggle("Ondas de audio",isOn:$model.wavesEnabled)
                     Toggle("Normalización",isOn:$model.audioPrefs.normalization)
+                    Toggle("Sin pausas (archivos locales)",isOn:$model.audioPrefs.gapless)
                     NavigationLink("Nøise EQ"){MobileEQSettings(model:model)}
                     Button("Reanudar descargas"){model.pump()}
                 }
-                Section("Servicios"){NavigationLink("Inteligencia artificial"){MobileAISettings(model:model)};NavigationLink("Spotify"){MobileSpotifySettings(model:model)}}
+                if model.member != nil{Section("Administración"){NavigationLink("Solicitudes y usuarios"){MobileAdminPage(model:model)}}}
+                Section("Servicios"){NavigationLink("Nøise Share y dispositivos"){MobileSharePage(model:model)};NavigationLink("Inteligencia artificial"){MobileAISettings(model:model)};NavigationLink("Spotify"){MobileSpotifySettings(model:model)}}
                 Section("Letras"){
                     Toggle("Lyrics Sync",isOn:Binding(get:{model.lyricPrefs.wordSync},set:{var prefs=model.lyricPrefs;prefs.wordSync=$0;model.lyricPrefs=prefs}))
                     Toggle("Lyrics Kanji",isOn:Binding(get:{model.lyricPrefs.preferKanji},set:{var prefs=model.lyricPrefs;prefs.preferKanji=$0;model.lyricPrefs=prefs}))
                     Picker("Proveedor",selection:Binding(get:{model.lyricPrefs.provider},set:{var prefs=model.lyricPrefs;prefs.provider=$0;model.lyricPrefs=prefs})){ForEach(LyricProvider.allCases){Text($0.label).tag($0)}}
                 }
-                Section{Text("NøiseCore iOS · 0.2.0").foregroundStyle(.secondary)}
+                if model.annualPreviewOwner && AnnualWindow.previewAllowed(){Section("Pruebas"){Toggle("Mostrar Wrapped anual",isOn:$model.annualPreview)}}
+                Section{Text("NøiseCore iOS · 0.3.0").foregroundStyle(.secondary)}
             }.navigationTitle("Ajustes").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
             .onAppear{if let c=model.config{populate(c)}}
             .fileImporter(isPresented:$importConfig,allowedContentTypes:[.json]){result in

@@ -258,6 +258,8 @@ struct MobileMixEditor:View{
     @State private var selected=0
     @State private var plan=MixPlan()
     @State private var message=""
+    @State private var waveA:[WaveformBin]=[]
+    @State private var waveB:[WaveformBin]=[]
     private var tracks:[Track]{model.rows(playlist.trackIDs)}
     var body:some View{
         if tracks.count>=2{
@@ -270,10 +272,18 @@ struct MobileMixEditor:View{
                         let a=tracks[selected],b=tracks[selected+1]
                         let window=plan.window(outDuration:a.duration,inDuration:b.duration)
                         Text("Salida: "+a.title).font(.caption.bold())
+                        wave(waveA,mark:window.outStart/max(1,a.duration))
                         Slider(value:Binding(get:{window.outStart},set:{plan.outOffset=a.duration-plan.duration*plan.outRate-$0}),in:0...max(1,a.duration-plan.duration*plan.outRate),step:0.5)
                         Text(String(format:"%.1f s",window.outStart)).font(.caption.monospacedDigit())
                         Text("Entrada: "+b.title).font(.caption.bold())
+                        wave(waveB,mark:window.inStart/max(1,b.duration))
                         Slider(value:$plan.inOffset,in:0...max(1,b.duration-plan.duration),step:0.5)
+                        HStack{Text("Velocidad salida");Slider(value:$plan.outRate,in:0.75...1.25,step:0.01);Text(String(format:"%.2fx",plan.outRate))}
+                        HStack{Text("Velocidad entrada");Slider(value:$plan.inRate,in:0.75...1.25,step:0.01);Text(String(format:"%.2fx",plan.inRate))}
+                        curve("Volumen salida",points:$plan.outVolume,range:0...1)
+                        curve("Volumen entrada",points:$plan.inVolume,range:0...1)
+                        curve("Bajos salida",points:$plan.outBass,range:-18...6)
+                        curve("Bajos entrada",points:$plan.inBass,range:-18...6)
                         Button("Guardar transición"){save(a,b)}.buttonStyle(.borderedProminent)
                     }
                     if !message.isEmpty{Text(message).font(.caption).foregroundStyle(.secondary)}
@@ -281,7 +291,35 @@ struct MobileMixEditor:View{
             }.padding(14).background(.secondary.opacity(0.10),in:RoundedRectangle(cornerRadius:14)).onAppear(perform:load).onChange(of:selected){_,_ in load()}
         }
     }
-    private func load(){if tracks.indices.contains(selected+1){plan=playlist.mix.plan(tracks[selected].id,tracks[selected+1].id)};message=""}
+    private func load(){
+        guard tracks.indices.contains(selected+1)else{return}
+        let a=tracks[selected],b=tracks[selected+1],id=selected
+        plan=playlist.mix.plan(a.id,b.id);message="";waveA=[];waveB=[]
+        let first=model.localURL(a),second=model.localURL(b)
+        Task{
+            let values=await Task.detached(priority:.utility){((first.flatMap{try? AudioWaveform.read($0,count:96)}) ?? [],(second.flatMap{try? AudioWaveform.read($0,count:96)}) ?? [])}.value
+            if selected==id{waveA=values.0;waveB=values.1}
+        }
+    }
+    private func wave(_ bins:[WaveformBin],mark:Double)->some View{
+        Canvas{context,size in
+            for (i,b) in bins.enumerated(){
+                let dx=size.width/CGFloat(max(1,bins.count)),x=CGFloat(i)*dx
+                let h=max(1,CGFloat(b.peak)*size.height)
+                context.fill(Path(roundedRect:CGRect(x:x,y:(size.height-h)/2,width:max(1,dx-1),height:h),cornerRadius:1),with:.color(.secondary.opacity(0.7)))
+            }
+            let x=size.width*CGFloat(min(1,max(0,mark)))
+            context.fill(Path(CGRect(x:x,y:0,width:2,height:size.height)),with:.color(.white))
+        }.frame(height:36).background(.secondary.opacity(0.12),in:RoundedRectangle(cornerRadius:7))
+    }
+    private func curve(_ title:String,points:Binding<[MixPoint]>,range:ClosedRange<Double>)->some View{
+        DisclosureGroup(title){
+            ForEach(points.wrappedValue.indices,id:\.self){i in
+                HStack{Text(String(format:"%.1fs",points.wrappedValue[i].t*plan.duration)).font(.caption.monospacedDigit());Slider(value:Binding(get:{points.wrappedValue[i].v},set:{points.wrappedValue[i].v=$0}),in:range);if i>0 && i<points.wrappedValue.count-1{Button{points.wrappedValue.remove(at:i)}label:{Image(systemName:"minus.circle")}}}
+            }
+            Button("Añadir punto"){var values=points.wrappedValue;guard values.count<24 else{return};let gaps=zip(values,values.dropFirst()).map{($0.0.t,$0.1.t)};guard let pair=gaps.max(by:{($0.1-$0.0)<($1.1-$1.0)})else{return};let t=(pair.0+pair.1)/2;values.append(MixPoint(t:t,v:MixPlan.curveValue(values,at:t)));points.wrappedValue=values.sorted{$0.t<$1.t}}
+        }
+    }
     private func save(_ a:Track,_ b:Track){
         if selected>0{let prior=tracks[selected-1],previous=playlist.mix.plan(prior.id,a.id);guard plan.canFollow(previous:previous,previousDuration:prior.duration,currentDuration:a.duration,nextDuration:b.duration)else{message="La transición se cruza con la anterior.";return}}
         if tracks.indices.contains(selected+2){let c=tracks[selected+2],next=playlist.mix.plan(b.id,c.id);guard next.canFollow(previous:plan,previousDuration:a.duration,currentDuration:b.duration,nextDuration:c.duration)else{message="La transición se cruza con la siguiente.";return}}
@@ -401,4 +439,136 @@ struct MobileCarView:View{
         }.background(.black).foregroundStyle(.white).preferredColorScheme(.dark)
             .onAppear{player.useVisualMeter(model.wavesEnabled && !reduce)}.onDisappear{player.useVisualMeter(false)}
     }
+}
+
+@MainActor
+struct MobileMonthlyStories:View{
+    @ObservedObject var model:MobileModel
+    let summary:WrappedSummary
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var page=0
+    @State private var elapsed=0.0
+    @State private var paused=false
+    var body:some View{
+        VStack(spacing:14){
+            HStack(spacing:3){ForEach(WrappedSummary.durations.indices,id:\.self){i in GeometryReader{g in Capsule().fill(.white.opacity(0.2)).overlay(alignment:.leading){Capsule().fill(.white).frame(width:g.size.width*CGFloat(i<page ? 1:i==page ? min(1,elapsed/WrappedSummary.durations[page]):0))}}.frame(height:3)}}
+            HStack{Text(summary.monthLabel+" / NØISE").font(.caption.bold());Spacer();Button{paused.toggle()}label:{Image(systemName:paused ? "play.fill":"pause.fill")};Button{dismiss()}label:{Image(systemName:"xmark")}}
+            ScrollView{story.frame(maxWidth:500).frame(maxWidth:.infinity).padding(.vertical,25)}.id(page).transition(.opacity)
+            HStack{Button{move(-1)}label:{Image(systemName:"chevron.left").frame(width:44,height:44)}.disabled(page==0);Spacer();Text("\(page+1)/12").font(.caption);Spacer();Button{if page==11{dismiss()}else{move(1)}}label:{Image(systemName:"chevron.right").frame(width:44,height:44)}}
+        }.padding(18).foregroundStyle(.white).tint(.white).background(LinearGradient(colors:[.black,.indigo.opacity(0.9),.purple.opacity(0.8)],startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea())
+        .task(id:page){while !Task.isCancelled{do{try await Task.sleep(for:.milliseconds(100))}catch{return};if !paused && phase == .active{elapsed=min(WrappedSummary.durations[page],elapsed+0.1);if elapsed>=WrappedSummary.durations[page] && page<11{move(1);return}}}}
+    }
+    private func move(_ d:Int){withAnimation(reduced ? nil:.easeInOut(duration:0.24)){page=min(11,max(0,page+d));elapsed=0}}
+    private func hero(_ title:String,_ rank:WrappedSummary.Rank?)->some View{VStack(spacing:20){Text(title).font(.headline);MobileArt(model:model,track:rank.flatMap{model.rows([$0.trackID]).first}).frame(maxWidth:220);Text(rank?.name ?? "Sin datos").font(.largeTitle.bold()).multilineTextAlignment(.center);Text("\(Int((rank?.seconds ?? 0)/60)) min · \(rank?.plays ?? 0) reproducciones")}}
+    private func metric(_ title:String,_ value:String,_ detail:String,_ symbol:String)->some View{VStack(spacing:25){Text(title).font(.title3.bold());Image(systemName:symbol).font(.system(size:90,weight:.thin));Text(value).font(.system(size:46,weight:.heavy)).minimumScaleFactor(0.5).multilineTextAlignment(.center);Text(detail).multilineTextAlignment(.center)}}
+    private func ranking(_ title:String,_ ranks:[WrappedSummary.Rank])->some View{VStack(alignment:.leading,spacing:15){Text(title).font(.largeTitle.bold());ForEach(Array(ranks.enumerated()),id:\.offset){i,r in HStack{Text(String(i+1));MobileArt(model:model,track:model.rows([r.trackID]).first).frame(width:45,height:45);Text(r.name).lineLimit(2);Spacer();Text("\(Int(r.seconds/60)) min").font(.caption)}}}}
+    @ViewBuilder private var story:some View{
+        if summary.seconds<=0{metric("Tu resumen mensual","Sin escuchas","Escucha música para crear tu resumen.","music.note")}
+        else{switch page{
+        case 0:hero("Tu artista más escuchado",summary.topArtists.first)
+        case 1:ranking("Tus artistas",summary.topArtists)
+        case 2:hero("Tu canción del mes",summary.topSongs.first)
+        case 3:ranking("Tus 5 canciones",summary.topSongs)
+        case 4:metric("Tu día más musical",summary.bestDay?.id ?? "—","\(Int((summary.bestDay?.seconds ?? 0)/60)) minutos","sun.max")
+        case 5:metric("Tu personalidad",summary.personality.name,summary.personality.detail,"sparkles")
+        case 6:metric("Racha mensual","\(summary.longest) días","Días consecutivos de escucha","flame")
+        case 7:hero("En bucle",summary.loop)
+        case 8:hero("Obsesión del mes",summary.obsession)
+        case 9:ranking("Tus géneros",summary.topGenres)
+        case 10:metric("Tu resumen","\(Int(summary.seconds/60)) min","\(summary.songCount) canciones · \(summary.artistCount) artistas","waveform")
+        default:VStack(spacing:20){metric("Nøise Capsule",summary.monthLabel,"\(summary.capsule.count) canciones","waveform");Button("Guardar playlist"){model.edit(.init(.createCapsule,target:UUID().uuidString.lowercased(),text:summary.capsuleName,trackIDs:summary.capsule.map(\.trackID)));dismiss()}.buttonStyle(.borderedProminent)}
+        }}
+    }
+}
+
+@MainActor
+struct MobileSharePage:View{
+    @ObservedObject var model:MobileModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var mode=ShareMode.single
+    @State private var status=""
+    @State private var working=false
+    @State private var search=""
+    var body:some View{
+        Form{
+            Section("Nøise Share"){
+                if let room=model.shareSnapshot?.room{
+                    Text(room.mode.title).font(.headline)
+                    Text(room.phase=="preparing" ? "Preparando":room.phase=="scheduled" ? "Sincronizando":room.playing ? "Reproduciendo":"En pausa").foregroundStyle(.secondary)
+                    if let id=room.trackID,let track=model.rows([id]).first{HStack{MobileArt(model:model,track:track).frame(width:45,height:45);Text(track.title).lineLimit(2)}}
+                    ForEach(model.shareSnapshot?.members ?? []){member in HStack{Text(member.name);Spacer();Text(member.status=="joined" ? "Conectado":"Invitado").font(.caption)}}
+                    if room.host==model.member?.id{
+                        ForEach(model.social?.friends ?? []){peer in Button("Invitar "+peer.name){request(.invite,["p_room":.string(room.id),"p_user":.string(peer.id)])}}
+                        Button(room.party == nil ? "Activar Nøise Party":"Desactivar Nøise Party"){request(room.party == nil ? .partyEnable:.partyDisable,["p_room":.string(room.id),"p_duration":.number(model.player.duration)])}
+                    }else if room.party==nil{
+                        HStack{ForEach(["prev","toggle","next"],id:\.self){command in Button{request(.command,["p_room":.string(room.id),"p_command":.string(command),"p_position":.number(0),"p_track":.null])}label:{Image(systemName:command=="prev" ? "backward.end.fill":command=="next" ? "forward.end.fill":"playpause.fill").frame(maxWidth:.infinity)}}}
+                    }
+                    if let party=room.party{
+                        Text("Nøise Party").font(.headline)
+                        Text(party.closed ? "Votación cerrada":"\(Int(party.remaining(position:model.shareSnapshot?.position() ?? 0))) s para votar")
+                        ForEach(party.candidates){candidate in Button{request(.partyVote,["p_room":.string(room.id),"p_entry":.string(party.round),"p_track":.string(candidate.id)])}label:{HStack{Text(model.rows([candidate.id]).first?.title ?? "Canción");Spacer();Text("\(candidate.votes) votos")}}.disabled(party.closed || model.member.map{party.votes[$0.id] != nil}==true)}
+                        TextField("Buscar canción para proponer",text:$search)
+                        if !search.isEmpty,!party.closed{ForEach(model.visible.filter{$0.matches(search) && !$0.isLocal}.prefix(8)){song in Button(song.title){request(.partyPropose,["p_room":.string(room.id),"p_entry":.string(party.round),"p_track":.string(song.id)])}}}
+                    }
+                    Button(room.host==model.member?.id ? "Finalizar sala":"Salir de sala",role:.destructive){request(room.host==model.member?.id ? .end:.leave,["p_room":.string(room.id)])}
+                }else{
+                    Picker("Modo",selection:$mode){ForEach(ShareMode.allCases,id:\.self){Text($0.title).tag($0)}}
+                    Button("Crear sala"){request(.create,["p_mode":.string(mode.rawValue)])}
+                    ForEach(model.shareSnapshot?.invites ?? []){invite in VStack(alignment:.leading){Text(invite.name);HStack{Button("Aceptar"){request(.accept,["p_room":.string(invite.id)])};Button("Rechazar"){request(.decline,["p_room":.string(invite.id)])}}.buttonStyle(.bordered)}}
+                    Button("Actualizar invitaciones"){request(.snapshot)}
+                }
+            }
+            Section("Dispositivos"){
+                if let session=model.deviceSnapshot?.session,model.deviceSnapshot?.active()==true{
+                    Text(model.ownsDevice ? "Reproduciendo en este iPhone":session.label)
+                    if !model.ownsDevice{
+                        HStack{ForEach(["prev","toggle","next"],id:\.self){command in Button{run{try await model.sendDeviceCommand(command)}}label:{Image(systemName:command=="prev" ? "backward.end.fill":command=="next" ? "forward.end.fill":"playpause.fill").frame(maxWidth:.infinity)}}}
+                        Button("Transferir a este iPhone"){run{try await model.takeDevice()}}
+                    }
+                }else{Text("No hay otro dispositivo activo")}
+                Button("Actualizar"){run{_ = try await model.deviceRequest("snapshot")}}
+            }
+            if working{ProgressView()}
+            if !status.isEmpty{Text(status).font(.caption)}
+        }.navigationTitle("Compartir música").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
+        .task{try? await model.refreshSocial();if model.shareSnapshot==nil{_ = try? await model.shareRequest(.snapshot)};if model.deviceSnapshot==nil{_ = try? await model.deviceRequest("snapshot")}}
+    }
+    private func request(_ action:ShareAction,_ args:[String:JSONValue]=[:]){run{_ = try await model.shareRequest(action,args:args)}}
+    private func run(_ body:@escaping ()async throws->Void){guard !working else{return};working=true;status="";Task{defer{working=false};do{try await body()}catch{status=error.localizedDescription}}}
+}
+@MainActor
+struct MobileAdminPage:View{
+    @ObservedObject var model:MobileModel
+    @State private var status=""
+    @State private var busy=false
+    @State private var rejecting:ApprovalItem?
+    @State private var deleting:ManagedUser?
+    @State private var name=""
+    @State private var email=""
+    @State private var password=""
+    var body:some View{
+        Form{
+            if let permissions=model.approvals{
+                if permissions.allows(.approve){Section("Aprobaciones"){
+                    if permissions.items.isEmpty{Text("No hay solicitudes pendientes")}
+                    ForEach(permissions.items){item in VStack(alignment:.leading,spacing:6){Text(item.title).font(.headline);Text(item.artist).font(.caption);HStack{if item.allows(.approve){Button("Aprobar"){run{try await model.review(item,decision:.approve)}}};if permissions.permits(.reject),item.allows(.reject){Button("Rechazar",role:.destructive){rejecting=item}}}.buttonStyle(.bordered)}}
+                }}
+                if permissions.allows(.addUsers){Section("Añadir usuario"){TextField("Nombre",text:$name);TextField("Correo",text:$email).keyboardType(.emailAddress).textInputAutocapitalization(.never);SecureField("Contraseña",text:$password);Button("Crear"){run{try await model.changeUser(.create(name:name,email:email,password:password));name="";email="";password=""}}.disabled(name.isEmpty || !ManagedUserAction.validPassword(password))}}
+                if permissions.admin || permissions.allows(.deleteUsers){Section("Usuarios"){
+                    ForEach(model.managedUsers){user in VStack(alignment:.leading){Text(user.name).font(.headline);Text(user.email).font(.caption);Text(user.active ? user.role:"Suspendido").font(.caption);if let uid=model.member?.id{HStack{if user.editable(by:permissions,me:uid){Button(user.active ? "Suspender":"Activar"){run{try await model.changeUser(user.active ? .suspend(user):.activate(user))}}};if user.deletable(by:permissions,me:uid){Button("Eliminar",role:.destructive){deleting=user}}}.buttonStyle(.bordered)}}}
+                    if model.managedNext != nil{Button("Más usuarios"){run{try await model.loadUsers(next:true)}}}
+                }}
+                if !permissions.admin && permissions.permissions.isEmpty{Text("No tienes permisos administrativos.")}
+            }
+            if busy{ProgressView()}
+            if !status.isEmpty{Text(status).font(.caption)}
+            Button("Actualizar"){refresh()}
+        }.navigationTitle("Administración").task{refresh()}
+        .alert("Rechazar solicitud",isPresented:Binding(get:{rejecting != nil},set:{if !$0{rejecting=nil}})){Button("Rechazar",role:.destructive){if let item=rejecting{run{try await model.review(item,decision:.reject)}};rejecting=nil};Button("Cancelar",role:.cancel){rejecting=nil}}message:{Text("Se rechazará la canción seleccionada.")}
+        .alert("Eliminar usuario",isPresented:Binding(get:{deleting != nil},set:{if !$0{deleting=nil}})){Button("Eliminar",role:.destructive){if let user=deleting{run{try await model.changeUser(.delete(user))}};deleting=nil};Button("Cancelar",role:.cancel){deleting=nil}}message:{Text("Confirma la eliminación del usuario seleccionado.")}
+    }
+    private func refresh(){run{try await model.loadApprovals();if let d=model.approvals,d.admin || d.allows(.deleteUsers){try await model.loadUsers()}}}
+    private func run(_ body:@escaping ()async throws->Void){guard !busy else{return};busy=true;status="";Task{defer{busy=false};do{try await body()}catch{status=error.localizedDescription}}}
 }

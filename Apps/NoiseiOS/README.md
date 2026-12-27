@@ -1,4 +1,4 @@
-# NøiseCore iOS · 0.2.0 (desarrollo)
+# NøiseCore iOS · 0.3.0 (desarrollo)
 
 Cliente SwiftUI nativo para iPhone/iPad (iOS 17+). El producto compartido
 `NoiseCore` se consume mediante una dependencia local de Swift Package
@@ -49,10 +49,22 @@ Sin cuenta, puedes importar archivos de audio propios desde Archivos.
   de metadatos Deezer/Spotify y reproducción de coincidencias de biblioteca.
 - Portadas animadas nativas con caché, Nøise Data con credencial sellada.
 
-No es todavía paridad 1:1: el diseño visual y los gestos de la PWA no están
-reproducidos en su totalidad; el editor avanzado de mezclas (bajos, velocidad,
-curvas), Share/Party, Wrapped anual, Karaoke y Telegram requieren más trabajo.
-Tienda no descarga música de servicios externos; se limita a catálogo y
-reproducción autorizada de biblioteca. Los taps de audio dependen del formato
-y soporte de AVPlayer. La firma, audio real, UI y backend requieren validación
-en iPhone/iPad; no se afirma una versión estable hasta validar compilación.
+## Tercera integración
+
+- Transporte PCM compartido con macOS para archivos locales, preparación
+  de transiciones con un reloj de muestras, reproducción continua opcional,
+  ecualización, recuperación y controles de repetición y aleatorio.
+- Editor de mezclas con curvas de volumen y bajos, velocidad y formas de onda
+  para archivos locales; los flujos remotos conservan su transporte AVPlayer.
+- Descarga automática de playlists por dispositivo, Wrapped anual con 20
+  páginas, Capsule y presentación mensual de 12 páginas.
+- Share/Party y control entre dispositivos mediante los RPC existentes;
+  preparación y votación implementadas, aún no equivalen a sincronización
+  completa y comprobada de extremo a extremo.
+- Caché de chat y administración de aprobaciones y usuarios según permisos.
+
+No es todavía paridad 1:1: faltan el runtime de Nøise K firmado para iOS,
+integraciones externas, editor y gestos completos, refinamiento visual y
+funciones administrativas avanzadas. Tienda se limita a catálogo de metadatos
+y reproducción autorizada de biblioteca. La compilación de esta revisión
+está pendiente de CI; audio, UI y servicios requieren pruebas de dispositivo.
