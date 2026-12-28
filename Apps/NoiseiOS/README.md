@@ -1,4 +1,6 @@
-# NøiseCore iOS · 0.4.2 (desarrollo)
+# NøiseCore iOS · 0.4.3 (desarrollo)
+
+La versión 0.4.3 adapta Inicio, Biblioteca, Buscar y los dos tamaños del reproductor a los componentes de la PWA propia de Nøise. Conserva la cola de cuenta/Share, añade marcadores desde el reproductor y adopta el ahorro de batería del sistema automáticamente. Queda pendiente la comparación visual en un iPhone/simulador.
 
 La versión 0.4.2 publica la portada estática y metadatos mediante Now Playing, para la pantalla de bloqueo y Centro de control, sin un servidor adicional.
 

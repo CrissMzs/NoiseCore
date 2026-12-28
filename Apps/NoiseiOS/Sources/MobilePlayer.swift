@@ -41,8 +41,16 @@ final class MobilePlayer: ObservableObject {
     private var effects:StreamAudioEffects?
     private var incomingEffects:StreamAudioEffects?
     private var visualActive=false
+    private var visualRequested=false
+    private var lowPower=false
     var visualAmplitude:Double{playing ? (usingPCM ? pcm.visualAmplitude:effects?.amplitude ?? 0):0}
-    func useVisualMeter(_ active:Bool){visualActive=active;pcm.setVisualMeter(active);effects?.configure(audioPreferences,visual:active);incomingEffects?.configure(audioPreferences,visual:active)}
+    func useVisualMeter(_ active:Bool){visualRequested=active;updateVisualMeter()}
+    func setLowPower(_ active:Bool){guard lowPower != active else{return};lowPower=active;updateVisualMeter()}
+    private func updateVisualMeter(){
+        let active=visualRequested && !lowPower
+        guard visualActive != active else{return}
+        visualActive=active;pcm.setVisualMeter(active);effects?.configure(audioPreferences,visual:active);incomingEffects?.configure(audioPreferences,visual:active)
+    }
     private func installEffects(_ item:AVPlayerItem,incoming:Bool=false){
         guard let effect=StreamAudioEffects()else{return}
         effect.configure(audioPreferences,visual:visualActive)
@@ -134,9 +142,9 @@ final class MobilePlayer: ObservableObject {
         try session.setCategory(.playback,mode:.default)
         try session.setActive(true)
     }
-    func start(_ rows:[Track],at id:String){
+    func start(_ rows:[Track],at id:String,offset:Double=0){
         guard let i=rows.firstIndex(where:{$0.id==id})else{return}
-        queue=shuffle ? [rows[i]]+rows.indices.filter{$0 != i}.map{rows[$0]}.shuffled():rows;index=shuffle ? 0:i;load(rows[i],offset:0,play:true)
+        queue=shuffle ? [rows[i]]+rows.indices.filter{$0 != i}.map{rows[$0]}.shuffled():rows;index=shuffle ? 0:i;load(rows[i],offset:max(0,rows[i].duration>0 ? min(rows[i].duration,offset):offset),play:true)
     }
     var transport:DeviceTransport{.init(track:track?.id,entry:track == nil ? nil:entry.uuidString.lowercased(),position:position,duration:duration,playing:playing && !loading)}
     var wantsPlayback:Bool{wantsPlay}

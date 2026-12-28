@@ -12,10 +12,13 @@ struct FullPlayer:NSViewRepresentable {
     let model:AppModel
     let player:NativePlayer
     @Environment(\.noiseVisualsActive) private var visualsActive
+    @Environment(\.noiseWindowVisible) private var windowVisible
     func makeNSView(context:Context)->ExpandedNativePlayerView{
-        ExpandedNativePlayerView(model:model,player:player)
+        let view=ExpandedNativePlayerView(model:model,player:player)
+        view.setVisible(windowVisible);view.setAnimationsActive(visualsActive)
+        return view
     }
-    func updateNSView(_ view:ExpandedNativePlayerView,context:Context){view.setVisible(visualsActive)}
+    func updateNSView(_ view:ExpandedNativePlayerView,context:Context){view.setVisible(windowVisible);view.setAnimationsActive(visualsActive)}
     static func dismantleNSView(_ view:ExpandedNativePlayerView,coordinator:()){view.stop()}
 }
 
@@ -41,6 +44,7 @@ final class ExpandedNativePlayerView:NSView {
     private var current:Track?
     private var deadline:TimeInterval?
     private var visible=true
+    private var animationsActive=true
     private var stopped=false
     private var didRenderInitialFrame=false
     private var lastPlaying:Bool?
@@ -126,14 +130,20 @@ final class ExpandedNativePlayerView:NSView {
         visible=active
         if active{startIfNeeded()}else{pauseUpdates(clear:true)}
     }
+    func setAnimationsActive(_ active:Bool){
+        guard animationsActive != active else{return}
+        animationsActive=active;timer?.invalidate();timer=nil
+        if !active{atmosphere.setMotionEnabled(false)}
+        startIfNeeded()
+    }
     private func startIfNeeded(){
         guard !stopped,visible,window != nil,timer==nil else{return}
         // The first native layout is allowed to finish before touching playback
         // or requesting artwork/lyrics. Timer callbacks never enter SwiftUI.
-        motionAllowed = !UserDefaults.standard.bool(forKey:"noiseDisableMotion") && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        motionAllowed = animationsActive && !UserDefaults.standard.bool(forKey:"noiseDisableMotion") && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         lyricPane.reduceMotion = !motionAllowed
         atmosphere.setMotionEnabled(motionAllowed)
-        let clock=Timer(timeInterval:1.0/30,repeats:true){[weak self] _ in
+        let clock=Timer(timeInterval:animationsActive ? 1.0/30:0.25,repeats:true){[weak self] _ in
             MainActor.assumeIsolated{if let self{self.tick()}}
         }
         timer=clock;RunLoop.main.add(clock,forMode:.default)

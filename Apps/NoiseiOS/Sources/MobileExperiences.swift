@@ -389,12 +389,14 @@ struct MobileAnimatedArt:View{
     var track:Track?
     @State private var video:URL?
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.scenePhase) private var phase
+    private var motionAllowed:Bool{model.motionEnabled && !model.lowPower && !reduce && phase == .active}
     var body:some View{
         MobileArt(model:model,track:track)
-            .overlay{if model.motionEnabled,!reduce,let video{MobileVideoCover(url:video).clipShape(RoundedRectangle(cornerRadius:9))}}
-            .task(id:[track?.id ?? "",model.member?.id ?? "",String(model.motionEnabled),String(reduce)].joined(separator:"|")){
+            .overlay{if motionAllowed,let video{MobileVideoCover(url:video).clipShape(RoundedRectangle(cornerRadius:9))}}
+            .task(id:[track?.id ?? "",model.member?.id ?? "",String(motionAllowed)].joined(separator:"|")){
                 video=nil
-                if let track,model.motionEnabled,!reduce{let url=await model.motionURL(track);if !Task.isCancelled{withAnimation(.easeInOut(duration:0.3)){video=url}}}
+                if let track,motionAllowed{let url=await model.motionURL(track);if !Task.isCancelled{withAnimation(.easeInOut(duration:0.3)){video=url}}}
             }
     }
 }
@@ -422,6 +424,8 @@ struct MobileCarView:View{
     @ObservedObject var player:MobilePlayer
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.scenePhase) private var phase
+    private var meterAllowed:Bool{model.wavesEnabled && !model.lowPower && !reduce && phase == .active}
     var body:some View{
         GeometryReader{g in
             VStack(spacing:10){
@@ -434,11 +438,11 @@ struct MobileCarView:View{
                         Text(player.track?.artistLabel ?? "").foregroundStyle(.secondary).lineLimit(1)
                         HStack(spacing:32){Button{player.previous()}label:{Image(systemName:"backward.end.fill")};Button{player.toggle()}label:{Image(systemName:player.playing ? "pause.circle.fill":"play.circle.fill").font(.system(size:53))};Button{player.next()}label:{Image(systemName:"forward.end.fill")}}.font(.title2)
                     }.frame(maxWidth:.infinity)
-                    VStack{MobileLyrics(model:model,player:player);if model.wavesEnabled && !reduce{LyricRibbons(active:player.playing,color:.white,amplitude:{player.visualAmplitude}).frame(height:55)}}.frame(maxWidth:.infinity,maxHeight:.infinity)
+                    VStack{MobileLyrics(model:model,player:player);if meterAllowed{LyricRibbons(active:player.playing,color:.white,amplitude:{player.visualAmplitude}).frame(height:55)}}.frame(maxWidth:.infinity,maxHeight:.infinity)
                 }
             }.padding(18)
         }.background(.black).foregroundStyle(.white).preferredColorScheme(.dark)
-            .onAppear{player.useVisualMeter(model.wavesEnabled && !reduce)}.onDisappear{player.useVisualMeter(false)}
+            .onAppear{model.setLyricsPresentation(true);player.useVisualMeter(meterAllowed)}.onDisappear{model.setLyricsPresentation(false);player.useVisualMeter(false)}.onChange(of:meterAllowed){_,active in player.useVisualMeter(active)}
     }
 }
 

@@ -604,6 +604,7 @@ final class AppModel: ObservableObject {
             .receive(on:DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
+                self?.applyPowerPolicy()
                 self?.adjustArtworkBudget()
                 self?.pumpDownloads()
             }
@@ -612,6 +613,7 @@ final class AppModel: ObservableObject {
             Task { @MainActor in self?.updateNetwork(missing) }
         }
         networkMonitor.start(queue:DispatchQueue(label:"noise.connectivity",qos:.utility))
+        applyPowerPolicy()
         adjustArtworkBudget()
         karaoke.resolve = { [weak self] id in
             guard let self, let song=self.track(id) else { return nil }
@@ -676,11 +678,16 @@ final class AppModel: ObservableObject {
         setWindowVisibility(true,parked:false)
         if wasParked || rebuild{presentation.windowContentRevision &+= 1}
     }
+    private func applyPowerPolicy(){
+        let active=ProcessInfo.processInfo.isLowPowerModeEnabled
+        if presentation.lowPower != active{presentation.lowPower=active}
+        player.setVisualsActive(windowVisible && !active)
+    }
     func setWindowVisibility(_ visible:Bool,parked:Bool){
         if presentation.windowParked != parked{presentation.windowParked=parked}
         guard windowVisible != visible else{return}
         windowVisible=visible;presentation.visualsActive=visible
-        player.setVisualsActive(visible)
+        player.setVisualsActive(visible && !presentation.lowPower)
         idleTrimTask?.cancel();idleTrimTask=nil
         adjustArtworkBudget()
         if visible{
@@ -1836,7 +1843,7 @@ final class AppModel: ObservableObject {
             while !Task.isCancelled{
                 guard let self,generation==epoch,account != nil,!isOffline else{return}
                 await deviceStep(epoch:epoch)
-                let idle = !windowVisible && !player.wantsLocalPlayback && remoteDeviceLabel==nil && !share.active && deviceCommands.isEmpty
+                let idle = (!windowVisible || presentation.lowPower) && !player.wantsLocalPlayback && remoteDeviceLabel==nil && !share.active && deviceCommands.isEmpty
                 do{try await Task.sleep(for:.seconds(idle ? 6:1),tolerance:.milliseconds(idle ? 600:100))}catch{return}
             }
         }
@@ -1844,7 +1851,7 @@ final class AppModel: ObservableObject {
             while !Task.isCancelled{
                 guard let self,generation==epoch,account != nil,!isOffline else{return}
                 await syncPlaybackQueue(epoch:epoch)
-                let idle = !windowVisible && !player.wantsLocalPlayback && remoteDeviceLabel==nil && !share.active
+                let idle = (!windowVisible || presentation.lowPower) && !player.wantsLocalPlayback && remoteDeviceLabel==nil && !share.active
                 do{try await Task.sleep(for:.seconds(idle ? 6:1),tolerance:.milliseconds(idle ? 600:100))}catch{return}
             }
         }

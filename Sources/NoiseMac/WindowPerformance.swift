@@ -6,12 +6,14 @@ import AppKit
 private struct NoiseVisualsActiveKey:EnvironmentKey{
     static let defaultValue=true
 }
+private struct NoiseWindowVisibleKey:EnvironmentKey{static let defaultValue=true}
 // Static artwork should load as soon as the native window is shown,
 // independently of occlusion notifications (which control animations).
 private struct NoiseWindowContentActiveKey:EnvironmentKey{
     static let defaultValue=true
 }
 extension EnvironmentValues{
+    var noiseWindowVisible:Bool{get{self[NoiseWindowVisibleKey.self]}set{self[NoiseWindowVisibleKey.self]=newValue}}
     var noiseWindowContentActive:Bool{
         get{self[NoiseWindowContentActiveKey.self]}
         set{self[NoiseWindowContentActiveKey.self]=newValue}

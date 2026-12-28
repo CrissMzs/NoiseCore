@@ -49,6 +49,7 @@ struct NoiseMacApp: App {
 @MainActor
 final class MacPresentationState:ObservableObject {
     @Published var visualsActive=true
+    @Published var lowPower=ProcessInfo.processInfo.isLowPowerModeEnabled
     @Published var windowParked=false
     @Published var windowContentRevision:UInt=0
     @Published var settings=false
@@ -71,7 +72,8 @@ private struct MacWindowHost:View{
             .sheet(isPresented:$presentation.settings){SettingsView(model:model)}
             .sheet(item:$presentation.mix){context in MixEditorView(model:model,context:context)}
             .onReceive(model.artworkChanges){_ in themeRevision+=1}
-            .environment(\.noiseVisualsActive,presentation.visualsActive)
+            .environment(\.noiseVisualsActive,presentation.visualsActive && !presentation.lowPower)
+            .environment(\.noiseWindowVisible,presentation.visualsActive)
             .environment(\.noiseWindowContentActive,!presentation.windowParked)
     }
 }

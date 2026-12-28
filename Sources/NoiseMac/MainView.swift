@@ -707,7 +707,7 @@ struct MainView: View,Equatable {
 struct HomeHero: View {
     let model: AppModel
     let player: NativePlayer
-    @Environment(\.noiseVisualsActive) private var visualsActive
+    @Environment(\.noiseWindowVisible) private var visualsActive
     @State private var homeRevision=0
     @State private var currentTrack:Track?
     @State private var isPlaying=false

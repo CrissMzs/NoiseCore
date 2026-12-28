@@ -4,6 +4,8 @@ import UIKit
 import AVFoundation
 import Network
 import NoiseCore
+import Combine
+import ImageIO
 
 @MainActor
 final class MobileModel:ObservableObject{
@@ -41,6 +43,9 @@ final class MobileModel:ObservableObject{
     private var downloadTask:Task<Void,Never>?
     private var lyricTask:Task<Void,Never>?
     private var lyricToken=UUID()
+    @Published private(set) var lowPower=ProcessInfo.processInfo.isLowPowerModeEnabled
+    private var powerObserver:AnyCancellable?
+    private var lyricsVisible=false
     private var started=false
     private let monitor=NWPathMonitor()
     private let memory=NSCache<NSString,UIImage>()
@@ -176,6 +181,31 @@ final class MobileModel:ObservableObject{
             }
         }
         monitor.start(queue:DispatchQueue(label:"noise.ios.network"))
+        applyPowerPolicy()
+        powerObserver=NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange)
+            .receive(on:DispatchQueue.main).sink{[weak self] _ in self?.applyPowerPolicy()}
+    }
+    private func applyPowerPolicy(){
+        let active=ProcessInfo.processInfo.isLowPowerModeEnabled
+        let changed=lowPower != active
+        if changed{lowPower=active}
+        player.setLowPower(active)
+        memory.countLimit=active ? 30:100
+        memory.totalCostLimit=(active ? 12:48)*1024*1024
+        if active{
+            if changed{memory.removeAllObjects()}
+            if !lyricsVisible{cancelLyricNetwork()}
+        }else if changed,lyrics?.hasWords != true{loadLyrics(player.track)}
+    }
+    private func cancelLyricNetwork(){
+        lyricTask?.cancel();lyricTask=nil;lyricToken=UUID();lyricsLoading=false
+    }
+    func setLyricsPresentation(_ visible:Bool){
+        guard lyricsVisible != visible else{return}
+        lyricsVisible=visible
+        guard lowPower else{return}
+        if visible{if lyrics?.hasWords != true{loadLyrics(player.track)}}
+        else{cancelLyricNetwork()}
     }
     var library:LibrarySnapshot{journal.view}
     var playlists:[Playlist]{library.playlists.sorted{a,b in a.pinned != b.pinned ? a.pinned:a.lastPlayed>b.lastPlayed}}
@@ -313,17 +343,27 @@ final class MobileModel:ObservableObject{
             }catch{if self.epoch==token{self.syncStatus="Cambios pendientes";self.notice=error.localizedDescription}}
         }
     }
-    func play(_ track:Track,in tracks:[Track],playlist:Playlist?=nil){
+    func play(_ track:Track,in tracks:[Track],playlist:Playlist?=nil,offset:Double=0){
         if let room=shareSnapshot?.room,room.host != member?.id{notice="El anfitrión administra la reproducción. Usa los controles de Nøise Share.";return}
         if deviceSnapshot?.active()==true,!ownsDevice,shareSnapshot?.room==nil{
             guard !track.isLocal else{notice="Esta canción local no está disponible en el otro dispositivo.";return}
-            Task{do{_ = try await deviceRequest("command",args:["p_command":.object(["type":.string("select"),"track":.string(track.id),"position":.number(0)])])}catch{notice=error.localizedDescription}};return
+            Task{do{_ = try await deviceRequest("command",args:["p_command":.object(["type":.string("select"),"track":.string(track.id),"position":.number(offset)])])}catch{notice=error.localizedDescription}};return
         }
         let rows=tracks.filter{playable($0)}
         guard rows.contains(where:{$0.id==track.id})else{notice="Esta canción aún no está disponible sin conexión.";return}
         player.originPlaylist=playlist?.id;player.originAlbum=nil
-        player.start(rows,at:track.id)
+        player.start(rows,at:track.id,offset:offset)
         if let playlist{edit(.init(.played,target:playlist.id))}
+    }
+    func addBookmark(label:String){
+        guard let track=player.track else{return}
+        let row=MusicBookmark(track:track.id,time:player.position,label:label)
+        guard row.valid,library.bookmarks.count<500,!library.bookmarks.contains(where:{$0.track==row.track && abs($0.time-row.time)<0.5}) else{return}
+        edit(.init(.addBookmark,target:row.id,bookmark:row))
+    }
+    func playBookmark(_ bookmark:MusicBookmark){
+        guard let song=rows([bookmark.track]).first else{return}
+        play(song,in:[song],offset:bookmark.time)
     }
     func favorite(_ track:Track){edit(.init(.favorite,target:track.id,flag:!library.favorites.contains(track.id)))}
     func createPlaylist(_ name:String){
@@ -424,9 +464,16 @@ final class MobileModel:ObservableObject{
         let token=epoch,disk=store
         let work=Task<UIImage?,Never>{[weak self] in
             guard let self else{return nil}
-            var bytes=disk.artwork(key).flatMap{try? Data(contentsOf:$0)}
+            var bytes=await Task.detached(priority:.utility){disk.artwork(key).flatMap{try? Data(contentsOf:$0)}}.value
             if bytes==nil,!self.offline,self.online{bytes=await fetch()}
-            guard self.epoch==token,!Task.isCancelled,let bytes,let result=UIImage(data:bytes)else{return nil}
+            guard self.epoch==token,!Task.isCancelled,let bytes else{return nil}
+            let cg=await Task.detached(priority:.utility){() -> CGImage? in
+                guard let source=CGImageSourceCreateWithData(bytes as CFData,nil) else{return nil}
+                let options=[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:1024,kCGImageSourceShouldCacheImmediately:true] as CFDictionary
+                return CGImageSourceCreateThumbnailAtIndex(source,0,options)
+            }.value
+            guard self.epoch==token,!Task.isCancelled,let cg else{return nil}
+            let result=UIImage(cgImage:cg)
             if disk.artwork(key)==nil{_ = try? disk.cacheArtwork(bytes,key:key)}
             self.memory.setObject(result,forKey:key as NSString,cost:Int(min(8_000_000,max(1,result.size.width*result.size.height*4))))
             return result
@@ -443,7 +490,7 @@ final class MobileModel:ObservableObject{
         lyricsSaved=saved?.hasText==true
         lyrics=saved ?? LyricDiskCache.read(disk,trackID:track.id,variant:variant)
         if let file=localURL(track),let local=LocalLyrics.read(beside:file){lyrics=local}
-        guard !offline,online,lyrics?.hasWords != true,lyrics?.instrumental != true else{return}
+        guard !offline,online,(!lowPower || lyricsVisible),lyrics?.hasWords != true,lyrics?.instrumental != true else{return}
         lyricsLoading=lyrics==nil
         let cloud=client
         lyricTask=Task{[weak self] in
@@ -538,7 +585,7 @@ extension MobileModel {
         let rows=visible;return await Task.detached(priority:.userInitiated){ConnectionTree(graph:DiscoveryGraph(catalog:rows),root:song,universe:universe)}.value
     }
     func motionURL(_ track:Track)async->URL?{
-        guard motionEnabled,let album=MotionAlbum(track:track),let cache=motionCache else{return nil}
+        guard motionEnabled,!lowPower,let album=MotionAlbum(track:track),let cache=motionCache else{return nil}
         if let file=await cache.cached(album){return file}
         return try? await cache.refresh(album,allowNetwork:!offline && online)
     }
@@ -633,21 +680,23 @@ extension MobileModel{
             while !Task.isCancelled{
                 guard let self,self.epoch==token,!self.offline else{return}
                 if self.online{await self.tickShare()}
-                do{try await Task.sleep(for:.seconds(self.shareSnapshot?.room == nil ? 20:1))}catch{return}
+                do{try await Task.sleep(for:.seconds(self.shareSnapshot?.room == nil ? (self.lowPower ? 30:20):1))}catch{return}
             }
         }}
         if deviceLoop==nil{deviceLoop=Task{[weak self] in
             while !Task.isCancelled{
                 guard let self,self.epoch==token,!self.offline else{return}
                 if self.online,self.shareSnapshot?.room==nil{await self.tickDevice()}
-                do{try await Task.sleep(for:.seconds(5))}catch{return}
+                let idle=self.lowPower && !self.player.wantsPlayback && self.deviceSnapshot?.active() != true && self.shareSnapshot?.room==nil
+                do{try await Task.sleep(for:.seconds(idle ? 12:5))}catch{return}
             }
         }}
         if playbackQueueLoop==nil{playbackQueueLoop=Task{[weak self] in
             while !Task.isCancelled{
                 guard let self,self.epoch==token,!self.offline else{return}
                 if self.online{await self.syncPlaybackQueue()}
-                do{try await Task.sleep(for:.seconds(2))}catch{return}
+                let idle=self.lowPower && !self.player.wantsPlayback && self.deviceSnapshot?.active() != true && self.shareSnapshot?.room==nil
+                do{try await Task.sleep(for:.seconds(idle ? 6:2))}catch{return}
             }
         }}
     }

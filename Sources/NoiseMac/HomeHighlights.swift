@@ -8,6 +8,7 @@ struct MonthlyHighlight:View {
     @State private var presented:WrappedSummary?
     @State private var current:WrappedSummary?
     @Environment(\.noiseVisualsActive) private var visualsActive
+    @Environment(\.noiseWindowVisible) private var windowVisible
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View {
         Group {
@@ -30,13 +31,13 @@ struct MonthlyHighlight:View {
                 }.buttonStyle(.plain).transition(.opacity)
             }
         }
-        .task(id:(model.account?.id ?? "")+"|"+String(visualsActive)) {
-          guard visualsActive else{return}
+        .task(id:(model.account?.id ?? "")+"|"+String(windowVisible)+"|"+String(visualsActive)) {
+          guard windowVisible else{return}
           while !Task.isCancelled {
             let rows=model.listening.rows
             let summary=await Task.detached(priority:.utility) { WrappedSummary(rows:rows) }.value
-            if !Task.isCancelled { withAnimation(reduceMotion ? nil : .easeOut(duration:0.2)) { current=summary } }
-          do{try await Task.sleep(for:.seconds(60))}catch{return}
+            if !Task.isCancelled { withAnimation(reduceMotion || !visualsActive ? nil : .easeOut(duration:0.2)) { current=summary } }
+          do{try await Task.sleep(for:.seconds(visualsActive ? 60:180))}catch{return}
           }
         }
         .sheet(item:$presented) { month in

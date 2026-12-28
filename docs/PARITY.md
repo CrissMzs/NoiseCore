@@ -317,3 +317,9 @@ Documento del NSTableView dimensionado explícitamente al área disponible y al 
 - Ancho compartido de cola/letras guardado localmente mediante UserDefaults; límites adaptados a la ventana y arrastre sin animación del árbol de navegación. Se mantiene la ruta y la cola nativa virtualizada.
 - Moments/DJ y ondas del título del reproductor expandido retirados de Mac, incluida la sincronización de Moments; no se borran sus datos históricos y se mantienen Flow, IA para Nøise Data y otros clientes.
 - Validación: comprobación estática local; pruebas de interacción y compilación de macOS pendientes en Xcode.
+
+
+## 0.83.11 · iOS 0.4.3: primer bloque visual PWA y energía
+- iOS: se portan los componentes de Inicio (carrusel, accesos, recientes, Flow/DJ y playlists), Biblioteca (Sessions, favoritas, descargadas, marcadores y playlists), Buscar (píldora, historial, géneros, filtros y catálogo), mini reproductor persistente y reproductor expandido (portada, controles, letra integrada con roles y sincronización de palabras, gestos), usando la paleta de la PWA para el tema oscuro. Los temas persistidos conservan su elección.
+- Se observan las notificaciones del modo de bajo consumo de Apple en ambos clientes: decoración, vídeo de portadas, medidor visual y refrescos en reposo se reducen; no se interrumpe el transporte ni se sustituye la cola sincronizada. Las letras siguen solicitándose si están visibles.
+- La sincronización de la cola entre plataformas, Nøise Share y el servidor existente no se modifican. Sin medición energética ni comparación visual en hardware real todavía. No se declara coincidencia pixel a pixel; la compilación es responsabilidad de CI/Xcode.
