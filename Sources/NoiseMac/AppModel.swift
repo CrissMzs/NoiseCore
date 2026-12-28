@@ -653,6 +653,14 @@ final class AppModel: ObservableObject {
             if !self.player.wantsLocalPlayback{self.scheduleIdleTrim()}
         }
     }
+    func prepareWindowPresentation(rebuild:Bool){
+        let wasParked=presentation.windowParked
+        // Closing the native window is not an instruction to open the
+        // expanded player again. Preserve the actual browsing route and audio.
+        if rebuild && expandedPlayer{closeExpandedPlayer()}
+        setWindowVisibility(true,parked:false)
+        if wasParked || rebuild{presentation.windowContentRevision &+= 1}
+    }
     func setWindowVisibility(_ visible:Bool,parked:Bool){
         if presentation.windowParked != parked{presentation.windowParked=parked}
         guard windowVisible != visible else{return}

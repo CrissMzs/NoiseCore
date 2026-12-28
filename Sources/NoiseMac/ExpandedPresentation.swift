@@ -61,7 +61,7 @@ struct ExpandedPlayerLayout {
 }
 
 /// A tiny, precomputed color field, derived from the actual cover. No full
-/// window blur, readback or animation loop. The texture is made off-main.
+/// window blur or readback. The texture is made off-main.
 enum ExpandedCoverAtmosphere {
     static func texture(from image:CGImage)->CGImage?{
         let n=32
@@ -109,6 +109,99 @@ enum ExpandedCoverAtmosphere {
         }
         guard let data=CGDataProvider(data:Data(bytes) as CFData)else{return nil}
         return CGImage(width:width,height:height,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:width*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.noneSkipLast.rawValue),provider:data,decode:nil,shouldInterpolate:true,intent:.defaultIntent)
+    }
+}
+
+/// Two oversized low-resolution color fields drift in different directions.
+/// Core Animation interpolates their positions on the compositor, with no
+/// per-frame Swift drawing, artwork decoding, timer, or full-window blur.
+@MainActor
+final class ExpandedAtmosphereView:NSView{
+    private let primary=CALayer(),secondary=CALayer(),shade=CALayer()
+    private var motionEnabled=false
+    private var imageInstalled=false
+    private var laidOutSize:NSSize = .zero
+    private let driftKey="noise.atmosphere.drift"
+
+    override init(frame:NSRect){
+        super.init(frame:frame)
+        wantsLayer=true
+        layer?.masksToBounds=true
+        setFallback(rgb:0x202020)
+        for field in [primary,secondary]{
+            field.contentsGravity = .resize
+            field.minificationFilter = .linear
+            field.magnificationFilter = .linear
+            layer?.addSublayer(field)
+        }
+        secondary.opacity=0.28
+        secondary.transform=CATransform3DMakeRotation(.pi,0,0,1)
+        shade.backgroundColor=NSColor.black.withAlphaComponent(0.20).cgColor
+        layer?.addSublayer(shade)
+    }
+    required init?(coder:NSCoder){return nil}
+    override func hitTest(_ point:NSPoint)->NSView?{nil}
+
+    func setFallback(rgb:UInt32){
+        let red=CGFloat((rgb>>16)&255)/255*0.45
+        let green=CGFloat((rgb>>8)&255)/255*0.45
+        let blue=CGFloat(rgb&255)/255*0.45
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        layer?.backgroundColor=NSColor(srgbRed:red,green:green,blue:blue,alpha:1).cgColor
+        CATransaction.commit()
+    }
+    override func layout(){
+        super.layout()
+        guard bounds.size != laidOutSize else{return}
+        laidOutSize=bounds.size
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        for field in [primary,secondary]{
+            field.bounds=CGRect(x:0,y:0,width:bounds.width*1.46,height:bounds.height*1.46)
+            field.position=CGPoint(x:bounds.midX,y:bounds.midY)
+        }
+        shade.frame=bounds
+        CATransaction.commit()
+        updateDrift()
+    }
+    func setImage(_ image:CGImage?,animated:Bool){
+        let previouslyInstalled=imageInstalled
+        imageInstalled=image != nil
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        for field in [primary,secondary]{
+            if animated{
+                let fade=CATransition();fade.type = .fade;fade.duration=0.8
+                field.add(fade,forKey:"noise.atmosphere.cover")
+            }else{field.removeAnimation(forKey:"noise.atmosphere.cover")}
+            field.contents=image
+        }
+        CATransaction.commit()
+        if previouslyInstalled != imageInstalled{updateDrift()}
+    }
+    func setMotionEnabled(_ enabled:Bool){
+        guard motionEnabled != enabled else{return}
+        motionEnabled=enabled
+        if !enabled{
+            for field in [primary,secondary]{field.removeAnimation(forKey:"noise.atmosphere.cover")}
+        }
+        updateDrift()
+    }
+    private func updateDrift(){
+        for field in [primary,secondary]{field.removeAnimation(forKey:driftKey)}
+        guard motionEnabled,imageInstalled,bounds.width>1,bounds.height>1 else{return}
+        addDrift(to:primary,duration:42,offset:0,direction:1)
+        addDrift(to:secondary,duration:57,offset:1.4,direction:-1)
+    }
+    private func addDrift(to field:CALayer,duration:CFTimeInterval,offset:Double,direction:Double){
+        let orbit=CAKeyframeAnimation(keyPath:"position")
+        orbit.values=(0...16).map{step in
+            let angle=Double(step)/16*2*Double.pi*direction+offset
+            return NSValue(point:CGPoint(x:bounds.midX+bounds.width*0.18*CGFloat(sin(angle)),
+                                        y:bounds.midY+bounds.height*0.16*CGFloat(cos(angle))))
+        }
+        orbit.calculationMode = .cubic
+        orbit.duration=duration
+        orbit.repeatCount = .infinity
+        field.add(orbit,forKey:driftKey)
     }
 }
 

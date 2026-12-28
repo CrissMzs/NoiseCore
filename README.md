@@ -1,4 +1,4 @@
-# NøiseCore · 0.83.3
+# NøiseCore · 0.83.4
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,12 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.83.4 · Atmósfera en movimiento y reapertura (macOS)
+
+- Fondo oscuro multicolor de la portada con dos campos cromáticos de baja resolución en movimiento continuo (42 y 57 s), interpolados por Core Animation; respeta reducir movimiento. Ondas de mayor contraste limitadas al título, incluso mientras se buscan letras. Barra y cursor blancos, salida con X.
+- «Mostrar» reactiva el contenido, cancela el aparcado durante la restauración asíncrona, desoculta la aplicación y reconstruye la vista si la ventana estaba cerrada/aparcada. Conserva la ruta, cola y reproducción. No sustituye la raíz de una ventana existente por una superficie vacía; las animaciones se suspenden cuando no es visible.
+- Sin cambios en iOS/PWA. Pendiente validar la reapertura prolongada y el rendimiento visual en un Mac real.
 
 ## 0.83.3 · Diseño panorámico y letras fluidas (macOS)
 

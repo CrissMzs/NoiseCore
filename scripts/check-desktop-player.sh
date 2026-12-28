@@ -34,6 +34,12 @@ assert 'ExpandedTitleWaveView' in full and '1.0/12' in full and '1.0/30' in full
 assert 'ExpandedPlayerLayout(size:bounds.size)' in full and 'side+(leftWidth-art)/2' in presentation
 assert 'CoverFlipFrame.sample' in presentation and 'ExpandedCoverAtmosphere.texture' in full
 assert 'width=112,height=76' in presentation and 'Task.detached(priority:.utility)' in full
+assert 'CAKeyframeAnimation(keyPath:"position")' in presentation and 'duration:42' in presentation and 'duration:57' in presentation
+assert 'shade.backgroundColor=NSColor.black' in presentation and 'removeAnimation(forKey:driftKey)' in presentation
+assert 'atmosphere.setMotionEnabled(false)' in full and 'atmosphere.setMotionEnabled(motionAllowed)' in full
+assert 'configure(closeButton,"xmark"' in full and 'slider.cell=ExpandedWhiteSliderCell()' in full
+assert 'drawBar(inside rect:NSRect,flipped:Bool)' in full and 'drawKnob(_ knobRect:NSRect)' in full
+assert 'player.playing && wavesAllowed' in full and 'player.playing && lyricPane.hasPage' not in full
 assert 'Task.detached(priority:.utility)' in full and 'request.run' in full
 assert 'systemUptime+12' in full and 'now>=deadline' in full and 'cancelLyrics()' in full
 assert 'lyricToken==token' in full and 'dismantleNSView' in full and 'timer?.invalidate()' in full
@@ -114,7 +120,12 @@ print('Playback cache: queue-aware rolling window, background staging and isolat
 window=(sources/'MenuBarLifecycle.swift').read_text()
 pool=(sources/'WindowPerformance.swift').read_text()
 assert 'didChangeOcclusionStateNotification' in window and 'setWindowVisibility(false,parked:true)' in window
-assert 'presentation.windowParked' in (sources/'NoiseMacApp.swift').read_text()
+host=(sources/'NoiseMacApp.swift').read_text()
+assert 'MainView(model:model).equatable()' in host and '.id(presentation.windowContentRevision)' in host
+assert 'Color.clear}' not in host
+assert 'NSApp.unhide(nil)' in window and 'prepareWindowPresentation(rebuild:' in window
+assert 'restoreToken != nil' in window and 'windowContentRevision &+= 1' in model
+assert 'if rebuild && expandedPlayer{closeExpandedPlayer()}' in model
 assert 'releaseIdleResources' in native and '!wantsPlay,!playing,!loading' in native
 assert 'active<limit' in pool and 'job.users.isEmpty' in pool and 'cancelWaiting' in pool
 assert 'noiseVisualsActive' in (sources/'MotionCover.swift').read_text()

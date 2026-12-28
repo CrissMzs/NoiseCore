@@ -50,6 +50,7 @@ struct NoiseMacApp: App {
 final class MacPresentationState:ObservableObject {
     @Published var visualsActive=true
     @Published var windowParked=false
+    @Published var windowContentRevision:UInt=0
     @Published var settings=false
     @Published var mix:MixEditorContext?
 }
@@ -60,10 +61,11 @@ private struct MacWindowHost:View{
     @State private var themeRevision=0
     var body:some View{
         let _=themeRevision
-        Group{
-            if presentation.windowParked && !presentation.settings && presentation.mix==nil{Color.clear}
-            else{MainView(model:model).equatable()}
-        }
+        // A parked/occluded window is not an empty view. SwiftUI may retain
+        // this host across close/reopen; the content must be mountable even
+        // before the native window has reported its first visible frame.
+        MainView(model:model).equatable()
+            .id(presentation.windowContentRevision)
             .preferredColorScheme(model.theme == .light ? .light : model.theme == .system ? nil:.dark)
             .tint(model.color)
             .sheet(isPresented:$presentation.settings){SettingsView(model:model)}

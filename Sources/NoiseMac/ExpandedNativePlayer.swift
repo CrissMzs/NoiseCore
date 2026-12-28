@@ -25,7 +25,7 @@ final class ExpandedNativePlayerView:NSView {
     private let player:NativePlayer
     private let log=Logger(subsystem:"com.noise.core",category:"ExpandedPlayer")
     private let cover=ExpandedCoverView(frame:.zero)
-    private let atmosphere=CALayer()
+    private let atmosphere=ExpandedAtmosphereView(frame:.zero)
     private let title=NSButton(),artist=NSButton(),favorite=NSButton(),closeButton=NSButton()
     private let previous=NSButton(),playPause=NSButton(),next=NSButton()
     private let elapsed=NSTextField(labelWithString:"0:00"),remaining=NSTextField(labelWithString:"0:00")
@@ -64,11 +64,8 @@ final class ExpandedNativePlayerView:NSView {
         wantsLayer=true
         layer?.backgroundColor=NSColor(white:0.125,alpha:1).cgColor
         appearance=NSAppearance(named:.darkAqua)
-        atmosphere.contentsGravity = .resize
-        atmosphere.opacity=1
-        layer?.insertSublayer(atmosphere,at:0)
         previousIndex=player.index
-        configure(closeButton,"arrow.down.right.and.arrow.up.left","Cerrar pantalla completa",#selector(exitExpanded),size:20)
+        configure(closeButton,"xmark","Cerrar pantalla completa",#selector(exitExpanded),size:20)
         closeButton.keyEquivalent="\u{1b}";closeButton.keyEquivalentModifierMask=[]
         closeButton.setAccessibilityIdentifier("noise.closeExpandedPlayer")
         configure(favorite,"heart","Favorito",#selector(toggleFavorite),size:22)
@@ -82,11 +79,14 @@ final class ExpandedNativePlayerView:NSView {
             field.textColor=NSColor(white:0.74,alpha:1)
         }
         elapsed.alignment = .left;remaining.alignment = .right
+        slider.cell=ExpandedWhiteSliderCell()
+        slider.minValue=0;slider.maxValue=1;slider.doubleValue=0;slider.sliderType = .linear
         slider.isContinuous=false;slider.target=self;slider.action=#selector(seek)
+        slider.setAccessibilityLabel("Progreso de reproducción")
         retry.target=self;retry.action=#selector(retryLyrics);retry.isHidden=true
         lyricPane.seek={[weak self] time in self?.player.seek(time)}
         // No auxiliary layers cover the exit button.
-        let views:[NSView]=[cover,waves,title,artist,favorite,elapsed,slider,remaining,previous,playPause,next,lyricPane,retry,closeButton]
+        let views:[NSView]=[atmosphere,cover,waves,title,artist,favorite,elapsed,slider,remaining,previous,playPause,next,lyricPane,retry,closeButton]
         for view in views{addSubview(view)}
         log.debug("mounted expanded player")
     }
@@ -108,9 +108,7 @@ final class ExpandedNativePlayerView:NSView {
     override func layout(){
         super.layout()
         let layout=ExpandedPlayerLayout(size:bounds.size)
-        CATransaction.begin();CATransaction.setDisableActions(true)
         atmosphere.frame=bounds
-        CATransaction.commit()
         closeButton.frame=layout.close;cover.frame=layout.cover
         waves.frame=layout.title;title.frame=layout.title
         artist.frame=layout.artist;favorite.frame=layout.favorite
@@ -138,6 +136,7 @@ final class ExpandedNativePlayerView:NSView {
         motionAllowed = !UserDefaults.standard.bool(forKey:"noiseDisableMotion") && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         wavesAllowed=motionAllowed && !UserDefaults.standard.bool(forKey:"noiseDisableWaves")
         lyricPane.reduceMotion = !motionAllowed
+        atmosphere.setMotionEnabled(motionAllowed)
         let clock=Timer(timeInterval:1.0/30,repeats:true){[weak self] _ in
             MainActor.assumeIsolated{if let self{self.tick()}}
         }
@@ -145,6 +144,7 @@ final class ExpandedNativePlayerView:NSView {
     }
     private func pauseUpdates(clear:Bool){
         timer?.invalidate();timer=nil
+        atmosphere.setMotionEnabled(false);waves.setPhase(nil)
         artworkTask?.cancel();artworkTask=nil
         cancelLyrics()
         if clear{artKey=nil;lyricKey=nil;didRenderInitialFrame=false;lastControlClock=0;lastWaveClock=0}
@@ -167,8 +167,8 @@ final class ExpandedNativePlayerView:NSView {
         let currentTheme=model.theme.rawValue+"|"+model.paletteID
         if themeKey != currentTheme{
             themeKey=currentTheme
-            let rgb:UInt32=model.theme == .monochrome ? 0x202020 : model.theme == .oled ? 0x000000 : (model.appearance(dark:true)?.background ?? 0x171520)
-            layer?.backgroundColor=NSColor(srgbRed:CGFloat((rgb>>16)&255)/255,green:CGFloat((rgb>>8)&255)/255,blue:CGFloat(rgb&255)/255,alpha:1).cgColor
+            let rgb:UInt32=model.theme == .oled ? 0x000000 : (model.appearance(dark:true)?.background ?? 0x202020)
+            atmosphere.setFallback(rgb:rgb)
         }
         let song=player.track
         let account=model.account?.id ?? "local"
@@ -242,18 +242,12 @@ final class ExpandedNativePlayerView:NSView {
         lyricPane.advance(to:sample+interpolation,clock:now)
         if now-lastWaveClock>=1.0/12{
             lastWaveClock=now
-            let animate=player.playing && lyricPane.hasPage && wavesAllowed
+            let animate=player.playing && wavesAllowed
             waves.setPhase(animate ? now.truncatingRemainder(dividingBy:120)*2:nil)
         }
     }
     private func setAtmosphere(_ image:CGImage?,animated:Bool){
-        if animated{
-            let fade=CATransition();fade.type = .fade;fade.duration=0.65
-            atmosphere.add(fade,forKey:"noise.cover.atmosphere")
-        }
-        CATransaction.begin();CATransaction.setDisableActions(true)
-        atmosphere.contents=image
-        CATransaction.commit()
+        atmosphere.setImage(image,animated:animated)
     }
     private func beginLyrics(_ request:ExpandedLyricsRequest){
         cancelLyrics()
@@ -319,15 +313,40 @@ private final class ExpandedTitleWaveView:NSView{
     override func hitTest(_ point:NSPoint)->NSView?{nil}
     override func draw(_ dirtyRect:NSRect){
         guard let phase else{return}
-        for layer in 0..<2{
+        for layer in 0..<3{
             let path=NSBezierPath()
-            for step in 0...28{
-                let t=Double(step)/28
-                let p=NSPoint(x:bounds.width*CGFloat(t),y:bounds.height*CGFloat(0.5+sin(t*Double.pi*3+phase+Double(layer)*1.5)*0.2))
+            for step in 0...48{
+                let t=Double(step)/48
+                let p=NSPoint(x:bounds.width*CGFloat(t),y:bounds.height*CGFloat(0.5+sin(t*Double.pi*3+phase+Double(layer)*1.15)*(0.34-Double(layer)*0.045)))
                 if step==0{path.move(to:p)}else{path.line(to:p)}
             }
-            NSColor.white.withAlphaComponent(layer==0 ? 0.13:0.06).setStroke()
-            path.lineWidth=layer==0 ? 2:4;path.stroke()
+            NSColor.white.withAlphaComponent(layer==0 ? 0.48 : layer==1 ? 0.25:0.14).setStroke()
+            path.lineWidth=layer==0 ? 1.8:2.7;path.lineCapStyle = .round;path.stroke()
         }
+    }
+}
+
+
+// Keep AppKit's native mouse/keyboard/accessibility tracking but draw a
+// neutral transport. The system/theme accent must never tint this slider.
+@MainActor
+private final class ExpandedWhiteSliderCell:NSSliderCell{
+    override func drawBar(inside rect:NSRect,flipped:Bool){
+        let track=NSRect(x:rect.minX,y:rect.midY-1.5,width:rect.width,height:3)
+        NSColor.white.withAlphaComponent(isEnabled ? 0.29:0.15).setFill()
+        NSBezierPath(roundedRect:track,xRadius:1.5,yRadius:1.5).fill()
+        let span=maxValue-minValue
+        let progress=span>0 ? max(0,min(1,(doubleValue-minValue)/span)):0
+        let filled=NSRect(x:track.minX,y:track.minY,width:track.width*CGFloat(progress),height:track.height)
+        if filled.width>0{
+            NSColor.white.withAlphaComponent(isEnabled ? 0.96:0.4).setFill()
+            NSBezierPath(roundedRect:filled,xRadius:1.5,yRadius:1.5).fill()
+        }
+    }
+    override func drawKnob(_ knobRect:NSRect){
+        let diameter=min(10,knobRect.width,knobRect.height)
+        let dot=NSRect(x:knobRect.midX-diameter/2,y:knobRect.midY-diameter/2,width:diameter,height:diameter)
+        NSColor.white.withAlphaComponent(isEnabled ? 1:0.4).setFill()
+        NSBezierPath(ovalIn:dot).fill()
     }
 }

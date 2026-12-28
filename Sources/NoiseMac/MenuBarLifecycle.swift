@@ -11,6 +11,7 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
     private var started = false
     private var closingToTray = false
     private var terminating = false
+    private var restoreToken:UUID?
 
     func applicationWillFinishLaunching(_ notification:Notification){
         NSApp.setActivationPolicy(.regular)
@@ -46,6 +47,7 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
     @objc private func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === mainWindow else { return }
         mainWindow = nil
+        restoreToken=nil
         model?.setWindowVisibility(false,parked:true)
         guard !terminating else { return }
         closingToTray = true
@@ -56,29 +58,69 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
         }
     }
 
-    func show(openWindow: () -> Void) {
-        closingToTray = false
+    func show(openWindow: @escaping @MainActor () -> Void) {
+        // SwiftUI's openWindow can attach its NSWindow on a later run-loop
+        // pass. Treat the explicit Show intent as authoritative until then.
+        let token=UUID()
+        restoreToken=token
+        closingToTray=false
+        model?.prepareWindowPresentation(rebuild:mainWindow==nil)
         NSApp.setActivationPolicy(.regular)
-        if let window = mainWindow {
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            openWindow()
-        }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.unhide(nil)
+        presentWindow(openWindow)
+        NSApp.activate(ignoringOtherApps:true)
         refreshVisibility()
+
+        // Reconcile the asynchronous scene attachment. Retry opening once
+        // if it did not attach; neither a stale occlusion event nor the
+        // accessory-policy transition should park the new window.
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.35){[weak self] in
+            guard let self,self.restoreToken==token,!self.terminating else{return}
+            if self.mainWindow==nil || self.mainWindow?.isVisible==false{
+                self.presentWindow(openWindow)
+                NSApp.activate(ignoringOtherApps:true)
+            }
+            self.refreshVisibility()
+        }
+        DispatchQueue.main.asyncAfter(deadline:.now()+1.4){[weak self] in
+            guard let self,self.restoreToken==token else{return}
+            self.restoreToken=nil
+            self.refreshVisibility()
+        }
     }
 
-    private static let visibilityNotifications:[Notification.Name]=[NSWindow.didChangeOcclusionStateNotification,NSWindow.didMiniaturizeNotification,NSWindow.didDeminiaturizeNotification]
-    @objc private func windowVisibilityChanged(_ notification:Notification){DispatchQueue.main.async{[weak self] in self?.refreshVisibility()}}
+    private func presentWindow(_ openWindow: @MainActor () -> Void){
+        if let window=mainWindow{
+            if window.isMiniaturized{window.deminiaturize(nil)}
+            window.makeKeyAndOrderFront(nil)
+            window.contentView?.needsLayout=true
+            window.contentView?.needsDisplay=true
+        }else{openWindow()}
+    }
+    private static let visibilityNotifications:[Notification.Name]=[
+        NSWindow.didChangeOcclusionStateNotification,NSWindow.didMiniaturizeNotification,
+        NSWindow.didDeminiaturizeNotification,NSWindow.didBecomeKeyNotification,NSWindow.didBecomeMainNotification
+    ]
+    @objc private func windowVisibilityChanged(_ notification:Notification){
+        if notification.name==NSWindow.didMiniaturizeNotification{restoreToken=nil}
+        DispatchQueue.main.async{[weak self] in self?.refreshVisibility()}
+    }
     private func refreshVisibility(){
         guard let model else{return}
         let visible=mainWindow.map{!NSApp.isHidden && !$0.isMiniaturized && $0.isVisible && ($0.occlusionState.contains(.visible) || $0.attachedSheet?.occlusionState.contains(.visible)==true)} ?? false
-        let parked=mainWindow.map{NSApp.isHidden || $0.isMiniaturized} ?? true
+        if restoreToken != nil{
+            if !visible{return}
+            restoreToken=nil
+        }
+        let parked=mainWindow.map{NSApp.isHidden || $0.isMiniaturized || !$0.isVisible} ?? true
         model.setWindowVisibility(visible,parked:parked)
     }
-    func applicationDidHide(_ notification:Notification){model?.setWindowVisibility(false,parked:true)}
+    func applicationDidHide(_ notification:Notification){
+        restoreToken=nil
+        model?.setWindowVisibility(false,parked:true)
+    }
     func applicationDidUnhide(_ notification:Notification){refreshVisibility()}
+    func applicationDidBecomeActive(_ notification:Notification){refreshVisibility()}
 
     func quit() {
         // Same termination path as Cmd-Q, including the existing offline
@@ -90,6 +132,7 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         terminating = true
+        restoreToken=nil
         closingToTray = false
         model?.share.rememberAbandon()
         model?.flushListening()
