@@ -26,15 +26,24 @@ player=(sources/'PlayerViews.swift').read_text()
 assert 'ActivityCloudButton(model:model,color:colors.muted,anchorActive:!model.expandedPlayer)' in player
 full=(sources/'ExpandedNativePlayer.swift').read_text()
 request=(sources/'ExpandedLyricsRequest.swift').read_text()
+canvas=(sources/'ExpandedLyricCanvas.swift').read_text()
+presentation=(sources/'ExpandedPresentation.swift').read_text()
 assert 'struct FullPlayer:NSViewRepresentable' in full and 'final class ExpandedNativePlayerView:NSView' in full
 assert all(name not in full for name in ['NoiseDataPanel','ActivityCloudButton','LyricRibbons','MomentBackdrop','.blur(','useVisualMeter','MotionCover','@ObservedObject','ProgressView(','TimelineView(','ScrollViewReader(','GeometryReader('])
-assert 'ExpandedTitleWaveView' in full and 'height:32' in full and '1.0/12' in full
+assert 'ExpandedTitleWaveView' in full and '1.0/12' in full and '1.0/30' in full
+assert 'ExpandedPlayerLayout(size:bounds.size)' in full and 'side+(leftWidth-art)/2' in presentation
+assert 'CoverFlipFrame.sample' in presentation and 'ExpandedCoverAtmosphere.texture' in full
+assert 'width=112,height=76' in presentation and 'Task.detached(priority:.utility)' in full
 assert 'Task.detached(priority:.utility)' in full and 'request.run' in full
 assert 'systemUptime+12' in full and 'now>=deadline' in full and 'cancelLyrics()' in full
 assert 'lyricToken==token' in full and 'dismantleNSView' in full and 'timer?.invalidate()' in full
 assert 'exitExpanded(){stop();model?.closeExpandedPlayer()}' in full
 assert 'LyricDiskCache.read' in request and 'LocalLyrics.read' in request
-assert 'start+9' in full and '.prefix(4)' in full and 'word.progress(at:position)' in full
+assert 'base+9' in canvas and '.prefix(4)' in canvas and 'word.timing.progress(at:position)' in canvas
+assert 'CTLineDraw' in canvas and 'context.addPath(clip);context.clip()' in canvas
+assert 'centerY=bounds.midY' in canvas and 'distance*(1-exp(-dt*12))' in canvas
+assert 'layoutOrder.count>=56' in canvas and 'LyricVoiceTimeline(grouped+' in request
+assert 'let local=saved==nil ? sidecar():nil' in request
 assert 'guard !expandedPlayer else{return}' in model.split('func loadLyrics(')[1]
 assert '.opacity(model.expandedPlayer' not in main
 assert 'if showingExpanded {' in main and 'FullPlayer(model:model,player:model.player)' in main
@@ -46,7 +55,7 @@ lyrics=model.split('func loadLyrics(')[1]
 assert 'Task.detached(priority:.utility)' in lyrics and 'PreparedLyrics' in lyrics
 render=(sources/'LyricRendering.swift').read_text().split('struct SyncedLyricsView:')[1].split('struct LyricSettingsPanel:')[0]
 assert '@ObservedObject' not in render and 'player.$position.removeDuplicates()' in render
-print('Expanded player: isolated AppKit draw, cancellable 12-second lyric lookup, bounded text, Mac-only graph removal.')
+print('Expanded player: isolated AppKit layout, CoreText fill and scrolling, native cover flip and off-main palette, bounded lyric lookup.')
 assert '.overlayPreferenceValue(ActivityCloudAnchor.self)' in main
 settings=(sources/'SettingsView.swift').read_text()
 assert 'ActivityCloudButton(' in settings and '.overlayPreferenceValue(ActivityCloudAnchor.self)' in settings

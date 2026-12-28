@@ -31,15 +31,24 @@ struct ExpandedLyricsRequest:Sendable {
         return url.flatMap{LocalLyrics.read(beside:$0)}
     }
 
+    private static func voiceCount(_ document:LyricsDocument?)->Int{
+        document?.lines.reduce(0){count,line in
+            let tagged=line.role == .background || line.role == .parallel || line.role == .chorus
+            let words=line.words?.filter{$0.role == .background || $0.role == .parallel}.count ?? 0
+            return count+(tagged ? 1:0)+(line.backing?.count ?? 0)+words
+        } ?? 0
+    }
     /// Called only by a detached utility task. Results are streamed as they
     /// arrive. The native view owns a separate deadline and never awaits us.
     func run(deliver:@escaping @Sendable (ExpandedLyricPage)async->Void)async {
         guard !Task.isCancelled else{return}
         let saved=try? store.read(LyricsDocument.self,name:downloadKey)
-        if saved==nil,let local=sidecar(),!Task.isCancelled{
-            await deliver(ExpandedLyricPage(local,preferences:preferences));return
-        }
-        var best=saved ?? sessionDocument ?? LyricDiskCache.read(store,trackID:track.id,variant:cacheKey)
+        let local=saved==nil ? sidecar():nil
+        // A local ordinary LRC appears immediately but does not prevent a
+        // word-timed provider from upgrading it when online.
+        let cached=sessionDocument ?? LyricDiskCache.read(store,trackID:track.id,variant:cacheKey)
+        var best=saved ?? local ?? cached
+        if let cached,let current=best,cached.rank(preferences:preferences)>current.rank(preferences:preferences){best=cached}
         if best==nil,preferences.effectiveProvider != .karalyr{
             best=try? store.read(LyricsDocument.self,name:"lyrics-"+OfflineStore.digest(track.id))
         }
@@ -60,7 +69,8 @@ struct ExpandedLyricsRequest:Sendable {
                 guard !Task.isCancelled else{group.cancelAll();return}
                 guard let candidate else{continue}
                 let rank=candidate.rank(preferences:prefs),current=best?.rank(preferences:prefs) ?? 0
-                if rank>current || (rank==current && rank>0 && candidate.source==prefs.effectiveProvider){
+                let richerVoices=rank==current && rank>0 && Self.voiceCount(candidate)>Self.voiceCount(best)
+                if rank>current || richerVoices || (rank==current && rank>0 && candidate.source==prefs.effectiveProvider){
                     best=candidate
                     let page=ExpandedLyricPage(candidate,preferences:prefs)
                     guard !Task.isCancelled else{group.cancelAll();return}
@@ -87,11 +97,73 @@ struct ExpandedLyricPage:Sendable {
     let instrumental:Bool
     let wordSync:Bool
     init(_ doc:LyricsDocument,preferences:LyricPreferences){
-        let ordered=Array(doc.lines.prefix(4000)).sorted{($0.time,$0.id)<($1.time,$1.id)}
-        rows=ordered.count<=400 ? LyricPresentation.grouped(ordered):ordered
-        voices=LyricVoiceTimeline(rows)
+        let ordered=Self.prepare(doc.lines)
+        // Long documents retain explicit secondary voices without a quadratic
+        // grouping pass. Ordinary songs use the complete shared vocal grouping.
+        let grouped=ordered.count<=400 ? LyricPresentation.grouped(ordered):ordered
+        if ordered.count>400{
+            let primary=grouped.filter{$0.role != .background && $0.role != .parallel}
+            rows=primary.isEmpty ? grouped:primary
+        }else{rows=grouped}
+        voices=LyricVoiceTimeline(grouped+ordered.filter{!($0.backing ?? []).isEmpty})
         instrumental=doc.instrumental
         wordSync=preferences.wordSync
         plain=rows.isEmpty ? doc.plain.split(separator:"\n",omittingEmptySubsequences:false).prefix(2000).map{String($0.prefix(600))}:[]
     }
+    private static func prepare(_ lines:[LyricLine])->[LyricLine]{
+        let ordered=Array(lines.prefix(4000)).filter{$0.time.isFinite}.sorted{($0.time,$0.id)<($1.time,$1.id)}
+        var nextTimes=[Double?](repeating:nil,count:ordered.count),next:Double?=nil
+        for i in ordered.indices.reversed(){
+            if i+1<ordered.count,ordered[i+1].time>ordered[i].time+0.001{next=ordered[i+1].time}
+            nextTimes[i]=next
+        }
+        var result:[LyricLine]=[],leadEnd = -Double.infinity
+        for (i,raw) in ordered.enumerated(){
+            var line=raw
+            // A chorus is a normal sung line unless its real interval is
+            // concurrent with an existing lead. Only then is it a second voice.
+            if line.role == .chorus,line.time<leadEnd,line.endOf>line.time,line.endOf<=leadEnd{line.role = .parallel}
+            let text=line.text.trimmingCharacters(in:.whitespacesAndNewlines)
+            if line.role==nil,text.hasPrefix("("),text.hasSuffix(")"){line.role = .background}
+            let secondary=line.role == .background || line.role == .parallel
+            if secondary,line.endOf<=line.time,let next=nextTimes[i]{line.end=next}
+            // The LRC parser merges duplicate timestamps with a newline.
+            // Separate simultaneous lines only if no per-word timings exist.
+            let parts=line.words?.isEmpty != false ? line.text.split(separator:"\n",omittingEmptySubsequences:true).map(String.init):[]
+            if parts.count>1,let end=nextTimes[i],end>line.time,!secondary{
+                line.text=parts[0];line.end=max(line.endOf,end);line.role = .lead
+                for part in parts.dropFirst().prefix(4){
+                    let role:LyricRole=part.trimmingCharacters(in:.whitespaces).hasPrefix("(") ? .background:.parallel
+                    result.append(LyricLine(id:result.count,time:line.time,text:part,end:end,role:role))
+                }
+            }
+            // Collect contiguous provider-labelled backing words into one
+            // complete voice, instead of showing a separate voice per word.
+            if let words=line.words,!words.isEmpty,!secondary{
+                var main:[LyricWord]=[],backing=line.backing ?? [],pending:[LyricWord]=[]
+                func flush(){
+                    guard let first=pending.first,let last=pending.last else{return}
+                    let end=pending.map(\.end).max() ?? last.end
+                    if end>first.start{
+                        backing.append(LyricLine(id:backing.count,time:first.start,text:pending.map(\.text).joined(),end:end,words:pending,role:first.role == .parallel ? .parallel:.background,vocalist:first.vocalist ?? line.vocalist))
+                    }else{main+=pending}
+                    pending=[]
+                }
+                for word in words{
+                    if word.role == .background || word.role == .parallel{
+                        if let prior=pending.last,prior.role != word.role || prior.vocalist != word.vocalist{flush()}
+                        pending.append(word)
+                    }else{flush();main.append(word)}
+                }
+                flush()
+                if !main.isEmpty,main.count != words.count{
+                    line.words=main;line.text=main.map(\.text).joined();line.backing=backing
+                }
+            }
+            if !secondary{leadEnd=max(leadEnd,line.endOf)}
+            line.id=result.count;result.append(line)
+        }
+        return result.sorted{($0.time,$0.id)<($1.time,$1.id)}
+    }
+
 }

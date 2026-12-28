@@ -48,58 +48,32 @@ struct MainView: View,Equatable {
 
     var body: some View {
         let _=layoutRevision
-        Group {
-            // Mutually exclusive trees: a hidden library still lays out, subscribes
-            // to the model and retains its GPU surfaces. Never mount both players.
-            if showingExpanded {
-                FullPlayer(model:model,player:model.player)
-            } else {
-            HStack(spacing: 0) {
-                sidebar
-                Rectangle().fill(colors.line).frame(width: 1)
-                VStack(spacing: 0) {
-                    DesktopPlayerBar(model:model,player:model.player,colors:colors)
-                    if model.share.party != nil{PartyRibbon(model:model,share:model.share)}
-                    Rectangle().fill(colors.line).frame(height:1)
-                    HStack(spacing:0){
-                    VStack(spacing:0){
-                    if case .chat(let peer, let name) = model.route {
-                        ChatPageView(model: model, peer: peer, name: name).id(peer)
-                            .padding(.horizontal, 30).padding(.bottom, 14)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 22) { page }
-                            .frame(maxWidth: 1160, alignment: .leading)
-                            .padding(.horizontal, 30).padding(.top, 25).padding(.bottom, 30)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                    }.defaultScrollAnchor(.top)
-                     .id(model.route)
-                     .overlay(alignment:.trailing){
-                         if model.route == .home,model.account != nil,!model.isOffline,visualsActive,!model.expandedPlayer{
-                             FriendEdgeRail(model:model,activity:model.friendActivity)
-                         }
-                     }
-                     .transition(reduceMotion ? .identity : .opacity)
-                     .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:model.route)
-                    }
-                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
-                    if model.lyricsSidebar {
-                        Rectangle().fill(colors.line).frame(width:1)
-                        DesktopLyricsSidebar(model:model,player:model.player,colors:colors)
-                            .frame(width:280)
-                            .transition(reduceMotion ? .identity:.move(edge:.trailing).combined(with:.opacity))
-                    }
-                    }.animation(reduceMotion ? nil:.easeInOut(duration:0.23),value:model.lyricsSidebar)
-                }.background(colors.background)
+        presentedContent
+        .confirmationDialog("¿Eliminar esta playlist?", isPresented: $showDelete, titleVisibility: .visible) {
+            Button("Eliminar", role: .destructive) {
+                if let id = deleteID { model.edit(LibraryOperation(.deletePlaylist, target: id)); model.navigate(.library, topLevel: true) }
             }
-            .overlay(alignment:.topTrailing){PreviewToast(preview:model.preview).padding(.top,88).padding(.trailing,18)}
-            .overlayPreferenceValue(ActivityCloudAnchor.self){anchor in
-                if !model.settings { ActivityAttentionOverlay(model:model,telegram:model.telegram,anchor:anchor) }
-            }
-            .overlay(alignment:.bottom){StatusBanner(model:model)}
-            }
-        }
+        } message: { Text("Se eliminará de tu biblioteca y, si iniciaste sesión, de los demás dispositivos sincronizados.") }
+        .onReceive(model.layoutChanges){_ in if !showingExpanded{layoutRevision+=1}}
+        .onReceive(model.navigationChanges){_ in if !showingExpanded{layoutRevision+=1}}
+        .onChange(of: model.route) { _, value in if value == .search { searchFocused = true } }
+        .onChange(of:model.globalCatalogIdentity){_,value in if directScope != value{directScope=nil};requestedGlobal=nil;globalSearch.clear()}
+        .onChange(of:model.globalCatalogScope){_,value in if value==nil{globalSearch.clear()}}
+    }
+
+    private var presentedContent:some View{
+        lifecycleContent
+        .sheet(item:Binding(get:{model.shareTarget},set:{model.shareTarget=$0})){target in MusicSharePanel(model:model,target:target)}
+        .sheet(item:Binding(get:{model.bookmarkTrack},set:{model.bookmarkTrack=$0})){song in BookmarkEditor(model:model,song:song).id(song.id)}
+        .sheet(item:$reorderPlaylist){playlist in PlaylistOrderEditor(model:model,playlist:playlist)}
+        .sheet(item:$addToPlaylist){playlist in PlaylistTrackPicker(model:model,playlist:playlist)}
+        .sheet(item:$albumMaintenance){target in AlbumMaintenancePanel(model:model,target:target)}
+        .sheet(item:$artistMaintenance){target in ArtistMaintenancePanel(model:model,target:target)}
+        .sheet(isPresented:$playlistEditor){playlistEditorContent}
+    }
+
+    private var lifecycleContent:some View{
+        mountedContent
         .onReceive(model.$expandedPlayer.removeDuplicates().receive(on:RunLoop.main)){expanded in
             guard showingExpanded != expanded else{return}
             // No animated transition across two full-window layout trees.
@@ -115,13 +89,67 @@ struct MainView: View,Equatable {
         }
         .foregroundStyle(colors.text)
         .background(colors.background)
-        .sheet(item:Binding(get:{model.shareTarget},set:{model.shareTarget=$0})){target in MusicSharePanel(model:model,target:target)}
-        .sheet(item:Binding(get:{model.bookmarkTrack},set:{model.bookmarkTrack=$0})){song in BookmarkEditor(model:model,song:song).id(song.id)}
-        .sheet(item:$reorderPlaylist){playlist in PlaylistOrderEditor(model:model,playlist:playlist)}
-        .sheet(item:$addToPlaylist){playlist in PlaylistTrackPicker(model:model,playlist:playlist)}
-        .sheet(item:$albumMaintenance){target in AlbumMaintenancePanel(model:model,target:target)}
-        .sheet(item:$artistMaintenance){target in ArtistMaintenancePanel(model:model,target:target)}
-        .sheet(isPresented: $playlistEditor) {
+    }
+
+    @ViewBuilder private var mountedContent:some View{
+        // Mutually exclusive trees. The native expanded view never mounts
+        // concurrently with the browsing hierarchy.
+        if showingExpanded {
+            FullPlayer(model:model,player:model.player)
+        }else{
+            desktopContent
+        }
+    }
+
+    private var desktopContent:some View{
+        HStack(spacing:0){
+            sidebar
+            Rectangle().fill(colors.line).frame(width:1)
+            VStack(spacing:0){
+                DesktopPlayerBar(model:model,player:model.player,colors:colors)
+                if model.share.party != nil{PartyRibbon(model:model,share:model.share)}
+                Rectangle().fill(colors.line).frame(height:1)
+                HStack(spacing:0){
+                    desktopPage.frame(maxWidth:.infinity,maxHeight:.infinity)
+                    if model.lyricsSidebar{
+                        Rectangle().fill(colors.line).frame(width:1)
+                        DesktopLyricsSidebar(model:model,player:model.player,colors:colors)
+                            .frame(width:280)
+                            .transition(reduceMotion ? .identity:.move(edge:.trailing).combined(with:.opacity))
+                    }
+                }.animation(reduceMotion ? nil:.easeInOut(duration:0.23),value:model.lyricsSidebar)
+            }.background(colors.background)
+        }
+        .overlay(alignment:.topTrailing){PreviewToast(preview:model.preview).padding(.top,88).padding(.trailing,18)}
+        .overlayPreferenceValue(ActivityCloudAnchor.self){anchor in
+            if !model.settings{ActivityAttentionOverlay(model:model,telegram:model.telegram,anchor:anchor)}
+        }
+        .overlay(alignment:.bottom){StatusBanner(model:model)}
+    }
+
+    @ViewBuilder private var desktopPage:some View{
+        if case .chat(let peer,let name)=model.route{
+            ChatPageView(model:model,peer:peer,name:name).id(peer)
+                .padding(.horizontal,30).padding(.bottom,14)
+        }else{
+            ScrollView{
+                VStack(alignment:.leading,spacing:22){page}
+                    .frame(maxWidth:1160,alignment:.leading)
+                    .padding(.horizontal,30).padding(.top,25).padding(.bottom,30)
+                    .frame(maxWidth:.infinity,alignment:.center)
+            }.defaultScrollAnchor(.top)
+             .id(model.route)
+             .overlay(alignment:.trailing){
+                 if model.route == .home,model.account != nil,!model.isOffline,visualsActive,!model.expandedPlayer{
+                     FriendEdgeRail(model:model,activity:model.friendActivity)
+                 }
+             }
+             .transition(reduceMotion ? .identity:.opacity)
+             .animation(reduceMotion ? nil:.easeOut(duration:0.16),value:model.route)
+        }
+    }
+
+    private var playlistEditorContent:some View{
             VStack(alignment: .leading, spacing: 17) {
                 Text(editingPlaylist == nil ? "Nueva playlist" : "Editar playlist").font(.title2.bold())
                 TextField("Nombre", text: $playlistName).textFieldStyle(.roundedBorder)
@@ -135,17 +163,6 @@ struct MainView: View,Equatable {
                     }.buttonStyle(.borderedProminent).disabled(playlistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).keyboardShortcut(.defaultAction)
                 }
             }.padding(24).frame(width: 390)
-        }
-        .confirmationDialog("¿Eliminar esta playlist?", isPresented: $showDelete, titleVisibility: .visible) {
-            Button("Eliminar", role: .destructive) {
-                if let id = deleteID { model.edit(LibraryOperation(.deletePlaylist, target: id)); model.navigate(.library, topLevel: true) }
-            }
-        } message: { Text("Se eliminará de tu biblioteca y, si iniciaste sesión, de los demás dispositivos sincronizados.") }
-        .onReceive(model.layoutChanges){_ in if !showingExpanded{layoutRevision+=1}}
-        .onReceive(model.navigationChanges){_ in if !showingExpanded{layoutRevision+=1}}
-        .onChange(of: model.route) { _, value in if value == .search { searchFocused = true } }
-        .onChange(of:model.globalCatalogIdentity){_,value in if directScope != value{directScope=nil};requestedGlobal=nil;globalSearch.clear()}
-        .onChange(of:model.globalCatalogScope){_,value in if value==nil{globalSearch.clear()}}
     }
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 7) {

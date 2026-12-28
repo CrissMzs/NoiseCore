@@ -1,4 +1,4 @@
-# NøiseCore · 0.83.2
+# NøiseCore · 0.83.3
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,13 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.83.3 · Diseño panorámico y letras fluidas (macOS)
+
+- Dos columnas centradas y adaptables al tamaño de la ventana; portada, título/artista, favorito, progreso con tiempos y transporte básico. Sin volumen, Data, Connections ni otros módulos.
+- Fondo cromático generado en una textura de 112×76 a partir de la portada, fuera del hilo principal; transición ligera y giro de portada con los keyframes de Nøise.
+- Canvas nativo CoreText con caché de 56 composiciones de texto, centro vertical animado y relleno horizontal por palabra usando los intervalos del proveedor. Voces secundarias/solapadas conservan su propio reloj; una letra LRC sin tiempos de palabra no inventa sincronización.
+- Se mantiene la búsqueda aislada, cancelación de resultados antiguos y plazo de 12 s; actualizaciones de controles acotadas, solo dibujo de letras a 30 Hz y ondas del título a 12 Hz mientras se reproduce. Pendiente revisión visual y de rendimiento en macOS real.
 
 ## 0.83.2 · Aislamiento nativo del reproductor expandido (macOS)
 
