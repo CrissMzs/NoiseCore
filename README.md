@@ -1,4 +1,4 @@
-# NøiseCore · 0.82.1
+# NøiseCore · 0.83.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,13 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.83.0 · Perfil, actividad y colecciones (macOS)
+- Perfil propio con racha global, identidad, acciones rápidas, artistas recientes y playlists públicas; perfiles de amigos con actividad autorizada de Nøise Social.
+- Burbujas de actividad en el borde derecho de Inicio, ampliables al pasar el cursor, con carátula, perfil, canción y like por escucha.
+- Bandeja de mensajes con avatares y vista previa local, cabecera de chat con perfil/actualizar/Blend, adjuntos de música sin burbuja.
+- Música con búsqueda local, reproducción y descarga automática; encabezados de colecciones con navegación de propietario/artista, portadas y controles nativos.
+- Sin cambios de versión o interfaz en iOS ni en la PWA. Se requiere QA visual en macOS.
 
 ## 0.82.1 · Portada en el sistema (iOS 0.4.2)
 

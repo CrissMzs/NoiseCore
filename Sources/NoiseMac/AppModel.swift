@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 import NoiseCore
 
 enum Route: Hashable {
-    case storeCollection(StoreItem), notifications
+    case storeCollection(StoreItem), notifications, messages
     case bookmarks, telegram, catalogManagement, imports, home, search, albums, artists, recent, songs, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
     var title: String {
         switch self {
@@ -42,6 +42,7 @@ enum Route: Hashable {
         case .store:return "Tienda"
         case .storeCollection(let item):return item.title
         case .notifications:return "Notificaciones"
+        case .messages:return "Mensajes"
         case .approvals:return "Solicitudes"
         case .person:return "Perfil"
         case .personPlaylist:return "Playlist compartida"

@@ -151,6 +151,26 @@ public struct ListeningStat:Codable,Equatable,Sendable {
         return result
     }
 }
+/// Global listening streak, matching the PWA: a day counts once across
+/// devices; yesterday's chain stays active until the current day ends.
+public enum GlobalListeningStreak{
+    public static func current(_ rows:[ListeningStat],now:Date=Date(),calendar:Calendar = .current)->Int{
+        let today=calendar.startOfDay(for:now)
+        let days=Set(rows.lazy.filter{$0.seconds.isFinite && $0.seconds>0}.map(\.day))
+        var date=today
+        if !days.contains(ListeningDay.key(date,calendar:calendar)){
+            guard let yesterday=calendar.date(byAdding:.day,value:-1,to:date) else{return 0}
+            date=yesterday
+        }
+        var count=0
+        while days.contains(ListeningDay.key(date,calendar:calendar)){
+            count+=1
+            guard let prior=calendar.date(byAdding:.day,value:-1,to:date),prior<date else{break}
+            date=prior
+        }
+        return count
+    }
+}
 public struct ListeningJournal:Codable,Sendable {
     public var device:String=UUID().uuidString.lowercased()
     public var version:String?

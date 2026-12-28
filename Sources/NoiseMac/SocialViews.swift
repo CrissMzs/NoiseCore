@@ -26,6 +26,7 @@ struct FriendsPage:View{
                 Text("Amigos").font(.system(size:31,weight:.bold))
                 Spacer()
                 if model.socialBusy{ProgressView().controlSize(.small)}
+                Button{model.navigate(.messages)}label:{Label("Mensajes",systemImage:"bubble.left.and.bubble.right")}
                 IconButton(symbol:"arrow.clockwise",label:"Actualizar"){Task{await model.refreshSocialDirectory(force:true)}}.disabled(model.socialBusy || model.isOffline)
             }
             if let directory=model.socialDirectory{
@@ -48,7 +49,7 @@ struct FriendsPage:View{
                     Button("Añadir amigo"){Task{do{try await model.addSocialFriend(code);code="";error=nil}catch{self.error=error.localizedDescription}}}.buttonStyle(.borderedProminent)
                         .disabled(model.socialBusy || model.isOffline || FriendCode.normalize(code)==nil)
                 }
-                SectionTitle(title:"Tus amigos")
+                SectionTitle(title:"Amigos (\(directory.friends.count))")
                 if directory.friends.isEmpty{EmptyMessage(icon:"person.2",title:"Aún no tienes amigos",detail:"Usa su código de Nøise para añadirlos.")}
                 ForEach(directory.friends){friend in
                     HStack(spacing:12){
@@ -59,6 +60,16 @@ struct FriendsPage:View{
                         Menu{Button("Quitar amistad",role:.destructive){selected=friend;confirmRemove=true}}label:{Image(systemName:"ellipsis")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                             .disabled(model.socialBusy || model.isOffline)
                     }.padding(10).background(.secondary.opacity(0.05),in:RoundedRectangle(cornerRadius:12))
+                }
+                let others=directory.people.filter{!$0.isFriend}
+                if !others.isEmpty{
+                    SectionTitle(title:"Otros colaboradores (\(others.count))")
+                    ForEach(others){person in
+                        Button{model.navigate(.person(person.id))}label:{
+                            HStack(spacing:12){Avatar(model:model,person:person);Text(person.name).font(.headline);Spacer();Image(systemName:"chevron.right").foregroundStyle(.secondary)}
+                                .padding(10).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
                 }
             }else if !model.socialBusy{EmptyMessage(icon:"person.2",title:"Nøise Social",detail:"No se pudo cargar el directorio de amistades.")}
             if let error=error ?? model.socialError{Text(error).font(.callout).foregroundStyle(.red)}
@@ -235,18 +246,24 @@ struct ChatPageView: View {
     @State private var showingBlend=false
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
-            HStack {
-                Image(systemName:"person.crop.circle.fill").font(.system(size:32)).foregroundStyle(model.color)
-                VStack(alignment:.leading,spacing:3) {
-                    Text(name).font(.title2.bold()).lineLimit(1)
-                    if let conversation {Text(model.isOffline ? "Sin conexión · historial local":conversation.connected ? "En tiempo real" : "Reconectando · historial disponible").font(.caption).foregroundStyle(.secondary)}
-                }
+            HStack(spacing:12) {
+                IconButton(symbol:"chevron.left",label:"Mensajes"){model.navigate(.messages)}
+                Button{model.navigate(.person(peer))}label:{
+                    HStack(spacing:10){
+                        ShareAvatar(model:model,name:name,reference:model.socialDirectory?.friends.first{$0.id==peer}?.avatar,size:40)
+                        VStack(alignment:.leading,spacing:3) {
+                            Text(name).font(.title2.bold()).lineLimit(1)
+                            if let conversation{ChatConnectionLabel(conversation:conversation)}
+                        }
+                    }
+                }.buttonStyle(.plain).help("Ver perfil de "+name)
                 Spacer()
                 if let conversation {
+                    IconButton(symbol:"arrow.clockwise",label:"Actualizar conversación"){Task{await conversation.refresh();await conversation.refreshBlend()}}.disabled(model.isOffline)
                     BlendHeaderButton(conversation:conversation){showingBlend=true}.disabled(model.isOffline)
-                    IconButton(symbol:"arrow.clockwise",label:"Actualizar conversación") {Task{await conversation.refresh()}}.disabled(model.isOffline)
                 }
-            }.padding(.vertical,9)
+                IconButton(symbol:"person.crop.circle",label:"Ver perfil"){model.navigate(.person(peer))}
+            }.padding(.vertical,10)
             Divider()
             if let conversation {
                 ConversationView(model:model,conversation:conversation,accent:model.color,openBlend:{showingBlend=true})
@@ -295,22 +312,29 @@ private struct ConversationView:View {
                         }
                         ForEach(conversation.rows,id:\.key) { row in
                             let mine=row.from==conversation.uid
-                            HStack {
-                                if mine {Spacer(minLength:75)}
-                                VStack(alignment:.leading,spacing:5) {
-                                    if row.text.hasPrefix("Invitación de Nøise Blend · "),UUID(uuidString:String(row.text.suffix(36))) != nil{
+                            let media=ChatReference(row.ref)
+                            let blend=row.text.hasPrefix("Invitación de Nøise Blend · ") && UUID(uuidString:String(row.text.suffix(36))) != nil
+                            HStack(alignment:.bottom) {
+                                if mine {Spacer(minLength:55)}
+                                VStack(alignment:mine ? .trailing:.leading,spacing:4) {
+                                    if blend{
                                         Button(action:openBlend){Label("Ver invitación de Blend",systemImage:"circle.grid.2x1")}.buttonStyle(.plain).disabled(conversation.offline)
-                                    }else if !row.text.isEmpty{Text(row.text).textSelection(.enabled)}
-                                    if let ref=ChatReference(row.ref){ChatAttachment(model:model,reference:ref)}
-                                    Text(Date(timeIntervalSince1970:Double(row.ts)/1000),style:.time).font(.caption2).foregroundStyle(mine ? .white.opacity(0.8) : .secondary)
-                                }.padding(11).background(mine ? accent : Color.secondary.opacity(0.12),in:RoundedRectangle(cornerRadius:16)).foregroundStyle(mine ? .white : .primary)
-                                if !mine {Spacer(minLength:75)}
+                                    }else if !row.text.isEmpty{
+                                        Text(row.text).font(.system(size:13)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                                            .padding(.horizontal,12).padding(.vertical,8)
+                                            .foregroundStyle(mine ? (model.theme == .monochrome ? Color.black:Color.white):Color.primary)
+                                            .background(mine ? accent:Color.secondary.opacity(0.12),in:RoundedRectangle(cornerRadius:15))
+                                    }
+                                    if let media{ChatAttachment(model:model,reference:media).frame(maxWidth:340,alignment:mine ? .trailing:.leading)}
+                                    Text(Date(timeIntervalSince1970:Double(row.ts)/1000),style:.time).font(.caption2).foregroundStyle(.secondary)
+                                }.frame(maxWidth:450,alignment:mine ? .trailing:.leading)
+                                if !mine {Spacer(minLength:55)}
                             }.id(row.key)
                         }
                         Color.clear.frame(height:1).id("bottom").onAppear{following=true}.onDisappear{following=false}
                     }.padding(.vertical,8)
                 }.defaultScrollAnchor(.bottom)
-                    .onChange(of:conversation.rows.last?.key){_,_ in if following { withAnimation(.easeOut(duration:0.18)){reader.scrollTo("bottom",anchor:.bottom)} }}
+                    .onChange(of:conversation.rows.last?.key){_,_ in if following || conversation.rows.last?.from==conversation.uid { reader.scrollTo("bottom",anchor:.bottom) }}
                 if !following {
                     HStack{Spacer();Button("Ir al final"){withAnimation{reader.scrollTo("bottom",anchor:.bottom)}}}
                 }
@@ -329,11 +353,94 @@ private struct ConversationView:View {
                 IconButton(symbol:"paperclip",label:"Adjuntar música o perfil"){picking=true}.disabled(conversation.offline || conversation.sending)
                 TextField("Mensaje",text:$conversation.text,axis:.vertical).lineLimit(1...4).textFieldStyle(.plain).padding(11).background(.secondary.opacity(0.10),in:RoundedRectangle(cornerRadius:18))
                 if conversation.sending{ProgressView().controlSize(.small).frame(width:35,height:35)}
-                else {IconButton(symbol:"arrow.up.circle.fill",label:"Enviar",color:accent,size:29){Task{await conversation.send()}}.disabled(conversation.offline || (conversation.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && conversation.attachment.isEmpty) || conversation.text.utf8.count>600)}
+                else {IconButton(symbol:"arrow.up.circle.fill",label:"Enviar",color:accent,size:29){Task{await conversation.send()}}.keyboardShortcut(.return,modifiers:[.command]).disabled(conversation.offline || (conversation.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && conversation.attachment.isEmpty) || conversation.text.utf8.count>600)}
             }
             if conversation.text.utf8.count>600{Text("Máximo 600 bytes.").font(.caption).foregroundStyle(.red)}
         }.sheet(isPresented:$picking){ChatAttachmentPicker(model:model,conversation:conversation)}.confirmationDialog("¿Descartar este intento?",isPresented:$showDiscard,titleVisibility:.visible) {
             Button("Descartar",role:.destructive){conversation.discardPending()}
         } message:{Text("Si el mensaje ya llegó al servidor, no se eliminará de la conversación.")}
+    }
+}
+
+@MainActor
+private struct ChatConnectionLabel:View{
+    @ObservedObject var conversation:Conversation
+    var body:some View{
+        Text(conversation.offline ? "Sin conexión · historial local":conversation.connected ? "En tiempo real":"Reconectando · historial disponible")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// PWA-style inbox: real profile photos, newest conversation first, local
+/// message previews. Disk reads happen once per relevant inbox update off-main.
+@MainActor
+struct MessagesPage:View{
+    @ObservedObject var model:AppModel
+    @State private var previews:[String:ChatMessage]=[:]
+    @State private var query=""
+    private var friends:[SocialPerson]{
+        (model.socialDirectory?.friends ?? []).filter{query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)}
+            .sorted{a,b in
+                let at=previews[a.id]?.ts ?? 0,bt=previews[b.id]?.ts ?? 0
+                return at==bt ? a.name.localizedStandardCompare(b.name) == .orderedAscending:at>bt
+            }
+    }
+    private var loadKey:String{
+        [model.account?.id ?? "",(model.socialDirectory?.friends ?? []).map(\.id).sorted().joined(separator:"|"),model.unreadChats.keys.sorted().joined(separator:"|")].joined(separator:"#")
+    }
+    var body:some View{
+        VStack(alignment:.leading,spacing:16){
+            HStack{
+                Text("Mensajes").font(.largeTitle.bold())
+                Spacer()
+                Button{model.navigate(.friends)}label:{Label("Amigos",systemImage:"person.2")}
+            }
+            if !model.isOffline{TextField("Buscar conversaciones",text:$query).textFieldStyle(.roundedBorder)}
+            if friends.isEmpty{
+                EmptyMessage(icon:"bubble.left.and.bubble.right",title:query.isEmpty ? "No tienes conversaciones":"Sin coincidencias",detail:query.isEmpty ? "Agrega amigos para comenzar.":"Prueba con otro nombre.")
+            }
+            LazyVStack(spacing:3){
+                ForEach(friends){person in
+                    Button{model.navigate(.chat(person.id,person.name))}label:{
+                        HStack(spacing:13){
+                            Avatar(model:model,person:person,size:49)
+                            VStack(alignment:.leading,spacing:5){
+                                Text(person.name).font(.headline).lineLimit(1)
+                                Text(preview(person.id)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            if model.unreadChats[person.id] != nil{Circle().fill(model.color).frame(width:9,height:9).accessibilityLabel("Mensajes sin leer")}
+                            if let last=previews[person.id]{Text(Date(timeIntervalSince1970:Double(last.ts)/1000),style:.time).font(.caption).foregroundStyle(.secondary)}
+                            Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }.padding(11).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Divider().opacity(0.45)
+                }
+            }
+        }.task(id:loadKey){
+            let store=model.store,uid=model.account?.id,ids=model.socialDirectory?.friends.map(\.id) ?? []
+            let rows=await Task.detached(priority:.utility){() -> [String:ChatMessage] in
+                var result:[String:ChatMessage]=[:]
+                guard let uid else{return result}
+                for id in ids{
+                    let disk=(try? store.read([ChatMessage].self,name:"chat-"+OfflineStore.digest(id))) ?? []
+                    result[id]=disk.last{($0.from==uid && $0.to==id) || ($0.from==id && $0.to==uid)}
+                }
+                return result
+            }.value
+            guard !Task.isCancelled,uid==model.account?.id else{return}
+            previews=rows
+        }.task(id:model.account?.id){if !model.isOffline{await model.refreshSocialDirectory()}}
+    }
+    private func preview(_ id:String)->String{
+        guard let row=previews[id] else{return "Abrir conversación"}
+        if row.text.hasPrefix("Invitación de Nøise Blend · "){return "Invitación de Nøise Blend"}
+        if !row.text.isEmpty{return row.text}
+        switch ChatReference(row.ref){
+        case .song(let id):return model.track(id)?.title ?? "Canción compartida"
+        case .profile:return "Perfil compartido"
+        case .playlist:return "Playlist compartida"
+        case nil:return "Abrir conversación"
+        }
     }
 }

@@ -130,6 +130,7 @@ struct SearchResultsPage:View{
 struct SearchCollectionGrid:View{
     @ObservedObject var model:AppModel
     let rows:[SearchCollection]
+    var libraryStyle=false
     var body:some View{
         LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:14)],alignment:.leading,spacing:18){
             ForEach(rows){group in
@@ -137,6 +138,7 @@ struct SearchCollectionGrid:View{
                     Button{model.navigate(.artist(group.key))}label:{
                         VStack(alignment:.leading,spacing:7){
                             ArtistPortrait(model:model,name:group.label,fallback:group.tracks.first,radius:13)
+                                .clipShape(libraryStyle ? AnyShape(Circle()):AnyShape(RoundedRectangle(cornerRadius:13)))
                             Text(group.label).font(.system(size:13,weight:.semibold)).lineLimit(1)
                             Text("\(group.tracks.count) canciones").font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1)
                         }.frame(width:140,alignment:.leading)

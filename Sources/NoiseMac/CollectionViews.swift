@@ -111,3 +111,50 @@ struct BlendArtwork:View {
         }
     }
 }
+
+/// The local Música screen has its own search and automatic-download control,
+/// like the PWA; the global search/sidebar and current transport stay intact.
+@MainActor
+struct MusicLibraryPage:View{
+    let model:AppModel
+    let revision:Int
+    @State private var query=""
+    @State private var appliedQuery=""
+    var body:some View{
+        let _=revision
+        let all=model.searchableTracks
+        let rows=appliedQuery.isEmpty ? all:all.filter{[$0.title,$0.artistLabel,$0.albumLabel].contains{ $0.localizedCaseInsensitiveContains(appliedQuery) }}
+        VStack(alignment:.leading,spacing:15){
+            Text("Música").font(.system(size:31,weight:.bold))
+            Text("\(all.count) canciones"+(model.isOffline ? " descargadas":" en tu biblioteca")).foregroundStyle(.secondary)
+            HStack{
+                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                TextField("Buscar en Música",text:$query).textFieldStyle(.plain)
+                if !query.isEmpty{Button{query="";appliedQuery=""}label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain)}
+            }.padding(10).background(.secondary.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
+            if model.account != nil{
+                Toggle(isOn:Binding(get:{model.automaticEnabled},set:{model.setAutomaticAll($0)})){
+                    VStack(alignment:.leading,spacing:4){
+                        Text("Descargar toda la música").font(.headline)
+                        Text("Incluye las canciones que agregues en el futuro.").font(.caption).foregroundStyle(.secondary)
+                        if model.automaticEnabled{Text(model.automaticStatus).font(.caption).foregroundStyle(.secondary)}
+                    }
+                }.toggleStyle(.switch).padding(13).background(.secondary.opacity(0.06),in:RoundedRectangle(cornerRadius:12))
+            }
+            HStack{
+                Button{
+                    if let first=rows.first{model.player.shuffle=false;model.play(first,in:rows)}
+                }label:{Label("Reproducir todo",systemImage:"play.fill")}.buttonStyle(.borderedProminent).disabled(rows.isEmpty)
+                Button{
+                    if let first=rows.randomElement(){model.player.shuffle=true;model.play(first,in:rows)}
+                }label:{Label("Aleatorio",systemImage:"shuffle")}.disabled(rows.isEmpty)
+                Spacer()
+                if !appliedQuery.isEmpty{Text("\(rows.count) coincidencias").font(.caption).foregroundStyle(.secondary)}
+            }.controlSize(.large)
+            TrackList(model:model,tracks:rows)
+        }.task(id:query){
+            do{try await Task.sleep(for:.milliseconds(150))}catch{return}
+            appliedQuery=query.trimmingCharacters(in:.whitespacesAndNewlines)
+        }
+    }
+}

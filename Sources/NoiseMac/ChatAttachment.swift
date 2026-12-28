@@ -14,12 +14,12 @@ struct ChatAttachment:View{
                         SongArt(model:model,track:song,radius:7).frame(width:44,height:44)
                         VStack(alignment:.leading){Text(song.title).bold();Text(song.artistLabel).font(.caption)}.lineLimit(1)
                         Image(systemName:"play.fill")
-                    }.padding(6).background(.black.opacity(0.12),in:RoundedRectangle(cornerRadius:10))
+                    }.padding(5).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }else{Text("Canción no disponible").font(.caption)}
         case .profile(let id):
-            let person=model.socialDirectory?.people.first{$0.id==id}
-            Button{model.navigate(.person(id))}label:{Label(person?.name ?? "Perfil de Nøise",systemImage:"person.crop.circle")}.buttonStyle(.plain)
+            let person=id==model.account?.id ? model.socialDirectory?.profile:model.socialDirectory?.people.first{$0.id==id}
+            Button{model.navigate(.person(id))}label:{HStack{ShareAvatar(model:model,name:person?.name ?? "Perfil de Nøise",reference:person?.avatar,size:38);Text(person?.name ?? "Perfil de Nøise");Image(systemName:"chevron.right").font(.caption)}}.buttonStyle(.plain)
         case .playlist(let code):
             Button{model.shareTarget = .fromChat(code)}label:{Label("Abrir playlist compartida",systemImage:"music.note.list")}.buttonStyle(.plain).disabled(model.isOffline)
         }

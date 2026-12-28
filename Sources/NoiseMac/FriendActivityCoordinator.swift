@@ -9,11 +9,12 @@ final class FriendActivityCoordinator:ObservableObject{
     @Published private(set) var activities:[FriendActivity]=[]
     @Published private(set) var notices:[FriendNotice]=[]
     @Published private(set) var liked=Set<String>()
+    @Published private(set) var recentTracks:[String:[String]]=[:]
     @Published private(set) var error:String?
     private weak var model:AppModel?
     private var epoch=UUID(),socketReady=false
     private var uid:String?
-    private var loop:Task<Void,Never>?,snapshotTask:Task<Void,Never>?,publishTask:Task<Void,Never>?
+    private var loop:Task<Void,Never>?,snapshotTask:Task<Void,Never>?,publishTask:Task<Void,Never>?,recentTask:Task<Void,Never>?
     private var published:FriendPublication?,attempted:FriendPublication?
     private var lastRetry=Date.distantPast,failures=0
     private var forcePublish=false
@@ -40,15 +41,15 @@ final class FriendActivityCoordinator:ObservableObject{
         }
     }
     func stop(){
-        epoch=UUID();loop?.cancel();loop=nil;snapshotTask?.cancel();snapshotTask=nil;publishTask?.cancel();publishTask=nil
-        uid=nil;sharing=false;live=false;socketReady=false;activities=[];notices=[];liked=[];published=nil;attempted=nil;latestActivity=[:];dismissed=[];error=nil
+        epoch=UUID();loop?.cancel();loop=nil;snapshotTask?.cancel();snapshotTask=nil;publishTask?.cancel();publishTask=nil;recentTask?.cancel();recentTask=nil
+        uid=nil;sharing=false;live=false;socketReady=false;activities=[];notices=[];liked=[];recentTracks=[:];published=nil;attempted=nil;latestActivity=[:];dismissed=[];error=nil
         lastRetry = .distantPast;failures=0;forcePublish=false
     }
     func connected(){
         socketReady=true;lastRetry = .distantPast;forcePublish=true;refresh()
     }
     func disconnected(){
-        socketReady=false;epoch=UUID();snapshotTask?.cancel();snapshotTask=nil;publishTask?.cancel();publishTask=nil;live=false;activities=[];latestActivity=[:];liked=[]
+        socketReady=false;epoch=UUID();snapshotTask?.cancel();snapshotTask=nil;publishTask?.cancel();publishTask=nil;recentTask?.cancel();recentTask=nil;live=false;activities=[];latestActivity=[:];liked=[];recentTracks=[:]
         // Keep the publication identity for a pause/stop on reconnect.
         forcePublish=true
     }
@@ -70,8 +71,28 @@ final class FriendActivityCoordinator:ObservableObject{
                 for item in value.notices{merge(item)}
                 liked.formUnion(value.liked)
                 live=true;error=nil;failures=0;forcePublish=true
+                if case .person=model.route{refreshRecentTracks()}
             }catch{
                 if self.epoch==epoch{live=false;self.error=error.localizedDescription;lastRetry=Date().addingTimeInterval(30)}
+            }
+        }
+    }
+    func refreshRecentTracks(){
+        guard live,recentTask==nil,let model,let uid,let client=model.socialClient,!model.isOffline else{return}
+        let friends=Set(model.socialDirectory?.friends.map(\.id) ?? [])
+        guard !friends.isEmpty else{recentTracks=[:];return}
+        let epoch=self.epoch
+        recentTask=Task{[weak self] in
+            guard let self else{return}
+            defer{if self.epoch==epoch{self.recentTask=nil}}
+            do{
+                let value=try await client.friendRecentTracks(friends:friends,expectedUID:uid)
+                guard self.epoch==epoch,!Task.isCancelled,model.account?.id==uid else{return}
+                let current=Set(model.socialDirectory?.friends.map(\.id) ?? [])
+                let filtered=value.filter{current.contains($0.key)}
+                if recentTracks != filtered{recentTracks=filtered}
+            }catch{
+                // Optional profile activity must not break live playback or likes.
             }
         }
     }

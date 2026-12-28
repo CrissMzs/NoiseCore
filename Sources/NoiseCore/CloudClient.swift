@@ -540,6 +540,10 @@ public extension CloudClient {
         let value=try await activityRPC("snapshot",body:.object([:]),expectedUID:expectedUID)
         return try FriendActivitySnapshot(value,uid:expectedUID)
     }
+    func friendRecentTracks(friends:Set<String>,expectedUID:String)async throws->[String:[String]]{
+        let value=try await activityRPC("top_snapshot",body:.object([:]),expectedUID:expectedUID)
+        return try FriendRecentTracks.decode(value,friends:friends)
+    }
     func publishFriendActivity(_ value:FriendPublication,expectedUID:String)async throws{
         guard value.valid else{throw NoiseError.invalidFile}
         _=try await activityRPC("publish",body:value.body,expectedUID:expectedUID)

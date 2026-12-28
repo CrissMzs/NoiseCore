@@ -34,4 +34,11 @@ final class FriendActivityTests:XCTestCase{
         let snapshot=try FriendActivitySnapshot(.object(["friendsVersion":.number(1),"directory":.object(["profile":.object(["user_id":.string(uid)])]),"activity":.array([raw]),"notifications":.array([notice]),"liked":.array([.string(listen)])]),uid:uid)
         XCTAssertEqual(snapshot.activities,[activity]);XCTAssertEqual(snapshot.notices.count,1);XCTAssertEqual(snapshot.liked,[listen])
     }
+    func testRecentTracksOnlyCurrentFriends()throws{
+        func top(_ id:String)->JSONValue{.object(["user_id":.string(id),"tracks":.array([.string(track)]),"recent_tracks":.array([.string(track),.string(track),.string("")])])}
+        let raw=JSONValue.object(["friends":.array([top(friend),top(uid)])])
+        XCTAssertEqual(try FriendRecentTracks.decode(raw,friends:[friend]),[friend:[track]])
+        XCTAssertEqual(try FriendRecentTracks.decode(raw,friends:[]),[:])
+        XCTAssertThrowsError(try FriendRecentTracks.decode(.object([:]),friends:[friend]))
+    }
 }

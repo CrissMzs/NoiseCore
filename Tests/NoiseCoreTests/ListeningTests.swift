@@ -50,4 +50,20 @@ final class ListeningTests:XCTestCase {
         XCTAssertTrue(sessions.visible(now:start,calendar:calendar).isEmpty)
         XCTAssertEqual(sessions.visible(now:start.addingTimeInterval(600),calendar:calendar).first?.seconds,5)
     }
+    func testGlobalStreakCrossesMonthAndDeduplicatesDevices(){
+        var calendar=Calendar(identifier:.gregorian)
+        calendar.timeZone=TimeZone(secondsFromGMT:0)!
+        let now=calendar.date(from:.init(year:2026,month:12,day:2,hour:12))!
+        func row(_ day:String,_ device:String="a",seconds:Double=20)->ListeningStat{
+            var value=ListeningStat(device:device,day:day,track:track)
+            value.seconds=seconds;return value
+        }
+        let rows=[row("2026-11-29"),row("2026-11-30"),row("2026-12-01"),row("2026-12-01","b"),row("2026-12-02",seconds:0),row("2026-12-03")]
+        XCTAssertEqual(GlobalListeningStreak.current(rows,now:now,calendar:calendar),3)
+        XCTAssertEqual(GlobalListeningStreak.current(rows,now:now.addingTimeInterval(86400*3),calendar:calendar),0)
+        XCTAssertEqual(WrappedSummary.streakTier(2),"off")
+        XCTAssertEqual(WrappedSummary.streakTier(3),"lit")
+        XCTAssertEqual(WrappedSummary.streakTier(11),"strong")
+        XCTAssertEqual(WrappedSummary.streakTier(51),"purple")
+    }
 }

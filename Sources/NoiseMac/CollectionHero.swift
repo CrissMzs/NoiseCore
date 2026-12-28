@@ -10,6 +10,8 @@ struct ImmersiveCollectionHero<Art:View>:View{
     let title:String
     let subtitle:String
     let metadata:String
+    var onSubtitle:(()->Void)?=nil
+    var onBack:(()->Void)?=nil
     @ViewBuilder var art:()->Art
     @Environment(\.colorScheme) private var scheme
     var body:some View{
@@ -28,12 +30,18 @@ struct ImmersiveCollectionHero<Art:View>:View{
                 VStack(alignment:.leading,spacing:7){
                     Text(LocalizedStringKey(kind)).font(.system(size:11,weight:.bold)).tracking(1.8)
                     Text(title).font(.system(size:min(46,max(30,g.size.width*0.057)),weight:.bold)).tracking(-1.3).lineLimit(2)
-                    if !subtitle.isEmpty{Text(subtitle).font(.system(size:14,weight:.semibold)).lineLimit(2)}
+                    if !subtitle.isEmpty{
+                        if let onSubtitle{Button(action:onSubtitle){HStack(spacing:5){Text(subtitle);Image(systemName:"chevron.right").font(.caption2)}}.buttonStyle(.plain).font(.system(size:14,weight:.semibold)).lineLimit(2)}
+                        else{Text(subtitle).font(.system(size:14,weight:.semibold)).lineLimit(2)}
+                    }
                     Text(metadata).font(.callout).foregroundStyle(colors.muted).lineLimit(2)
                 }.foregroundStyle(colors.text)
                     .frame(maxWidth:.infinity,alignment:.leading)
                     .padding(.horizontal,25).padding(.bottom,23).padding(.trailing,24)
-            }.frame(width:g.size.width,height:g.size.height).clipShape(RoundedRectangle(cornerRadius:22))
+            }.frame(width:g.size.width,height:g.size.height)
+                .overlay(alignment:.topLeading){
+                    if let onBack{Button(action:onBack){Label("Volver",systemImage:"chevron.left").font(.caption.weight(.semibold)).padding(.horizontal,12).padding(.vertical,8).background(.regularMaterial,in:Capsule())}.buttonStyle(.plain).padding(14)}
+                }.clipShape(RoundedRectangle(cornerRadius:22))
         }.frame(height:330)
     }
 }

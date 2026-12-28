@@ -69,6 +69,11 @@ struct MainView: View,Equatable {
                             .frame(maxWidth: .infinity, alignment: .center)
                     }.defaultScrollAnchor(.top)
                      .id(model.route)
+                     .overlay(alignment:.trailing){
+                         if model.route == .home,model.account != nil,!model.isOffline,visualsActive,!model.expandedPlayer{
+                             FriendEdgeRail(model:model,activity:model.friendActivity)
+                         }
+                     }
                      .transition(reduceMotion ? .identity : .opacity)
                      .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:model.route)
                     }
@@ -228,17 +233,16 @@ struct MainView: View,Equatable {
         case .imports: NativeImportView(model:model,service:model.importer)
         case .home: home
         case .albums:
-            heading("Álbumes")
-            SearchCollectionGrid(model:model,rows:model.searchCollections(.album))
+            heading("Álbumes","\(model.searchCollections(.album).count) álbumes")
+            SearchCollectionGrid(model:model,rows:model.searchCollections(.album),libraryStyle:true)
         case .artists:
-            heading("Artistas")
-            SearchCollectionGrid(model:model,rows:model.searchCollections(.artist))
+            heading("Artistas","\(model.searchCollections(.artist).count) artistas")
+            SearchCollectionGrid(model:model,rows:model.searchCollections(.artist),libraryStyle:true)
         case .recent:
             heading("Recientes")
             TrackList(model:model,tracks:model.recents.filter { !model.isOffline || $0.isLocal || model.availableLocally($0.id) })
         case .songs:
-            heading("Música")
-            TrackList(model:model,tracks:model.searchableTracks)
+            MusicLibraryPage(model:model,revision:layoutRevision)
         case .search: searchPage
         case .library: libraryPage
         case .bookmarks: BookmarkPage(model:model)
@@ -323,6 +327,7 @@ struct MainView: View,Equatable {
             } else { EmptyMessage(icon: "music.note.list", title: "Playlist no disponible", detail: "Es posible que haya sido eliminada en otro dispositivo.") }
         case .queue: QueueView(model: model, player: model.player)
         case .friends: FriendsPage(model: model)
+        case .messages: MessagesPage(model:model)
         case .notifications: SocialNotificationPage(model:model,activity:model.friendActivity,share:model.share)
         case .connections: EmptyView()
         case .dj: DJView(model:model,player:model.player)
@@ -563,7 +568,7 @@ struct MainView: View,Equatable {
         Button { model.navigate(route) } label: {
             HStack(spacing: 11) {
                 Image(systemName: icon).font(.title3).foregroundStyle(colors.accent)
-                VStack(alignment: .leading, spacing: 4) { Text(title).font(.headline); Text(subtitle).font(.caption).foregroundStyle(colors.muted) }
+                VStack(alignment: .leading, spacing: 4) { Text(title).font(.headline); if !subtitle.isEmpty{Text(subtitle).font(.caption).foregroundStyle(colors.muted)} }
                 Spacer()
                 Image(systemName: "chevron.right").foregroundStyle(colors.muted)
             }.padding(16).background(colors.panel, in: RoundedRectangle(cornerRadius: 13))
@@ -588,21 +593,28 @@ struct MainView: View,Equatable {
         let legacy=playlist ? legacyPlaylist:(artistName != nil ? legacyArtist:legacyAlbum)
         let kind=playlist ? "PLAYLIST":(artistName != nil ? "ARTISTA":"ÁLBUM")
         let metadata=collectionMetadata(rows,album:animated)
+        let ownerAction:(()->Void)?
+        if playlist,let uid=model.account?.id{ownerAction={model.navigate(.person(uid))}}
+        else if animated,let first=rows.first{ownerAction={model.navigate(.artist((first.albumArtist ?? first.artist).folded))}}
+        else{ownerAction=nil}
+        let ownerName=playlist ? (model.socialDirectory?.profile.name ?? subtitle):subtitle
         return VStack(alignment:.leading,spacing:14){
             if legacy{
+                if model.canBack{Button{model.back()}label:{Label("Volver",systemImage:"chevron.left")}.buttonStyle(.plain)}
                 HStack(alignment:.bottom,spacing:22){
                     if let artistName{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:17,profile:true).frame(width:180,height:180)}
                     else if animated{MotionCover(model:model,track:rows.first,radius:17,visible:!model.expandedPlayer).frame(width:180,height:180)}
-                    else{SongArt(model:model,track:rows.first,radius:17,personalCover:personalCover).frame(width:180,height:180)}
+                    else{CollectionCover(model:model,tracks:rows,cover:personalCover,radius:17).frame(width:180,height:180)}
                     VStack(alignment:.leading,spacing:8){
                         Text(LocalizedStringKey(kind)).font(.caption.bold()).tracking(1.5).foregroundStyle(colors.muted)
-                        heading(title,subtitle)
+                        heading(title,ownerAction == nil ? subtitle:"")
+                        if let ownerAction{Button(ownerName,action:ownerAction).buttonStyle(.plain).font(.headline)}
                         Text(metadata).font(.callout).foregroundStyle(colors.muted)
                     }
                     Spacer()
                 }
             }else{
-                ImmersiveCollectionHero(model:model,kind:kind,title:title,subtitle:subtitle,metadata:metadata){
+                ImmersiveCollectionHero(model:model,kind:kind,title:title,subtitle:ownerName,metadata:metadata,onSubtitle:ownerAction,onBack:model.canBack ? {model.back()}:nil){
                     if let artistName{
                         HeroImageCrop{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:0,profile:true)}
                     }else if animated{
@@ -613,6 +625,7 @@ struct MainView: View,Equatable {
                 }
             }
             collectionActions(rows)
+            if playlist{Text(subtitle).font(.caption).foregroundStyle(colors.muted)}
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     private func collectionMetadata(_ rows:[Track],album:Bool)->String{

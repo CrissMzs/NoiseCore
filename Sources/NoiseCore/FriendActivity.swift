@@ -42,6 +42,20 @@ public struct FriendActivitySnapshot:Sendable{
         liked=Set((raw["liked"].array ?? []).compactMap(\.string).filter{UUID(uuidString:$0) != nil})
     }
 }
+/// Existing PWA noise_social_top_snapshot response; no new endpoint or
+/// sharing permission is introduced. Only current friends are retained.
+public enum FriendRecentTracks{
+    public static func decode(_ raw:JSONValue,friends:Set<String>)throws->[String:[String]]{
+        guard let rows=raw["friends"].array else{throw NoiseError.invalidResponse}
+        var recent:[String:[String]]=[:]
+        for row in rows.prefix(2048){
+            guard let id=row["user_id"].string,friends.contains(id),UUID(uuidString:id) != nil,row["tracks"].array != nil else{continue}
+            var seen=Set<String>()
+            recent[id]=Array((row["recent_tracks"].array ?? []).prefix(100).compactMap(\.string).filter{!$0.isEmpty && $0.utf8.count<=128 && seen.insert($0).inserted}.prefix(10))
+        }
+        return recent
+    }
+}
 public struct FriendPublication:Equatable,Sendable{
     public let track:String,entry:String,listen:String,status:FriendPlaybackStatus,remaining:Int
     public static func next(transport:DeviceTransport?,previous:FriendPublication?,force:Bool=false,makeID:()->String={UUID().uuidString.lowercased()})->FriendPublication?{

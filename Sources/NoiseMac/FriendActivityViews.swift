@@ -137,8 +137,99 @@ struct ProfileToolbarButton:View{
                     Divider()
                     Button{open=false;model.navigate(.notifications)}label:{HStack{Label("Notificaciones",systemImage:"bell");Spacer();if unread>0{Text(String(unread)).foregroundStyle(model.color)}}}.buttonStyle(.plain)
                     Button{open=false;model.navigate(.friends)}label:{Label("Amigos",systemImage:"person.2")}.buttonStyle(.plain)
+                    Button{open=false;model.navigate(.messages)}label:{Label("Mensajes",systemImage:"bubble.left.and.bubble.right")}.buttonStyle(.plain)
                     Button{open=false;model.settings=true}label:{Label("Ajustes",systemImage:"gearshape")}.buttonStyle(.plain)
                 }.padding(15).frame(width:215)
             }
+    }
+}
+
+/// The rail is an overlay of Home, not a column in the layout. Only a small
+/// circular edge is hit-testable until the pointer enters that particular row.
+@MainActor
+struct FriendEdgeRail:View{
+    let model:AppModel
+    @ObservedObject var activity:FriendActivityCoordinator
+    @Environment(\.noiseVisualsActive) private var visualsActive
+    private struct Entry:Identifiable{
+        let person:SocialPerson
+        let activity:FriendActivity
+        var id:String{person.id}
+    }
+    var body:some View{
+        if visualsActive,activity.live{
+            let friends=model.socialDirectory?.friends ?? []
+            let rows=friends.compactMap{person -> Entry? in
+                guard let entry=activity.active(person.id),entry.status == .playing else{return nil}
+                return Entry(person:person,activity:entry)
+            }
+            VStack(alignment:.trailing,spacing:7){
+                ForEach(rows){row in
+                    FriendEdgeBubble(model:model,person:row.person,entry:row.activity,activity:activity)
+                }
+            }.padding(.vertical,12)
+        }
+    }
+}
+
+@MainActor
+private struct FriendEdgeBubble:View{
+    let model:AppModel
+    let person:SocialPerson
+    let entry:FriendActivity
+    @ObservedObject var activity:FriendActivityCoordinator
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    @State private var hovering=false
+    @State private var pinned=false
+    private var expanded:Bool{hovering || pinned}
+    private var song:Track?{model.track(entry.trackID).flatMap{!$0.isLocal && $0.visible != false ? $0:nil}}
+    var body:some View{
+        let colors=NoiseColors(model:model,scheme:scheme)
+        let liked=activity.liked.contains(entry.listenID)
+        HStack(spacing:9){
+            Button{
+                if expanded{model.navigate(.person(person.id))}
+                else{pinned=true}
+            }label:{
+                ZStack(alignment:.bottomTrailing){
+                    Avatar(model:model,person:person,size:44)
+                    SongArt(model:model,track:song,radius:6).frame(width:23,height:23)
+                        .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(colors.panel,lineWidth:2))
+                        .offset(x:4,y:2)
+                }.padding(.trailing,4)
+            }.buttonStyle(.plain).accessibilityLabel("Perfil de "+person.name)
+            if expanded{
+                VStack(alignment:.leading,spacing:3){
+                    Text(person.name).font(.caption.weight(.semibold)).lineLimit(1)
+                    Button{if let song{model.play(song,in:[song])}}label:{
+                        VStack(alignment:.leading,spacing:2){
+                            Text(song?.title ?? "Escuchando música").font(.system(size:12,weight:.medium)).lineLimit(1)
+                            if let song{Text(song.artistLabel).font(.caption2).foregroundStyle(colors.muted).lineLimit(1)}
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }.buttonStyle(.plain).disabled(song==nil)
+                }
+                Button{Task{await activity.like(entry)}}label:{
+                    Image(systemName:liked ? "heart.fill":"heart").font(.system(size:16,weight:.medium))
+                        .foregroundStyle(liked ? Color.red:colors.text).frame(width:28,height:32)
+                }.buttonStyle(.plain).disabled(liked).help(liked ? "Ya diste like":"Me gusta lo que escucha")
+                .accessibilityLabel(liked ? "Ya diste like":"Me gusta lo que escucha")
+            }
+        }.padding(7).frame(width:expanded ? 255:62,alignment:.leading)
+            .background(colors.raised,in:Capsule())
+            .overlay(Capsule().strokeBorder(colors.line,lineWidth:1))
+            .frame(width:expanded ? 255:15,height:58,alignment:.leading)
+            .clipped()
+            .contentShape(Rectangle())
+            .onHover{inside in
+                withAnimation(systemReduceMotion || disableMotion ? nil:.easeOut(duration:0.20)){
+                    hovering=inside
+                    if !inside{pinned=false}
+                }
+            }
+            .accessibilityElement(children:expanded ? .contain:.ignore)
+            .accessibilityLabel(expanded ? "" : person.name+" está escuchando "+(song?.title ?? "música"))
+            .accessibilityAction(named:Text("Mostrar actividad")){pinned=true}
     }
 }
