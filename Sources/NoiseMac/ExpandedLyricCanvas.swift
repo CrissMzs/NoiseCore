@@ -58,14 +58,14 @@ private final class ExpandedShapedLyric {
     /// Render the dim text once, then redraw the exact same glyphs through a
     /// union of horizontal clips. The currently sung word fills continuously
     /// from its own start to end; completed words are fully opaque.
-    func draw(in context:CGContext,origin:NSPoint,width:CGFloat,canvasHeight:CGFloat,centered:Bool,right:Bool,active:Bool,wordSync:Bool,position:Double,opacity:CGFloat){
+    func draw(in context:CGContext,origin:NSPoint,width:CGFloat,canvasHeight:CGFloat,centered:Bool,right:Bool,active:Bool,wordSync:Bool,position:Double,opacity:CGFloat,ink:NSColor){
         guard opacity>0 else{return}
         for part in segments{
             let x=origin.x+(centered ? max(0,(width-part.width)/2):right ? max(0,width-part.width):0)
             let baseline=canvasHeight-origin.y-part.baseline
             guard baseline>=(-part.height),baseline<=canvasHeight+part.height else{continue}
             let karaoke=active && wordSync && !words.isEmpty
-            context.setFillColor(NSColor.white.withAlphaComponent(opacity*(karaoke ? 0.40:1)).cgColor)
+            context.setFillColor(ink.withAlphaComponent(opacity*(karaoke ? 0.40:1)).cgColor)
             context.textMatrix = .identity;context.textPosition=CGPoint(x:x,y:baseline)
             CTLineDraw(part.line,context)
             guard karaoke else{continue}
@@ -94,7 +94,7 @@ private final class ExpandedShapedLyric {
             if used{
                 context.saveGState()
                 context.addPath(clip);context.clip()
-                context.setFillColor(NSColor.white.withAlphaComponent(opacity).cgColor)
+                context.setFillColor(ink.withAlphaComponent(opacity).cgColor)
                 context.textPosition=CGPoint(x:x,y:baseline)
                 CTLineDraw(part.line,context)
                 context.restoreGState()
@@ -124,12 +124,14 @@ final class ExpandedNativeLyricView:NSView {
     private var lastBounds:NSSize = .zero
     var seek:((Double)->Void)?
     var reduceMotion=false
+    var ink=NSColor.white{didSet{if ink != oldValue{needsDisplay=true}}}
+    var compact=false{didSet{if compact != oldValue{clearLayouts();needsDisplay=true}}}
     var hasPage:Bool{page != nil}
     override var isFlipped:Bool{true}
 
     func reset(message:String){
         page=nil;self.message=message;activeIndex=nil;visibleVoices=[];anchor=nil;browse=nil
-        targets=[];clearLayouts();needsDisplay=true
+        targets=[];lastClock=0;scrollDelta=0;clearLayouts();needsDisplay=true
     }
     func install(_ value:ExpandedLyricPage){
         let replacing=page != nil
@@ -195,7 +197,7 @@ final class ExpandedNativeLyricView:NSView {
             browse=nil;scrollDelta=0;seek?(target.1)
         }
     }
-    private var baseSize:CGFloat{max(16,min(39,min(bounds.width*0.062,bounds.height*0.052)))}
+    private var baseSize:CGFloat{compact ? max(17,min(25,bounds.width*0.075)):max(16,min(39,min(bounds.width*0.062,bounds.height*0.052)))}
     private func shaped(_ line:LyricLine,width:CGFloat,size:CGFloat,key:String)->ExpandedShapedLyric{
         let token=key+"|"+String(Int(width.rounded()))+"|"+String(Int((size*10).rounded()))
         if let layout=layouts[token]{return layout}
@@ -219,7 +221,7 @@ final class ExpandedNativeLyricView:NSView {
                 let shape=shaped(line,width:width,size:size*0.88,key:"plain|\(start+i)")
                 context.saveGState()
                 context.translateBy(x:0,y:bounds.height);context.scaleBy(x:1,y:-1)
-                shape.draw(in:context,origin:NSPoint(x:padding,y:y),width:width,canvasHeight:bounds.height,centered:true,right:false,active:false,wordSync:false,position:position,opacity:0.82)
+                shape.draw(in:context,origin:NSPoint(x:padding,y:y),width:width,canvasHeight:bounds.height,centered:true,right:false,active:false,wordSync:false,position:position,opacity:0.82,ink:ink)
                 context.restoreGState()
                 y+=shape.height+gap*0.65
                 if y>=bounds.height{break}
@@ -264,13 +266,13 @@ final class ExpandedNativeLyricView:NSView {
             let edge=max(0,min(1,(1.04-distance)/0.22))
             let alpha:CGFloat=isActive ? 1 : max(0.15,0.62-abs(CGFloat(i)-CGFloat(current))*0.12)
             let duet=line.vocalRight==true
-            shape.draw(in:context,origin:NSPoint(x:padding,y:top),width:width,canvasHeight:bounds.height,centered:!duet,right:duet,active:isActive,wordSync:page.wordSync,position:position,opacity:alpha*(isActive ? 1:edge))
+            shape.draw(in:context,origin:NSPoint(x:padding,y:top),width:width,canvasHeight:bounds.height,centered:!duet,right:duet,active:isActive,wordSync:page.wordSync,position:position,opacity:alpha*(isActive ? 1:edge),ink:ink)
             targets.append((NSRect(x:padding,y:top,width:width,height:shape.height),line.time))
             if isActive{
                 var voiceY=top+shape.height+voiceGap
                 for (n,voice) in visibleVoices.enumerated(){
                     let shaped=voiceShapes[n]
-                    shaped.draw(in:context,origin:NSPoint(x:padding+width*0.03,y:voiceY),width:width*0.94,canvasHeight:bounds.height,centered:voice.vocalRight != true,right:voice.vocalRight==true,active:true,wordSync:page.wordSync,position:position,opacity:0.89)
+                    shaped.draw(in:context,origin:NSPoint(x:padding+width*0.03,y:voiceY),width:width*0.94,canvasHeight:bounds.height,centered:voice.vocalRight != true,right:voice.vocalRight==true,active:true,wordSync:page.wordSync,position:position,opacity:0.89,ink:ink)
                     targets.append((NSRect(x:padding,y:voiceY,width:width,height:shaped.height),voice.time))
                     voiceY+=shaped.height+voiceGap
                 }
@@ -280,7 +282,7 @@ final class ExpandedNativeLyricView:NSView {
     }
     private func drawMessage(_ text:String){
         let paragraph=NSMutableParagraphStyle();paragraph.alignment = .center
-        let value=NSAttributedString(string:text,attributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium),.foregroundColor:NSColor(white:0.72,alpha:1),.paragraphStyle:paragraph])
+        let value=NSAttributedString(string:text,attributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium),.foregroundColor:ink.withAlphaComponent(0.72),.paragraphStyle:paragraph])
         value.draw(in:NSRect(x:0,y:max(0,bounds.midY-20),width:bounds.width,height:40))
     }
 }

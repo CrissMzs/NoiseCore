@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import AVFoundation
 import NoiseCore
 
@@ -7,7 +8,8 @@ import NoiseCore
 /// thumbnails and the desktop transport never instantiate video decoders.
 @MainActor
 struct MotionCover:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var revision=0
     var track:Track?
     var radius:CGFloat
     var visible=true
@@ -20,6 +22,7 @@ struct MotionCover:View{
     private var albumIdentity:String{"\(model.account?.id ?? "guest")|\(track?.albumKey ?? "")"}
     private var identity:String{"\(albumIdentity)|\(allowed)|\(model.isOffline)"}
     var body:some View{
+        let _=revision
         ZStack{
             SongArt(model:model,track:track,radius:radius)
             if allowed,mediaIdentity==albumIdentity,let url{
@@ -28,6 +31,8 @@ struct MotionCover:View{
             }
         }.clipShape(RoundedRectangle(cornerRadius:radius))
             .aspectRatio(1,contentMode:.fit)
+            .onReceive(model.artworkChanges){_ in revision+=1}
+            .onReceive(model.$animatedArtworkEnabled.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
             .task(id:identity){
                 let key=albumIdentity
                 if mediaIdentity != key {url=nil;mediaIdentity=nil}

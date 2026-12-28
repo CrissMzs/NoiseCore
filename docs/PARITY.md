@@ -291,3 +291,10 @@ Se reducen las notificaciones de reloj hacia los controles, las escrituras redun
 ## 0.83.6 · Ajuste de la cola nativa (macOS)
 
 Documento del NSTableView dimensionado explícitamente al área disponible y al número de filas; se difiere la actualización de la tabla al siguiente turno tras la unión a la ventana. Se amplía la prueba de apertura/cierre a geometría del documento y una prueba de cola restaurada con aleatorio y adición de recomendaciones sin mover la posición actual. Las portadas de datos incrustados usan la misma piscina acotada y cancelable de decodificación y la caché de memoria de las demás portadas. No se cambian iOS/PWA ni los servicios.
+
+## 0.83.7 · Estabilidad de letras y navegación (macOS)
+- El panel derecho ya no monta la antigua lista SwiftUI por palabra y `ScrollViewReader`, ni anima el ancho de todo el contenido. Reutiliza el lienzo nativo del reproductor expandido, con reloj local, búsqueda cancelable y fecha límite. Mantiene sincronización, descarga y compartir fragmento; descarga explícita en disco fuera del hilo principal.
+- Monocromático: fondo #101010 y panel #171717. Artista 188 pt, álbum 150 pt, controles contiguos. El diseño de playlists se conserva.
+- Sidebar: Inicio, Biblioteca, Amigos, Estadísticas y playlists. Tienda y Añadir música en Ajustes > General; los accesos a Favoritas, Descargas y Almacenamiento siguen en Biblioteca. DJ permanece en Inicio.
+- Estadísticas y Wrapped de racha fuera de la UI y actualizaciones dirigidas en Inicio/portadas animadas. No se modifican PWA, iOS ni contratos en producción.
+- Pruebas de montaje/cierre, cancelación y navegación con el host real. Las pruebas automatizadas no acreditan que una sesión larga en el Mac físico esté libre de cuelgues.

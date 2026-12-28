@@ -1,4 +1,4 @@
-# NøiseCore · 0.83.6
+# NøiseCore · 0.83.7
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,12 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.83.7 · Estabilidad de letras y navegación (macOS)
+- Panel lateral nativo de CoreText con búsqueda independiente, límite de espera, cancelación al cerrar/ocultar, sincronización y voces de fondo; no anima la jerarquía de navegación ni observa todo el reproductor.
+- Navegación principal reducida; Tienda y Añadir música en Ajustes > General; DJ en Inicio. Fotos cuadradas de artista y álbum con controles a la derecha y tema monocromático más oscuro.
+- Estadísticas y racha calculadas fuera del hilo principal; portadas animadas y recomendaciones de Inicio observan cambios específicos.
+- Pruebas de ciclo de vida del panel nativo y del host SwiftUI con cola y navegación. Validación física de macOS aún necesaria.
 
 ## 0.83.6 · Ajuste de la cola nativa (macOS)
 

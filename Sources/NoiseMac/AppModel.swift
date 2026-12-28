@@ -495,7 +495,10 @@ final class AppModel: ObservableObject {
         get{presentation.settings}
         set{presentation.settings=newValue}
     }
-    @Published var lyricsSidebar = false
+    @Published private(set) var lyricsSidebar = false
+    @Published private(set) var sidebarLyricsLoading=false
+    private var sidebarLyricToken:UUID?
+    private var sidebarLyricPreview:(trackID:String,rows:[LyricLine])?
     @Published private(set) var expandedPlayer = false
     @Published var theme: ThemeMode {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") }
@@ -883,7 +886,7 @@ final class AppModel: ObservableObject {
         signal($downloadQueue),signal($downloadProgress),signal($karaokeSourceID.removeDuplicates()),
         signal($busy.removeDuplicates()),signal($scanningFolder.removeDuplicates()),signal($catalogMutation.removeDuplicates()),
         signal($approvalBusy.removeDuplicates()),signal($playlistCoverBusy.removeDuplicates()),signal($djWorking.removeDuplicates()),
-        signal($recommendationWorking.removeDuplicates()),signal($lyricsLoading.removeDuplicates()),signal($selectionBusy.removeDuplicates()),
+        signal($recommendationWorking.removeDuplicates()),signal($lyricsLoading.removeDuplicates()),signal($sidebarLyricsLoading.removeDuplicates()),signal($selectionBusy.removeDuplicates()),
         signal($selectionSaving.removeDuplicates()),signal($statsStatus.removeDuplicates()),signal($socialBusy.removeDuplicates()),
         signal($librarySyncWorking.removeDuplicates()),signal($journal.map{$0.pending.count}.removeDuplicates()),
         signal($spotifyImportActivity),signal($missingNetwork.removeDuplicates()),signal($offlinePrefs.map{$0.offlineOnly}.removeDuplicates()),
@@ -903,7 +906,6 @@ final class AppModel: ObservableObject {
         signal($folderName),signal($scanningFolder),signal($provider),signal($spotify),signal($spotifyID),
         signal($storeEnabled),signal($theme),signal($paletteID),signal($coverColors),
         signal($offlinePrefs.map{$0.offlineOnly}.removeDuplicates()),signal($missingNetwork.removeDuplicates()),
-        signal($lyricsSidebar.removeDuplicates()),signal($expandedPlayer.removeDuplicates()),
         signal($shareTarget),signal($bookmarkTrack),signal($socialDirectory),signal($selections),
         signal(share.$snapshot.map{$0?.room?.party != nil}.removeDuplicates()),signal($unreadChats),signal($approvals),
         signal($discoveryRevision),signal($listening.map{$0.rows.count}.removeDuplicates())
@@ -935,9 +937,35 @@ final class AppModel: ObservableObject {
         guard player.track != nil else{return}
         // The native expanded player owns its own cancellable lyric request.
         lyricsTask?.cancel();lyricsTask=nil;lyricEpoch=UUID();lyricsLoading=false
+        sidebarLyricToken=nil;sidebarLyricPreview=nil;sidebarLyricsLoading=false
         expandedPlayer=true
     }
     func closeExpandedPlayer(){expandedPlayer=false}
+    func setLyricsSidebar(_ open:Bool){
+        guard lyricsSidebar != open else{return}
+        if open{lyricsTask?.cancel();lyricsTask=nil;lyricEpoch=UUID();lyricsLoading=false}
+        else{sidebarLyricToken=nil;sidebarLyricPreview=nil;sidebarLyricsLoading=false}
+        var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
+        withTransaction(transaction){lyricsSidebar=open}
+    }
+    func beginSidebarLyrics(_ token:UUID){
+        sidebarLyricToken=token;sidebarLyricPreview=nil
+        if !sidebarLyricsLoading{sidebarLyricsLoading=true}
+    }
+    func presentSidebarLyrics(_ token:UUID,trackID:String,rows:[LyricLine]){
+        guard sidebarLyricToken==token,lyricsSidebar else{return}
+        sidebarLyricPreview=(trackID,rows)
+        if sidebarLyricsLoading{sidebarLyricsLoading=false}
+    }
+    func endSidebarLyrics(_ token:UUID,clear:Bool){
+        guard sidebarLyricToken==token else{return}
+        if clear{sidebarLyricToken=nil;sidebarLyricPreview=nil}
+        if sidebarLyricsLoading{sidebarLyricsLoading=false}
+    }
+    func scrubLyricRows(trackID:String?)->[LyricLine]{
+        if lyricsSidebar,let preview=sidebarLyricPreview,preview.trackID==trackID{return preview.rows}
+        return lyricsTrackID==trackID ? lyricsDisplay:[]
+    }
     func navigate(_ next: Route, topLevel: Bool = false) {
         if route == next { return }
         if topLevel { history = [] } else { history.append(route);if history.count>64{history.removeFirst(history.count-64)} }
@@ -1031,7 +1059,7 @@ final class AppModel: ObservableObject {
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false;spotify=nil;spotifyID="";provider = .automatic
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;librarySyncWorking=false;spotifyImportActivity=nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
-        downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];downloadProgressUpdate=[:];offlinePrefs=OfflinePreferences();installLyrics(nil);lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
+        downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];downloadProgressUpdate=[:];offlinePrefs=OfflinePreferences();installLyrics(nil);lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil;sidebarLyricToken=nil;sidebarLyricPreview=nil;sidebarLyricsLoading=false
         coverColors=[];playlistCoverBusy=[];imageWork.cancelAll(); imageMemory.removeAllObjects()
         tracks=[];stagedIDs=[];byID=[:];albumCache=[:];artistCache=[:];downloadManifest = [];manifestByID=[:]
         player.stop();closeExpandedPlayer();listening=ListeningJournal();listeningRevision &+= 1;listeningCutoff=nil;sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
@@ -2591,7 +2619,7 @@ final class AppModel: ObservableObject {
                     refresh();sync();syncStats()
                 }else{syncStatus="Modo local"}
             }
-            if lyricsTrackID != nil { loadLyrics(for:player.track) }
+            if lyricsTrackID != nil && !lyricsSidebar { loadLyrics(for:player.track) }
             if isOffline {cancelKaraokeSource();player.preferAvailableFile()}
             cancelRecommendations();cancelDJWork();refillRecommendations()
             player.refreshPreparedAudio()
@@ -2928,7 +2956,7 @@ final class AppModel: ObservableObject {
     func setLyricsPreferences(_ prefs:LyricPreferences){
         guard prefs != lyricPrefs else{return}
         lyricPrefs=prefs;enqueueState(prefs,name:"lyric-preferences")
-        if lyricsTrackID != nil{loadLyrics(for:player.track)}
+        if lyricsTrackID != nil && !lyricsSidebar{loadLyrics(for:player.track)}
     }
     func toggleDownloadedLyrics(){
         guard let track=player.track,lyricsTrackID==track.id else{return}
@@ -2950,8 +2978,8 @@ final class AppModel: ObservableObject {
         let voices:LyricVoiceTimeline
         init(_ document:LyricsDocument){
             self.document=document
-            rows=LyricPresentation.grouped(document.lines)
-            voices=LyricVoiceTimeline(rows)
+            let page=ExpandedLyricPage(document,preferences:LyricPreferences())
+            rows=page.rows;voices=page.voices
         }
     }
     private func installLyrics(_ prepared:PreparedLyrics?){

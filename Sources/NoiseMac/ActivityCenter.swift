@@ -124,7 +124,7 @@ struct ActivityCloudButton: View {
         work(!model.playlistCoverBusy.isEmpty,"covers","Portadas","Actualizando \(model.playlistCoverBusy.count) playlists","photo")
         work(model.djWorking,"dj","Nøise DJ","Preparando sesión","sparkles",.dj)
         work(model.recommendationWorking,"recommendation","Recomendaciones","Preparando canciones","music.note")
-        work(model.lyricsLoading,"lyrics","Letras","Buscando letras","quote.bubble")
+        work(model.lyricsLoading || model.sidebarLyricsLoading,"lyrics","Letras","Buscando letras","quote.bubble")
         work(!model.selectionBusy.isEmpty || !model.selectionSaving.isEmpty,"selection","Nøise Selection","Actualizando selección","music.note.list")
         work(model.statsStatus == "Sincronizando","stats","Estadísticas","Sincronizando","chart.bar",.wrapped)
         work(model.socialBusy,"social","Amigos","Actualizando actividad social","person.2",.friends)
@@ -149,7 +149,7 @@ struct ActivityCloudButton: View {
         if genres.jobs.contains(where:{$0.failedAttempts<4}){count+=1}
         for active in [importer.adding,karaoke.installing,relay.receiving,relay.delivering,model.busy,model.scanningFolder,
                        model.catalogMutation,model.approvalBusy,!model.playlistCoverBusy.isEmpty,model.djWorking,
-                       model.recommendationWorking,model.lyricsLoading,!model.selectionBusy.isEmpty || !model.selectionSaving.isEmpty,
+                       model.recommendationWorking,model.lyricsLoading || model.sidebarLyricsLoading,!model.selectionBusy.isEmpty || !model.selectionSaving.isEmpty,
                        model.statsStatus=="Sincronizando",model.socialBusy,model.librarySyncWorking,
                        model.account != nil && !model.librarySyncWorking && !model.journal.pending.isEmpty,model.spotifyImportActivity != nil] where active {count+=1}
         return count

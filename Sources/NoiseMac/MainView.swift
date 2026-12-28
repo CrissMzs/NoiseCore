@@ -8,9 +8,11 @@ struct MainView: View,Equatable {
     nonisolated let identity:ObjectIdentifier
     @State private var layoutRevision=0
     @State private var showingExpanded:Bool
+    @State private var showingLyrics:Bool
     init(model:AppModel){
         self.model=model;identity=ObjectIdentifier(model)
         _showingExpanded=State(initialValue:model.expandedPlayer)
+        _showingLyrics=State(initialValue:model.lyricsSidebar)
     }
     nonisolated static func ==(lhs:Self,rhs:Self)->Bool{lhs.identity==rhs.identity}
     @Environment(\.noiseVisualsActive) private var visualsActive
@@ -26,8 +28,6 @@ struct MainView: View,Equatable {
     @State private var addToPlaylist:Playlist?
     @State private var albumMaintenance:AlbumMaintenanceTarget?
     @State private var artistMaintenance:ArtistMaintenanceTarget?
-    @AppStorage("noiseLegacyAlbumDesign") private var legacyAlbum=false
-    @AppStorage("noiseLegacyArtistDesign") private var legacyArtist=false
     @AppStorage("noiseLegacyPlaylistDesign") private var legacyPlaylist=false
     @State private var deleteID: String?
     @State private var showDelete = false
@@ -80,6 +80,11 @@ struct MainView: View,Equatable {
             var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
             withTransaction(transaction){showingExpanded=expanded}
         }
+        .onReceive(model.$lyricsSidebar.removeDuplicates().receive(on:RunLoop.main)){open in
+            guard showingLyrics != open else{return}
+            var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
+            withTransaction(transaction){showingLyrics=open}
+        }
         .onReceive(model.player.$track.map{$0?.id}.removeDuplicates()){id in
             paletteTrack=id
         }
@@ -111,13 +116,13 @@ struct MainView: View,Equatable {
                 Rectangle().fill(colors.line).frame(height:1)
                 HStack(spacing:0){
                     desktopPage.frame(maxWidth:.infinity,maxHeight:.infinity)
-                    if model.lyricsSidebar{
+                    if showingLyrics{
                         Rectangle().fill(colors.line).frame(width:1)
                         DesktopLyricsSidebar(model:model,player:model.player,colors:colors)
-                            .frame(width:280)
-                            .transition(reduceMotion ? .identity:.move(edge:.trailing).combined(with:.opacity))
+                            .frame(width:294)
+                            .transition(.identity)
                     }
-                }.animation(reduceMotion ? nil:.easeInOut(duration:0.23),value:model.lyricsSidebar)
+                }.animation(nil,value:showingLyrics)
             }.background(colors.background)
         }
         .overlay(alignment:.topTrailing){PreviewToast(preview:model.preview).padding(.top,88).padding(.trailing,18)}
@@ -190,21 +195,16 @@ struct MainView: View,Equatable {
                 }
             }.padding(10).background(colors.soft,in:RoundedRectangle(cornerRadius:9))
             .onTapGesture{searchFocused=true;model.navigate(.search,topLevel:true)}
-            smallLabel("EXPLORAR").padding(.top,8)
+            Spacer().frame(height:13)
             nav(.home, icon: "house", title: "Inicio")
             nav(.library, icon: "square.stack", title: "Biblioteca")
-            nav(.dj,icon:"waveform",title:"Nøise DJ")
-            if model.account != nil{nav(.store,icon:"magnifyingglass.circle",title:"Tienda");nav(.imports,icon:"arrow.up.circle",title:"Añadir música")}
-            if model.account != nil { nav(.friends, icon: "person.2", title: "Amigos");nav(.wrapped,icon:"chart.bar.xaxis",title:"Estadísticas") }
-            smallLabel("BIBLIOTECA").padding(.top, 20)
-            nav(.favorites, icon: "heart", title: "Favoritas")
-            nav(.downloads, icon: "arrow.down.circle", title: "Descargadas")
-            if model.account == nil { nav(.storage, icon: "externaldrive", title: "Almacenamiento") }
+            nav(.friends, icon: "person.2", title: "Amigos")
+            nav(.wrapped,icon:"chart.bar.xaxis",title:"Estadísticas")
             HStack {
                 smallLabel("TU COLECCIÓN")
                 Spacer()
                 IconButton(symbol: "plus", label: "Nueva playlist") { openPlaylistEditor(nil) }
-            }.padding(.top, 12)
+            }.padding(.top, 22)
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(model.playlists) { p in
@@ -220,7 +220,7 @@ struct MainView: View,Equatable {
                 Spacer(minLength: 0)
                 IconButton(symbol: "arrow.clockwise", label: "Sincronizar") { model.refresh() }.disabled(model.account == nil || model.busy || model.isOffline)
             }.padding(.horizontal, 9)
-        }.padding(.horizontal, 14).padding(.bottom, 10).frame(width: 218).background(colors.panel)
+        }.padding(.horizontal, 14).padding(.bottom, 12).frame(width: 218).background(colors.panel)
     }
     private func playlistNav(_ playlist:Playlist)->some View{
         let route=Route.playlist(playlist.id)
@@ -276,12 +276,13 @@ struct MainView: View,Equatable {
         case .storage: storagePage
         case .album(let key):
             let rows = model.album(key)
-            detailHeader(rows.first?.albumLabel ?? "Álbum", subtitle: rows.first?.albumArtist ?? rows.first?.artistLabel ?? "", rows: rows,animated:true)
-            if model.account?.id.lowercased()==model.config?.ownerId,model.account != nil,!model.isOffline,!rows.isEmpty,rows.allSatisfy({!$0.isLocal}){
-                HStack{
-                    Button{albumMaintenance=AlbumMaintenanceTarget(id:key,rows:rows)}label:{Label("Editar álbum",systemImage:"photo")}
-                    Button{albumMaintenance=AlbumMaintenanceTarget(id:key,rows:rows,order:true)}label:{Label("Ajustar orden",systemImage:"arrow.clockwise")}
-                }.buttonStyle(.bordered).disabled(model.catalogMutation)
+            compactCollectionHeader(rows.first?.albumLabel ?? "Álbum",subtitle:rows.first?.albumArtist ?? rows.first?.artistLabel ?? "",rows:rows,artistName:nil){
+                if model.account?.id.lowercased()==model.config?.ownerId,model.account != nil,!model.isOffline,!rows.isEmpty,rows.allSatisfy({!$0.isLocal}){
+                    HStack(spacing:10){
+                        Button{albumMaintenance=AlbumMaintenanceTarget(id:key,rows:rows)}label:{Label("Editar álbum",systemImage:"photo")}
+                        Button{albumMaintenance=AlbumMaintenanceTarget(id:key,rows:rows,order:true)}label:{Label("Orden",systemImage:"arrow.clockwise")}
+                    }.buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(colors.muted).disabled(model.catalogMutation)
+                }
             }
             if !rows.isEmpty{NoiseDataPanel(model:model,subject:.init(kind:.album,id:key,tracks:rows))}
             TrackList(model: model, tracks: rows, numbered: true)
@@ -292,16 +293,19 @@ struct MainView: View,Equatable {
             }
         case .artist(let key):
             let rows = model.artist(key)
-            detailHeader(model.artistName(key,rows:rows), subtitle: "\(rows.count) canciones", rows: rows,artistName:model.artistName(key,rows:rows))
-            if model.account?.id.lowercased()==model.config?.ownerId,model.account != nil,!model.isOffline{
-                Button{artistMaintenance=ArtistMaintenanceTarget(name:model.artistName(key,rows:rows))}label:{Label("Cambiar foto del artista",systemImage:"photo")}.buttonStyle(.bordered)
+            let artistName=model.artistName(key,rows:rows)
+            compactCollectionHeader(artistName,subtitle:"",rows:rows,artistName:artistName){
+                if model.account?.id.lowercased()==model.config?.ownerId,model.account != nil,!model.isOffline{
+                    Button{artistMaintenance=ArtistMaintenanceTarget(name:artistName)}label:{Label("Cambiar foto",systemImage:"photo")}
+                        .buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(colors.muted)
+                }
             }
             if !rows.isEmpty{NoiseDataPanel(model:model,subject:.init(kind:.artist,id:key,tracks:rows))}
             let highlights=model.artistHighlights(rows)
             if !highlights.shown.isEmpty{SectionTitle(title:highlights.title);TrackList(model:model,tracks:highlights.shown,playbackContext:rows)}
             if rows.count>5{Button("Mostrar más"){model.navigate(.artistTracks(key))}.buttonStyle(.bordered)}
             let albums=ArtistLibrary.split(rows,artist:key)
-            ArtistDiscographyView(model:model,artist:model.artistName(key,rows:rows),local:albums.own,scope:model.globalCatalogScope)
+            ArtistDiscographyView(model:model,artist:artistName,local:albums.own,scope:model.globalCatalogScope)
             if !albums.appears.isEmpty{SectionTitle(title:"También aparece en");artistAlbumCards(albums.appears)}
         case .artistTracks(let key):
             let rows=model.artist(key)
@@ -613,24 +617,41 @@ struct MainView: View,Equatable {
             collectionActions(model.local); TrackList(model: model, tracks: model.local)
         }
     }
-    private func detailHeader(_ title: String, subtitle: String, rows: [Track],animated:Bool=false,artistName:String?=nil,personalCover:String?=nil,playlist:Bool=false) -> some View {
-        let legacy=playlist ? legacyPlaylist:(artistName != nil ? legacyArtist:legacyAlbum)
-        let kind=playlist ? "PLAYLIST":(artistName != nil ? "ARTISTA":"ÁLBUM")
-        let metadata=collectionMetadata(rows,album:animated)
-        let ownerAction:(()->Void)?
-        if playlist,let uid=model.account?.id{ownerAction={model.navigate(.person(uid))}}
-        else if animated,let first=rows.first{ownerAction={model.navigate(.artist((first.albumArtist ?? first.artist).folded))}}
-        else{ownerAction=nil}
-        let ownerName=playlist ? (model.socialDirectory?.profile.name ?? subtitle):subtitle
+    private func compactCollectionHeader<Maintenance:View>(_ title:String,subtitle:String,rows:[Track],artistName:String?,@ViewBuilder maintenance:()->Maintenance)->some View{
+        let size:CGFloat=artistName == nil ? 150:188
+        return VStack(alignment:.leading,spacing:13){
+            if model.canBack{Button{model.back()}label:{Label("Volver",systemImage:"chevron.left")}.buttonStyle(.plain).font(.callout).foregroundStyle(colors.muted)}
+            HStack(alignment:.center,spacing:24){
+                Group{
+                    if let artistName{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:15,profile:true)}
+                    else{MotionCover(model:model,track:rows.first,radius:12,visible:!model.expandedPlayer)}
+                }.frame(width:size,height:size)
+                VStack(alignment:.leading,spacing:9){
+                    Text(LocalizedStringKey(artistName == nil ? "ÁLBUM":"ARTISTA")).font(.system(size:11,weight:.semibold)).tracking(1.3).foregroundStyle(colors.muted)
+                    Text(title).font(.system(size:artistName == nil ? 31:36,weight:.bold)).tracking(-0.9).lineLimit(2).minimumScaleFactor(0.75)
+                    if artistName == nil,!subtitle.isEmpty,let first=rows.first{
+                        Button{model.navigate(.artist((first.albumArtist ?? first.artist).folded))}label:{Label(subtitle,systemImage:"chevron.right")}
+                            .buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(colors.muted).lineLimit(1)
+                    }
+                    Text(collectionMetadata(rows,album:artistName == nil)).font(.callout).foregroundStyle(colors.muted).lineLimit(2)
+                    collectionActions(rows,compact:showingLyrics)
+                    maintenance()
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(20)
+                .background(colors.panel,in:RoundedRectangle(cornerRadius:20))
+        }
+    }
+    private func detailHeader(_ title:String,subtitle:String,rows:[Track],personalCover:String?=nil,playlist:Bool=false)->some View{
+        let metadata=collectionMetadata(rows,album:false)
+        let ownerAction:(()->Void)?=model.account.map{user in {model.navigate(.person(user.id))}}
+        let ownerName=model.socialDirectory?.profile.name ?? subtitle
         return VStack(alignment:.leading,spacing:14){
-            if legacy{
+            if legacyPlaylist{
                 if model.canBack{Button{model.back()}label:{Label("Volver",systemImage:"chevron.left")}.buttonStyle(.plain)}
                 HStack(alignment:.bottom,spacing:22){
-                    if let artistName{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:17,profile:true).frame(width:180,height:180)}
-                    else if animated{MotionCover(model:model,track:rows.first,radius:17,visible:!model.expandedPlayer).frame(width:180,height:180)}
-                    else{CollectionCover(model:model,tracks:rows,cover:personalCover,radius:17).frame(width:180,height:180)}
+                    CollectionCover(model:model,tracks:rows,cover:personalCover,radius:17).frame(width:180,height:180)
                     VStack(alignment:.leading,spacing:8){
-                        Text(LocalizedStringKey(kind)).font(.caption.bold()).tracking(1.5).foregroundStyle(colors.muted)
+                        Text("PLAYLIST").font(.caption.bold()).tracking(1.5).foregroundStyle(colors.muted)
                         heading(title,ownerAction == nil ? subtitle:"")
                         if let ownerAction{Button(ownerName,action:ownerAction).buttonStyle(.plain).font(.headline)}
                         Text(metadata).font(.callout).foregroundStyle(colors.muted)
@@ -638,18 +659,12 @@ struct MainView: View,Equatable {
                     Spacer()
                 }
             }else{
-                ImmersiveCollectionHero(model:model,kind:kind,title:title,subtitle:ownerName,metadata:metadata,onSubtitle:ownerAction,onBack:model.canBack ? {model.back()}:nil){
-                    if let artistName{
-                        HeroImageCrop{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:0,profile:true)}
-                    }else if animated{
-                        HeroImageCrop{MotionCover(model:model,track:rows.first,radius:0,visible:!model.expandedPlayer)}
-                    }else{
-                        CollectionMosaic(model:model,tracks:rows,cover:personalCover)
-                    }
+                ImmersiveCollectionHero(model:model,kind:"PLAYLIST",title:title,subtitle:ownerName,metadata:metadata,onSubtitle:ownerAction,onBack:model.canBack ? {model.back()}:nil){
+                    CollectionMosaic(model:model,tracks:rows,cover:personalCover)
                 }
             }
             collectionActions(rows)
-            if playlist{Text(subtitle).font(.caption).foregroundStyle(colors.muted)}
+            Text(subtitle).font(.caption).foregroundStyle(colors.muted)
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     private func collectionMetadata(_ rows:[Track],album:Bool)->String{
@@ -672,23 +687,23 @@ struct MainView: View,Equatable {
         if case .playlist(let id)=model.route{return model.playlist(id)?.mixEnabled==true}
         return false
     }
-    private func collectionActions(_ rows: [Track],showDownload:Bool=true) -> some View {
+    private func collectionActions(_ rows: [Track],showDownload:Bool=true,compact:Bool=false) -> some View {
         let playable = model.isOffline ? rows.filter { $0.isLocal || model.availableLocally($0.id) } : rows
-        return HStack(spacing: 10) {
-            Button { if let first = playable.first { model.player.shuffle = false; model.play(first, in: rows,wholeCollection:true) } } label: { Label("Reproducir", systemImage: "play.fill") }.buttonStyle(.borderedProminent).controlSize(.large).disabled(playable.isEmpty)
-            if !mixCollectionEnabled {Button { if let first = playable.randomElement() { model.player.shuffle = true; model.play(first, in: rows,wholeCollection:true) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large).disabled(playable.isEmpty)}
+        return HStack(spacing: compact ? 6:10) {
+            Button { if let first = playable.first { model.player.shuffle = false; model.play(first, in: rows,wholeCollection:true) } } label: { if compact{Image(systemName:"play.fill")}else{Label("Reproducir", systemImage: "play.fill")} }.buttonStyle(.borderedProminent).controlSize(compact ? .regular:.large).help("Reproducir").disabled(playable.isEmpty)
+            if !mixCollectionEnabled {Button { if let first = playable.randomElement() { model.player.shuffle = true; model.play(first, in: rows,wholeCollection:true) } } label: { if compact{Image(systemName:"shuffle")}else{Label("Aleatorio", systemImage: "shuffle")} }.buttonStyle(.bordered).controlSize(compact ? .regular:.large).help("Aleatorio").disabled(playable.isEmpty)}
             if model.account != nil,showDownload,rows.contains(where:{!$0.isLocal}){
                 let complete=rows.allSatisfy{$0.isLocal || model.downloadIDs.contains($0.id)}
                 Button{if case .playlist(let id)=model.route,let playlist=model.playlist(id){model.cachePlaylistArtwork(playlist)};if complete{model.navigate(.downloads)}else{model.enqueueDownloads(rows)}}label:{
                     Image(systemName:complete ? "checkmark.circle.fill":"arrow.down.circle").font(.system(size:19)).foregroundStyle(complete ? model.color:.primary)
-                }.buttonStyle(.bordered).controlSize(.large).help(complete ? "Colección descargada":"Descargar colección")
+                }.buttonStyle(.bordered).controlSize(compact ? .regular:.large).help(complete ? "Colección descargada":"Descargar colección")
             }
             if model.account != nil,showDownload,let rule=automaticCollectionRule{
                     let enabled=model.automaticDownloads.rules.contains(rule)
                     Button{model.toggleAutomaticRule(rule)}label:{
                         Image(systemName:enabled ? "checkmark.circle.fill":"arrow.down.to.line")
                             .foregroundStyle(enabled ? model.color:.secondary)
-                    }.buttonStyle(.bordered).controlSize(.large).help(enabled ? "Descarga automática activada":"Activar descarga automática")
+                    }.buttonStyle(.bordered).controlSize(compact ? .regular:.large).help(enabled ? "Descarga automática activada":"Activar descarga automática")
                     .accessibilityLabel(enabled ? "Desactivar descarga automática":"Activar descarga automática")
             }
         }
@@ -700,8 +715,10 @@ struct MainView: View,Equatable {
 
 @MainActor
 struct HomeHero: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     let player: NativePlayer
+    @Environment(\.noiseVisualsActive) private var visualsActive
+    @State private var homeRevision=0
     @State private var currentTrack:Track?
     @State private var isPlaying=false
     var colors: NoiseColors
@@ -712,7 +729,7 @@ struct HomeHero: View {
     @AppStorage("noiseDisableMotion") private var disableMotion=false
     private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     private var refreshKey:String {
-        model.graphVersion.uuidString + ListeningDay.key(Date()) + String(model.isOffline) + String(model.downloadIDs.count) + String(model.listening.rows.count)
+        model.graphVersion.uuidString + ListeningDay.key(Date()) + String(model.isOffline) + String(model.downloadIDs.count) + String(model.listening.rows.count)+String(visualsActive)
     }
     private var slides: [(String,Track)] {
         var list: [(String,Track)] = []
@@ -735,6 +752,7 @@ struct HomeHero: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration:0.32)) { page = index }
     }
     var body: some View {
+        let _=homeRevision
         let cards = slides
         let current = min(page,max(0,cards.count-1))
         VStack(spacing:10) {
@@ -760,9 +778,12 @@ struct HomeHero: View {
             }
         }.onReceive(player.$track.removeDuplicates()){currentTrack=$0}
         .onReceive(player.$playing.removeDuplicates()){isPlaying=$0}
+        .onReceive(model.layoutChanges){_ in homeRevision+=1}
         .task(id:refreshKey) {
+            guard visualsActive else{return}
             let tracks = model.searchableTracks, rows = model.listening.rows, scope = model.store.root.lastPathComponent
-            let next = await Task.detached(priority:.utility) { HomePicks(ids:tracks.map(\.id),rows:rows,scope:scope) }.value
+            let job = Task.detached(priority:.utility) { HomePicks(ids:tracks.map(\.id),rows:rows,scope:scope) }
+            let next=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
             if !Task.isCancelled { picks = next }
         }
     }

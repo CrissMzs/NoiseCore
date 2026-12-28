@@ -67,7 +67,7 @@ struct PlayerTimeline: View {
                 scrubbed = $0
                 if !dragging { player.seekTimeline($0) }
             }), in: 0...max(0.001, player.timelineDuration), onEditingChanged: { editing in
-                if editing { if model.lyricsTrackID != player.track?.id { model.loadLyrics(for:player.track) }; editingID=player.track?.id; scrubbed = player.timelinePosition; dragging = true }
+                if editing { if !model.lyricsSidebar && model.lyricsTrackID != player.track?.id { model.loadLyrics(for:player.track) }; editingID=player.track?.id; scrubbed = player.timelinePosition; dragging = true }
                 else { if dragging,editingID==player.track?.id {player.seekTimeline(scrubbed)}; dragging = false;editingID=nil }
             }).tint(accent).disabled(player.track == nil || player.timelineDuration <= 0)
             if !compact {Text(durationLabel(player.timelineDuration)).frame(width:39,alignment:.leading)}
@@ -89,10 +89,10 @@ struct PlayerTimeline: View {
         }
         .overlay(alignment:.top){
             if dragging {
-                let rows=model.lyricsDisplay
+                let rows=model.scrubLyricRows(trackID:editingID)
                 let index=LyricPresentation.active(rows,position:scrubbed)
                 let line=index.flatMap{rows.indices.contains($0) ? rows[$0].text:nil}
-                Text([durationLabel(scrubbed),model.lyricsTrackID==editingID ? line:nil].compactMap{$0}.joined(separator:"  "))
+                Text([durationLabel(scrubbed),line].compactMap{$0}.joined(separator:"  "))
                     .font(.callout.weight(.medium)).lineLimit(2).padding(8)
                     .background(.regularMaterial,in:RoundedRectangle(cornerRadius:9))
                     .fixedSize(horizontal:false,vertical:true).offset(y:compact ? 18:-42).allowsHitTesting(false)
@@ -138,7 +138,8 @@ struct DesktopPlayerBar: View {
                 Spacer(minLength:2)
                 HStack(spacing:0){
                     ActivityCloudButton(model:model,color:colors.muted,anchorActive:!model.expandedPlayer)
-                    IconButton(symbol:"quote.bubble",label:model.lyricsSidebar ? "Ocultar letras":"Mostrar letras",color:model.lyricsSidebar ? colors.accent:colors.muted){model.lyricsSidebar.toggle()}
+                    IconButton(symbol:"quote.bubble",label:model.lyricsSidebar ? "Ocultar letras":"Mostrar letras",color:model.lyricsSidebar ? colors.accent:colors.muted){model.setLyricsSidebar(!model.lyricsSidebar)}
+                        .accessibilityIdentifier("noise.toggleLyricsSidebar")
                     IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted){model.toggleQueue()}
                     if let song{
                         QuickLibraryButton(model:model,song:song,accent:colors.accent,inactive:colors.muted,size:14).frame(width:28)
@@ -202,86 +203,6 @@ private struct DesktopVolumePanel:View{
     }
 }
 
-@MainActor
-struct DesktopLyricsSidebar:View{
-    @Environment(\.noiseVisualsActive) private var visualsActive
-    @ObservedObject var model:AppModel
-    @ObservedObject var player:NativePlayer
-    let colors:NoiseColors
-    var body:some View{
-        VStack(alignment:.leading,spacing:12){
-            HStack{
-                Label("Letras",systemImage:"quote.bubble").font(.headline)
-                Spacer()
-                IconButton(symbol:"xmark",label:"Ocultar letras",color:colors.muted){model.lyricsSidebar=false}
-            }
-            if let song=player.track{
-                VStack(alignment:.leading,spacing:3){
-                    Text(song.title).font(.subheadline.bold()).lineLimit(2)
-                    Text(song.artistLabel).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
-                }
-                Divider()
-                if visualsActive{LyricsPanel(model:model,player:player,colors:colors)}
-            }else{EmptyMessage(icon:"quote.bubble",title:"Letras",detail:"Reproduce una canción.")}
-        }.padding(14).frame(maxHeight:.infinity,alignment:.topLeading).background(colors.panel).clipped()
-            .task(id:[player.track?.id ?? "",model.account?.id ?? "",String(model.isOffline),String(visualsActive)].joined(separator:"|")){
-                guard visualsActive else{return}
-                if model.lyricsTrackID != player.track?.id || (model.lyrics == nil && !model.lyricsLoading){model.loadLyrics(for:player.track)}
-            }
-    }
-}
-
-@MainActor
-struct LyricsPanel: View {
-    let model: AppModel
-    let player: NativePlayer
-    var colors: NoiseColors
-    var minimal=false
-    @State private var confirmDownload=false
-    @State private var sharing=false
-    @State private var document:LyricsDocument?
-    @State private var loading:Bool
-    @State private var downloaded:Bool
-    init(model:AppModel,player:NativePlayer,colors:NoiseColors,minimal:Bool=false){
-        self.model=model;self.player=player;self.colors=colors;self.minimal=minimal
-        _document=State(initialValue:model.lyricsTrackID==player.track?.id ? model.lyrics:nil)
-        _loading=State(initialValue:model.lyricsLoading || model.lyricsTrackID != player.track?.id)
-        _downloaded=State(initialValue:model.lyricsDownloaded)
-    }
-    var body:some View{
-        VStack(alignment:.leading,spacing:8){
-            if let doc=document{
-                if !minimal{HStack{
-                    if let source=doc.source{Text(source.label).font(.caption2).foregroundStyle(colors.muted)}
-                    Spacer()
-                    IconButton(symbol:"square.and.arrow.up",label:"Compartir fragmento",color:colors.muted){sharing=true}.disabled(!doc.hasText)
-                    IconButton(symbol:downloaded ? "checkmark.circle.fill":"arrow.down.circle",label:downloaded ? "Eliminar letra descargada":"Descargar letra",color:downloaded ? colors.accent:colors.muted){
-                        confirmDownload=true
-                    }.disabled(!downloaded && !doc.hasText)
-                }}
-                if doc.instrumental{EmptyMessage(icon:"music.note",title:"Instrumental",detail:"")}
-                else if !doc.lines.isEmpty{SyncedLyricsView(model:model,player:player,colors:colors,lightweight:minimal)}
-                else{ScrollView{Text(doc.plain).font(.title3).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)}}
-            }else if loading{
-                ProgressView("Buscando letra…").frame(maxWidth:.infinity,maxHeight:.infinity)
-            }else{EmptyMessage(icon:"quote.bubble",title:"Sin letra disponible",detail:"")}
-        }.frame(maxWidth:.infinity,maxHeight:.infinity)
-            .sheet(isPresented:$sharing){
-                if let song=player.track,let doc=model.lyrics{LyricExcerpt(track:song,document:doc)}
-            }
-            .onReceive(model.$lyrics.removeDuplicates()){document=$0}
-            .onReceive(model.$lyricsLoading.removeDuplicates()){loading=$0}
-            .onReceive(model.$lyricsDownloaded.removeDuplicates()){downloaded=$0}
-            .onReceive(player.$track.map{$0?.id}.removeDuplicates()){id in
-                sharing=false;confirmDownload=false
-                if model.lyricsTrackID != id{document=nil;loading=id != nil}
-            }
-            .confirmationDialog(downloaded ? "¿Eliminar letra descargada?":"¿Descargar letra?",isPresented:$confirmDownload,titleVisibility:.visible){
-                Button(downloaded ? "Eliminar":"Descargar",role:downloaded ? .destructive:nil){model.toggleDownloadedLyrics()}
-                Button("Cancelar",role:.cancel){}
-            }message:{Text(downloaded ? "Se eliminará la copia guardada en este dispositivo.":"Podrás consultar esta letra sin conexión.")}
-    }
-}
 @MainActor
 struct QueueView: View {
     let model:AppModel

@@ -59,7 +59,7 @@ struct SettingsView: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(tab==entry.0 ? .isSelected:[])
                 }
                 Spacer()
-                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.83.6")).font(.caption).foregroundStyle(colors.muted).padding(10)
+                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.83.7")).font(.caption).foregroundStyle(colors.muted).padding(10)
             }.padding(14).frame(width:200).background(colors.panel).animation(motion,value:tab)
             Rectangle().fill(colors.line).frame(width:1)
             VStack(alignment:.leading,spacing:0){
@@ -163,6 +163,13 @@ struct SettingsView: View {
                 Button("Autorizar en Ajustes del Sistema"){SMAppService.openSystemSettingsLoginItems()}
             }else if loginStatus == .notFound{
                 Text("Instala la aplicación en Aplicaciones para activar el inicio automático.").font(.caption).foregroundStyle(colors.muted)
+            }
+        }
+        if model.account != nil{
+            settingsCard{
+                Label("Biblioteca y catálogo",systemImage:"music.note.list").font(.headline)
+                Button{model.navigate(.store);dismiss()}label:{Label("Tienda",systemImage:"magnifyingglass.circle")}.buttonStyle(.bordered)
+                Button{model.navigate(.imports);dismiss()}label:{Label("Añadir música",systemImage:"arrow.up.circle")}.buttonStyle(.bordered)
             }
         }
         if model.annualPreviewOwner && AnnualWindow.previewAllowed(){settingsCard{Label("Pruebas",systemImage:"testtube.2").font(.headline);Toggle("Mostrar Wrapped anual",isOn:Binding(get:{model.annualPreview},set:{model.annualPreview=$0;modelRevision+=1}))}}
@@ -282,7 +289,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.83.6 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.83.7 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             ReleaseStrip(permanent:true)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

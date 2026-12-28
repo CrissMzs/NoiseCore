@@ -52,7 +52,7 @@ struct ExpandedLyricsRequest:Sendable {
         if best==nil,preferences.effectiveProvider != .karalyr{
             best=try? store.read(LyricsDocument.self,name:"lyrics-"+OfflineStore.digest(track.id))
         }
-        if let best,!Task.isCancelled{await deliver(ExpandedLyricPage(best,preferences:preferences))}
+        if let best,!Task.isCancelled{await deliver(ExpandedLyricPage(best,preferences:preferences,downloaded:saved?.hasText==true))}
         guard !offline,!Task.isCancelled else{return}
         if let best,(best.instrumental || !preferences.wordSync || best.hasWords),
            (!preferences.preferKanji || best.japaneseScore != 1),
@@ -72,7 +72,7 @@ struct ExpandedLyricsRequest:Sendable {
                 let richerVoices=rank==current && rank>0 && Self.voiceCount(candidate)>Self.voiceCount(best)
                 if rank>current || richerVoices || (rank==current && rank>0 && candidate.source==prefs.effectiveProvider){
                     best=candidate
-                    let page=ExpandedLyricPage(candidate,preferences:prefs)
+                    let page=ExpandedLyricPage(candidate,preferences:prefs,downloaded:saved?.hasText==true)
                     guard !Task.isCancelled else{group.cancelAll();return}
                     await deliver(page)
                 }
@@ -91,12 +91,16 @@ struct ExpandedLyricsRequest:Sendable {
 /// Bound the renderable page and avoid quadratic vocal grouping on unusually
 /// long documents. Timings remain provider timings, never synthesized.
 struct ExpandedLyricPage:Sendable {
+    let document:LyricsDocument
+    let downloaded:Bool
+    let hasText:Bool
     let rows:[LyricLine]
     let voices:LyricVoiceTimeline
     let plain:[String]
     let instrumental:Bool
     let wordSync:Bool
-    init(_ doc:LyricsDocument,preferences:LyricPreferences){
+    init(_ doc:LyricsDocument,preferences:LyricPreferences,downloaded:Bool=false){
+        document=doc;self.downloaded=downloaded;hasText=doc.hasText
         let ordered=Self.prepare(doc.lines)
         // Long documents retain explicit secondary voices without a quadratic
         // grouping pass. Ordinary songs use the complete shared vocal grouping.
@@ -120,6 +124,12 @@ struct ExpandedLyricPage:Sendable {
         var result:[LyricLine]=[],leadEnd = -Double.infinity
         for (i,raw) in ordered.enumerated(){
             var line=raw
+            // Bound the drawing payload, leaving the original document intact for saving.
+            line.text=String(raw.text.prefix(1800))
+            line.words=raw.words.map{Array($0.prefix(240)).filter{$0.start.isFinite && $0.end.isFinite}}
+            line.backing=raw.backing.map{Array($0.prefix(8)).filter{$0.time.isFinite}.map{raw in
+                var voice=raw;voice.text=String(raw.text.prefix(1800));voice.words=raw.words.map{Array($0.prefix(240)).filter{$0.start.isFinite && $0.end.isFinite}};voice.backing=nil;return voice
+            }}
             // A chorus is a normal sung line unless its real interval is
             // concurrent with an existing lead. Only then is it a second voice.
             if line.role == .chorus,line.time<leadEnd,line.endOf>line.time,line.endOf<=leadEnd{line.role = .parallel}

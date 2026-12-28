@@ -62,6 +62,16 @@ assert 'Task.detached(priority:.utility)' in lyrics and 'PreparedLyrics' in lyri
 render=(sources/'LyricRendering.swift').read_text().split('struct SyncedLyricsView:')[1].split('struct LyricSettingsPanel:')[0]
 assert '@ObservedObject' not in render and 'player.$position.removeDuplicates()' in render
 print('Expanded player: isolated AppKit layout, CoreText fill and scrolling, native cover flip and off-main palette, bounded lyric lookup.')
+rail=(sources/'NativeLyricsSidebar.swift').read_text()
+assert 'NativeLyricsSidebarView:NSView' in rail and 'ExpandedNativeLyricView()' in rail
+assert '@ObservedObject' not in rail and 'ScrollViewReader' not in rail and 'TimelineView' not in rail
+assert 'timer?.invalidate()' in rail and 'request.run' in rail and 'dismantleNSView' in rail
+assert '.animation(nil,value:showingLyrics)' in main and 'if showingLyrics{' in main
+assert '$lyricsSidebar.removeDuplicates()' not in model.split('lazy var layoutChanges:')[1].split('lazy var navigationChanges:')[0]
+assert 'nav(.dj' not in main and 'nav(.store' not in main and 'nav(.imports' not in main
+assert 'compactCollectionHeader' in main and 'artistName == nil ? 150:188' in main
+assert 'testDesktopHostCanToggleLyricsAndChangeRoutes' in (Path('Tests/NoiseMacTests')/'NativeLyricsLifecycleTests.swift').read_text()
+print('Right lyrics rail: native canvas, explicit lifecycle, independent lookup, no animated page reflow; compact artist and album headers.')
 assert '.overlayPreferenceValue(ActivityCloudAnchor.self)' in main
 settings=(sources/'SettingsView.swift').read_text()
 assert 'ActivityCloudButton(' in settings and '.overlayPreferenceValue(ActivityCloudAnchor.self)' in settings

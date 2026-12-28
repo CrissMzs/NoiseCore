@@ -167,7 +167,7 @@ final class ExpandedNativePlayerView:NSView {
         let currentTheme=model.theme.rawValue+"|"+model.paletteID
         if themeKey != currentTheme{
             themeKey=currentTheme
-            let rgb:UInt32=model.theme == .oled ? 0x000000 : (model.appearance(dark:true)?.background ?? 0x202020)
+            let rgb:UInt32=model.theme == .oled ? 0x000000 : (model.theme == .monochrome ? 0x101010:(model.appearance(dark:true)?.background ?? 0x202020))
             atmosphere.setFallback(rgb:rgb)
         }
         let song=player.track

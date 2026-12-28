@@ -5,7 +5,7 @@ import NoiseCore
 /// bottom over the selected Nøise theme. Desktop transport remains outside it.
 @MainActor
 struct ImmersiveCollectionHero<Art:View>:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
     let kind:String
     let title:String
     let subtitle:String
@@ -92,14 +92,10 @@ struct CollectionMosaic:View{
 }
 
 struct CollectionDesignSettings:View{
-    @AppStorage("noiseLegacyAlbumDesign") private var album=false
-    @AppStorage("noiseLegacyArtistDesign") private var artist=false
     @AppStorage("noiseLegacyPlaylistDesign") private var playlist=false
     var body:some View{
         VStack(alignment:.leading,spacing:12){
             Text("Diseños").font(.headline)
-            Toggle("Activar diseño anterior de álbum",isOn:$album)
-            Toggle("Activar diseño anterior de artista",isOn:$artist)
             Toggle("Activar diseño anterior de playlist",isOn:$playlist)
         }
     }

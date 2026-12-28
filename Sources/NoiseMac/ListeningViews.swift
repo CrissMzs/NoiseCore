@@ -1,14 +1,20 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
 struct ListeningStatsView:View {
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @Environment(\.noiseVisualsActive) private var visualsActive
+    @State private var inputRevision=0
+    @State private var displayRevision=0
+    @State private var data:ListeningSummary?
+    @State private var loadedKey:String?
     @State private var period:ListeningSummary.Period = .week
     @State private var tab="Actividad"
-    private var summary:ListeningSummary{ListeningSummary(rows:model.listening.rows,period:period)}
+    private var contextKey:String{(model.account?.id ?? "local")+"|"+period.rawValue+"|"+String(visualsActive)}
     var body:some View {
-        let data=summary
+        let _=displayRevision
         VStack(alignment:.leading,spacing:20){
             HStack{
                 VStack(alignment:.leading,spacing:4){Text("Estadísticas").font(.system(size:31,weight:.bold));Text(model.statsStatus).font(.caption).foregroundStyle(.secondary)}
@@ -16,6 +22,7 @@ struct ListeningStatsView:View {
             }
             Picker("Periodo",selection:$period){ForEach(ListeningSummary.Period.allCases){Text($0.label).tag($0)}}.pickerStyle(.segmented)
             Picker("Estadísticas",selection:$tab){ForEach(["Actividad","Artistas","Canciones","Géneros"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
+            if let data,loadedKey==contextKey{
             if tab=="Actividad"{
                 WrappedEntry(model:model)
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:160))],spacing:10){
@@ -40,7 +47,20 @@ struct ListeningStatsView:View {
             }else if tab=="Artistas"{ranks(data.topArtists,title:"Artistas más escuchados")}
             else if tab=="Canciones"{ranks(data.topSongs,title:"Canciones más escuchadas",song:true)}
             else{ranks(data.topGenres,title:"Géneros más escuchados")}
+            }else{ProgressView("Calculando estadísticas…").frame(maxWidth:.infinity,minHeight:150)}
         }.task{model.syncStats()}
+            .onReceive(model.$listening.dropFirst().throttle(for:.seconds(2),scheduler:RunLoop.main,latest:true)){_ in inputRevision+=1}
+            .onReceive(model.$account.map{$0?.id}.removeDuplicates().receive(on:RunLoop.main)){_ in displayRevision+=1}
+            .onReceive(model.$statsStatus.removeDuplicates().receive(on:RunLoop.main)){_ in displayRevision+=1}
+            .onReceive(model.artworkChanges){_ in displayRevision+=1}
+            .task(id:contextKey+"|"+String(inputRevision)){
+                guard visualsActive else{return}
+                let key=contextKey,rows=model.listening.rows,period=self.period
+                let job=Task.detached(priority:.utility){ListeningSummary(rows:rows,period:period)}
+                let result=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
+                guard !Task.isCancelled,key==contextKey else{return}
+                data=result;loadedKey=key
+            }
     }
     private func metric(_ label:String,value:String,icon:String)->some View {
         VStack(alignment:.leading,spacing:9){
