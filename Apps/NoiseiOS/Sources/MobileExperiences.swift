@@ -521,6 +521,13 @@ struct MobileSharePage:View{
                     Button("Actualizar invitaciones"){request(.snapshot)}
                 }
             }
+            if model.shareSnapshot?.room != nil{
+                Section("Cola compartida"){
+                    NavigationLink{MobileQueuePage(model:model,readOnly:true)}label:{
+                        Label("Ver cola de la sesión",systemImage:"list.bullet")
+                    }
+                }
+            }
             Section("Dispositivos"){
                 if let session=model.deviceSnapshot?.session,model.deviceSnapshot?.active()==true{
                     Text(model.ownsDevice ? "Reproduciendo en este iPhone":session.label)

@@ -1,8 +1,8 @@
-# NøiseCore iOS · 0.3.2 (desarrollo)
+# NøiseCore iOS · 0.4.0 (desarrollo)
 
 Cliente SwiftUI nativo para iPhone/iPad (iOS 17+). El producto compartido
 `NoiseCore` se consume mediante una dependencia local de Swift Package
-Manager. No hay WebView, Electron ni cambios de producción, ni se sustituye
+Manager. No hay WebView ni Electron; comparte con la PWA el nuevo contrato de cola de cuenta/Share. No sustituye
 la PWA. El ejecutable `NoiseMac` mantiene su propio flujo de compilación.
 
 ## Abrir en Xcode

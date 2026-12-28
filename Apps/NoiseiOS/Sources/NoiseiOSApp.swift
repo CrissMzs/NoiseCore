@@ -297,6 +297,7 @@ private struct MobileNowPlaying:View{
     @State private var draft=0.0
     @State private var experience:MobileExperience?
     @State private var carMode=false
+    @State private var showQueue=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View{
         VStack(spacing:15){
@@ -332,17 +333,49 @@ private struct MobileNowPlaying:View{
                 Spacer()
                 Button{carMode=true}label:{Image(systemName:"car")}.accessibilityLabel("Modo carro")
                 Spacer()
-                Menu{ForEach(Array(player.queue.enumerated()),id:\.offset){index,track in Button(track.title){player.jump(index)};if index>player.index{Button("Quitar "+track.title,role:.destructive){player.removeUpcoming(index)}}}}label:{Image(systemName:"list.bullet")}.accessibilityLabel("Cola")
+                Button{showQueue=true}label:{Image(systemName:"list.bullet")}.accessibilityLabel("Cola")
             }.font(.title3)
             if let error=player.error{Text(error).font(.caption).foregroundStyle(.red)}
         }.padding(24).background(surface.background.ignoresSafeArea()).tint(surface.accent)
             .sheet(item:$experience){experience in NavigationStack{MobileExperiencePage(model:model,experience:experience)}}
+            .sheet(isPresented:$showQueue){NavigationStack{MobileQueuePage(model:model)}}
             .fullScreenCover(isPresented:$carMode){MobileCarView(model:model,player:player)}
             .onAppear{player.useVisualMeter(model.wavesEnabled && page==1 && !reduceMotion)}
             .onDisappear{player.useVisualMeter(false)}
             .onChange(of:page){_,value in player.useVisualMeter(value==1 && model.wavesEnabled && !reduceMotion)}
     }
     private func format(_ seconds:Double)->String{let t=Int(max(0,seconds.isFinite ? seconds:0));return String(format:"%d:%02d",t/60,t%60)}
+}
+@MainActor
+struct MobileQueuePage:View{
+    @ObservedObject var model:MobileModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var revision=0
+    var readOnly=false
+    var body:some View{
+        let _=revision
+        let canEdit = !readOnly && !model.queueReadOnly
+        let rows=model.visibleQueue(),current=model.visibleQueueIndex
+        List{
+            if !canEdit{Text("Cola compartida · solo lectura").font(.caption).foregroundStyle(.secondary)}
+            if rows.isEmpty{Text(model.queueReadOnly ? "Esperando la cola del anfitrión o dispositivo…":"Tu cola está vacía").foregroundStyle(.secondary)}
+            ForEach(rows.filter{$0.id>=current}){row in
+                HStack(spacing:10){
+                    MobileArt(model:model,track:row.track).frame(width:45,height:45)
+                    VStack(alignment:.leading,spacing:3){
+                        Text(row.track.title).lineLimit(1)
+                        Text(row.track.artistLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    if row.id==current{Image(systemName:"waveform").foregroundStyle(.tint)}
+                    else if canEdit{Button{model.player.removeUpcoming(row.id)}label:{Image(systemName:"xmark")}.buttonStyle(.borderless).accessibilityLabel("Quitar de la cola")}
+                }.contentShape(Rectangle()).onTapGesture{if canEdit{model.player.jump(row.id)}}
+            }
+        }.navigationTitle("Cola de reproducción")
+            .toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
+            .onReceive(model.player.$queue.removeDuplicates()){_ in revision+=1}
+            .onReceive(model.player.$index.removeDuplicates()){_ in revision+=1}
+    }
 }
 @MainActor
 struct MobileLyrics:View{
@@ -355,18 +388,22 @@ struct MobileLyrics:View{
                 if doc.instrumental{ContentUnavailableView("Instrumental",systemImage:"music.note")}
                 else if doc.lines.isEmpty{ScrollView{Text(doc.plain).font(.title2.bold()).frame(maxWidth:.infinity,alignment:.leading)}}
                 else{
-                    let lines=LyricPresentation.grouped(doc.lines)
-                    let active=LyricPresentation.active(lines,position:player.position)
+                    let lines=model.lyricsDisplay
+                    let index=LyricPresentation.active(lines,position:player.position)
+                    let primary=index.flatMap{lines.indices.contains($0) ? lines[$0]:nil}
+                    let active=primary?.id
+                    let voices=model.voiceTimeline.active(at:player.position,excluding:primary)
                     ScrollViewReader{proxy in
                         ScrollView{LazyVStack(alignment:.leading,spacing:20){
                             ForEach(lines){line in
-                                Button{player.seek(line.time)}label:{
-                                    Group{
-                                        if model.lyricPrefs.wordSync,line.id==active,let words=line.words,!words.isEmpty{
-                                            words.reduce(Text("")){text,word in text+Text(word.text).foregroundColor(.primary.opacity(0.35+0.65*word.progress(at:player.position)))}
-                                        }else{Text(line.text.isEmpty ? "♪":line.text).foregroundStyle(line.id==active ? .primary:.secondary)}
-                                    }.font(.system(size:26,weight:.bold)).frame(maxWidth:.infinity,alignment:.leading).multilineTextAlignment(.leading)
-                                }.buttonStyle(.plain).id(line.id)
+                                VStack(alignment:.leading,spacing:8){
+                                    Button{player.seek(line.time)}label:{
+                                        lyricText(line,active:line.id==active,size:26)
+                                    }.buttonStyle(.plain)
+                                    if line.id==active{
+                                        ForEach(voices){voice in lyricText(voice,active:true,size:voice.role == .background ? 16:20)}
+                                    }
+                                }.id(line.id)
                             }
                         }.padding(.vertical,28)}
                         .onChange(of:active){_,value in if let value{withAnimation(.easeInOut(duration:0.3)){proxy.scrollTo(value,anchor:.center)}}}
@@ -377,6 +414,14 @@ struct MobileLyrics:View{
             else{ContentUnavailableView("Sin letra disponible",systemImage:"quote.bubble")}
         }
     }
+    private func lyricText(_ line:LyricLine,active:Bool,size:CGFloat)->some View{
+        Group{
+            if model.lyricPrefs.wordSync,active,let words=line.words,!words.isEmpty{
+                words.reduce(Text("")){text,word in text+Text(word.text).foregroundColor(.primary.opacity(0.35+0.65*word.progress(at:player.position)))}
+            }else{Text(line.words?.map(\.text).joined() ?? (line.text.isEmpty ? "♪":line.text)).foregroundStyle(active ? .primary:.secondary)}
+        }.font(.system(size:size,weight:.bold)).frame(maxWidth:.infinity,alignment:line.vocalRight==true ? .trailing:.leading).multilineTextAlignment(line.vocalRight==true ? .trailing:.leading)
+    }
+
 }
 @MainActor
 struct MobileSettings:View{
@@ -432,7 +477,7 @@ struct MobileSettings:View{
                     Picker("Proveedor",selection:Binding(get:{model.lyricPrefs.provider},set:{var prefs=model.lyricPrefs;prefs.provider=$0;model.lyricPrefs=prefs})){ForEach(LyricProvider.allCases){Text($0.label).tag($0)}}
                 }
                 if model.annualPreviewOwner && AnnualWindow.previewAllowed(){Section("Pruebas"){Toggle("Mostrar Wrapped anual",isOn:$model.annualPreview)}}
-                Section{Text("NøiseCore iOS · 0.3.2").foregroundStyle(.secondary)}
+                Section{Text("NøiseCore iOS · 0.4.0").foregroundStyle(.secondary)}
             }.navigationTitle("Ajustes").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
             .onAppear{
                 if !didPopulate{didPopulate=true;if let c=model.config{populate(c)}}

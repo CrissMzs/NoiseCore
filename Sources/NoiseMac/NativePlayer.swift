@@ -97,7 +97,7 @@ final class NativePlayer: ObservableObject {
         guard remoteDisplay else{return}
         remoteDisplay=false;playing=false;wantsPlay=false;publishNowPlaying()
     }
-    func toggleShuffle(){if remoteGate?("shuffle",nil,0)==true{return};if activeMix != nil{return};shuffle.toggle()}
+    func toggleShuffle(){if remoteGate?("shuffle",nil,0)==true{return};if activeMix != nil || pcm.hasCommittedNext{return};shuffle.toggle()}
     func cycleRepeat(){if remoteGate?("repeat",nil,0)==true{return};let all=RepeatMode.allCases;if let i=all.firstIndex(of:repeatMode){repeatMode=all[(i+1)%all.count]}}
     func playCommand(){if remoteGate?("play",nil,0)==true{return};if !wantsPlay{toggle()}}
     func pauseCommand(){if remoteGate?("pause",nil,0)==true{return};if wantsPlay{toggle()}}
@@ -107,16 +107,24 @@ final class NativePlayer: ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var loading = false
     @Published var error: String?
-    @Published var repeatMode: RepeatMode = .off {didSet{if repeatMode != oldValue {updateLookahead(resetCommitted:true)}}}
-    @Published var shuffle = false {didSet{if shuffle != oldValue{updateLookahead(resetCommitted:true)}}}
+    @Published var repeatMode: RepeatMode = .off {didSet{if repeatMode != oldValue,!restoringOrder {updateLookahead(resetCommitted:true);saveSnapshot(force:true)}}}
+    private var restoringOrder=false
+    @Published var shuffle = false {didSet{
+        if shuffle != oldValue,!restoringOrder{
+            if shuffle,!pcm.hasCommittedNext,queue.indices.contains(index){
+                queue=Array(queue.prefix(index+1))+queue.dropFirst(index+1).shuffled()
+            }
+            updateLookahead(resetCommitted:true);saveSnapshot(force:true)
+        }
+    }}
     @Published var volume: Double = 0.9 { didSet { player.volume = Float(max(0, min(1, volume)));pcm.setVolume(volume) } }
     @Published private(set) var usingPCM=false
     @Published var audioPreferences=NativeAudioPreferences(){
         didSet{
             guard oldValue != audioPreferences else{return}
-            if oldValue.equalizer != audioPreferences.equalizer {pcm.applyEQ(audioPreferences.equalizer)}
+            // pcm.applyEQ(audioPreferences.equalizer) // EQ disabled on macOS
             if oldValue.normalization != audioPreferences.normalization {pcm.setNormalization(audioPreferences.normalization)}
-            if oldValue.equalizer != audioPreferences.equalizer || oldValue.normalization != audioPreferences.normalization {updateStreamEffects()}
+            if oldValue.normalization != audioPreferences.normalization {updateStreamEffects()}
             if oldValue.crossfade != audioPreferences.crossfade || oldValue.gapless != audioPreferences.gapless {updateLookahead(resetCommitted:true)}
             onAudioPreferencesChanged?(audioPreferences.normalized)
         }
@@ -138,6 +146,7 @@ final class NativePlayer: ObservableObject {
         guard let mix=activeMix,queue.indices.contains(mix.next),duration>0 else{return nil}
         return mix.plan.window(outDuration:duration,inDuration:queue[mix.next].duration)
     }
+    var coverTransitionDuration:Double{mixPlaybackWindow?.duration ?? max(0.1,audioPreferences.crossfade)}
     var timelineDuration:Double{
         guard let window=mixPlaybackWindow else{return duration}
         if coverBlend==nil,position>window.outStart+0.25{return duration}
@@ -251,15 +260,19 @@ final class NativePlayer: ObservableObject {
         autoplayAnchorID=saved.autoplayAnchorID ?? song.id
         position = max(0, min(song.duration, saved.position.isFinite ? saved.position : 0))
         duration = song.duration; volume = saved.volume.isFinite ? max(0,min(1,saved.volume)) : 0.9
-        shuffle = djMode ? false:saved.shuffle; repeatMode = djMode ? .off:(RepeatMode(rawValue: saved.repeatMode) ?? .off)
+        restoringOrder=true;shuffle = djMode ? false:saved.shuffle; repeatMode = djMode ? .off:(RepeatMode(rawValue: saved.repeatMode) ?? .off);restoringOrder=false
         loading = false; wantsPlay = false; started = false; error = nil
         updateLookahead(resetCommitted:false)
         publishNowPlaying()
     }
+    var playbackSnapshot:PlaybackSnapshot?{
+        guard track != nil,queue.indices.contains(index),position.isFinite else{return nil}
+        return PlaybackSnapshot(trackIDs:queue.map(\.id),index:index,position:position,shuffle:shuffle,repeatMode:repeatMode.rawValue,volume:volume,originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode,momentsMode:momentsMode,originAlbum:originAlbum)
+    }
     func saveSnapshot(force: Bool = false) {
-        guard !remoteDisplay,track != nil, position.isFinite, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
+        guard !remoteDisplay,!shareGuest,let snapshot=playbackSnapshot, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
         lastSnapshot = Date()
-        onSnapshot?(PlaybackSnapshot(trackIDs: queue.map(\.id), index: index, position: position, shuffle: shuffle, repeatMode: repeatMode.rawValue, volume: volume, originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode,momentsMode:momentsMode,originAlbum:originAlbum))
+        onSnapshot?(snapshot)
     }
     func start(_ tracks: [Track], at id: String, play: Bool = true, offset: Double = 0, originPlaylist:String?=nil,flowMode:Bool=false,djMode:Bool=false,momentsMode:Bool=false,originAlbum:String?=nil) {
         guard let initial = tracks.firstIndex(where: { $0.id == id }) else { return }
@@ -267,7 +280,7 @@ final class NativePlayer: ObservableObject {
         leaveRemoteDisplay()
         if flowMode || djMode || momentsMode{onListenBoundary?(.switchTrack);flight?.cancel();clearItem();shuffle=false;repeatMode = .off}
         playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false
-        queue=tracks;index=initial;self.originPlaylist=originPlaylist;self.originAlbum=originAlbum;self.flowMode=flowMode;self.djMode=djMode;self.momentsMode=momentsMode
+        queue=shuffle ? [tracks[initial]]+tracks.indices.filter{$0 != initial}.map{tracks[$0]}.shuffled():tracks;index=shuffle ? 0:initial;self.originPlaylist=originPlaylist;self.originAlbum=originAlbum;self.flowMode=flowMode;self.djMode=djMode;self.momentsMode=momentsMode
         automaticIDs=(flowMode || djMode) ? Set(tracks.map(\.id)):[];autoplayAnchorID=(flowMode || djMode) ? nil:id
         load(tracks[initial],offset:offset,play:play)
         onNeedRecommendations?()
@@ -388,14 +401,18 @@ final class NativePlayer: ObservableObject {
             }
         }
     }
+    // The saved EQ configuration is preserved but is never passed to DSP.
+    private var macAudioPreferences:NativeAudioPreferences{
+        var prefs=audioPreferences;prefs.equalizer.enabled=false;return prefs
+    }
     private func updateStreamEffects(){
-        if let streamEffects{streamEffects.configure(audioPreferences,visual:!visualOwners.isEmpty)}
+        if let streamEffects{streamEffects.configure(macAudioPreferences,visual:!visualOwners.isEmpty)}
         else if !usingPCM,let item=player.currentItem,item.status == .readyToPlay{
             prepareStreamEffects(item,epoch:generation)
         }
     }
     private func prepareStreamEffects(_ item:AVPlayerItem,epoch:UUID){
-        guard audioPreferences.normalization || audioPreferences.equalizer.enabled || !visualOwners.isEmpty else{return}
+        guard audioPreferences.normalization || !visualOwners.isEmpty else{return}
         guard streamEffectTask==nil,streamEffects==nil else{return}
         streamEffectTask=Task{[weak self,weak item] in
             guard let self,let item else{return}
@@ -406,8 +423,8 @@ final class NativePlayer: ObservableObject {
                 let tracks=try await item.asset.loadTracks(withMediaType:.audio)
                 guard !Task.isCancelled,generation==epoch,player.currentItem===item,!usingPCM,
                       let track=tracks.first,let effect=StreamAudioEffects() else{return}
-                guard audioPreferences.normalization || audioPreferences.equalizer.enabled || !visualOwners.isEmpty else{return}
-                effect.configure(audioPreferences,visual:!visualOwners.isEmpty)
+                guard audioPreferences.normalization || !visualOwners.isEmpty else{return}
+                effect.configure(macAudioPreferences,visual:!visualOwners.isEmpty)
                 guard let mix=effect.mix(track:track)else{return}
                 streamEffects=effect;item.audioMix=mix
             }catch{ /* keep the original AVPlayer audio, never interrupt playback */ }
@@ -495,10 +512,7 @@ final class NativePlayer: ObservableObject {
             partyNext=nil;waitingContinuation=false;index+=1;load(queue[index]);return
         }
         if repeatMode == .one, automatic {load(queue[index]);return}
-        if shuffle, queue.count > 1 {
-            let candidates = queue.indices.filter { $0 != index && available($0) }
-            if let next = candidates.randomElement() { index = next; load(queue[index]); return }
-        }
+        // The visible, persisted queue is the shuffle plan; advance sequentially.
         if let next=sequentialNext(){waitingContinuation=false;index=next;load(queue[index]);return}
         wantsPlay = false; player.pause(); if usingPCM {pcm.stop();usingPCM=false}
         loading=false;playing=false;waitingContinuation=true;publishNowPlaying();saveSnapshot(force:true)

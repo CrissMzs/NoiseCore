@@ -19,11 +19,13 @@ final class MobileModel:ObservableObject{
     var annualPreviewOwner:Bool{member != nil && member?.id.lowercased()==config?.ownerId}
     @Published private(set) var progress:Double?
     @Published private(set) var downloadActive:String?
-    @Published private(set) var lyrics:LyricsDocument?
+    @Published private(set) var lyrics:LyricsDocument?{didSet{lyricsDisplay=LyricPresentation.grouped(lyrics?.lines ?? []);voiceTimeline=LyricVoiceTimeline(lyricsDisplay)}}
+    @Published private(set) var lyricsDisplay:[LyricLine]=[]
+    private(set) var voiceTimeline=LyricVoiceTimeline([])
     @Published private(set) var lyricsLoading=false
     @Published private(set) var lyricsSaved=false
     @Published private(set) var online=true
-    @Published var offline=false{didSet{UserDefaults.standard.set(offline,forKey:"ios.offline");if !offline{refresh();pump();startSessionLoops()}else{shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;if shareSnapshot?.room?.mode == .both{player.pause()};shareSnapshot=nil;deviceSnapshot=nil}}}
+    @Published var offline=false{didSet{UserDefaults.standard.set(offline,forKey:"ios.offline");if !offline{refresh();pump();startSessionLoops()}else{shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;playbackQueueLoop?.cancel();playbackQueueLoop=nil;if shareSnapshot?.room?.mode == .both{player.pause()};shareSnapshot=nil;deviceSnapshot=nil}}}
     @Published var lyricPrefs=LyricPreferences(){didSet{try? store.write(lyricPrefs,name:"lyric-preferences");loadLyrics(player.track)}}
     @Published var notice:String?
     @Published private(set) var busy=false
@@ -57,7 +59,6 @@ final class MobileModel:ObservableObject{
     private var tracker=ListeningTracker()
     private var statsTask:Task<Void,Never>?
     private var lastStatsSave=Date.distantPast
-    private var originPlaylist:String?
     private var graph:DiscoveryGraph?
     private var graphTask:Task<Void,Never>?
     private var motionCache:MotionArtworkCache?
@@ -80,7 +81,49 @@ final class MobileModel:ObservableObject{
     private var sharedCommands=Set<String>()
     private var partyRounds=Set<String>()
     private var deviceID=UUID().uuidString.lowercased()
+    private let accountQueueReplica=QueueReplica(),roomQueueReplica=QueueReplica()
+    @Published private(set) var displayedRemoteQueue:QueueState?
+    private var queueScope:String?,queueRoom:String?
+    var queueReadOnly:Bool{((shareSnapshot?.room).map{$0.host != member?.id} ?? false) || (deviceSnapshot?.active()==true && !ownsDevice)}
+    func visibleQueue()->[VisibleQueueRow]{
+        if queueReadOnly{
+            guard let state=displayedRemoteQueue else{return []}
+            let lookup=Dictionary(catalog.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
+            return state.ids.enumerated().compactMap{offset,id in lookup[id].map{VisibleQueueRow(id:offset,track:$0)}}
+        }
+        return player.queue.enumerated().map{VisibleQueueRow(id:$0.offset,track:$0.element)}
+    }
+    var visibleQueueIndex:Int{queueReadOnly ? displayedRemoteQueue?.index ?? player.index:player.index}
+    private func syncPlaybackQueue()async{
+        guard let client,let uid=member?.id,online,!offline else{return}
+        let generation=epoch
+        if queueScope != uid{accountQueueReplica.reset();roomQueueReplica.reset();displayedRemoteQueue=nil;queueScope=uid;queueRoom=nil}
+        let room=shareSnapshot?.room,guest=room.map{$0.host != uid} ?? false
+        if room?.id != queueRoom{roomQueueReplica.reset();displayedRemoteQueue=nil;if queueRoom != nil{accountQueueReplica.reset()};queueRoom=room?.id}
+        let local=player.playbackSnapshot.flatMap(QueueState.init)
+        if let room{
+            _ = await roomQueueReplica.poll(client:client,uid:uid,device:deviceID,room:room.id,local:guest ? nil:local,writable:!guest,playing:player.wantsPlayback)
+            guard epoch==generation,shareSnapshot?.room?.id==room.id,!Task.isCancelled else{return}
+            if guest{
+                let shown=roomQueueReplica.remote.flatMap{q in room.trackID.flatMap{q.aligned(to:$0,position:shareSnapshot?.position() ?? 0)} ?? q}
+                if displayedRemoteQueue == nil || shown?.sameOrder(displayedRemoteQueue) != true{displayedRemoteQueue=shown};return
+            }
+        }
+        let recovered=await accountQueueReplica.poll(client:client,uid:uid,device:deviceID,room:nil,local:queueReadOnly ? nil:local,writable:!queueReadOnly,playing:player.wantsPlayback)
+        guard epoch==generation,shareSnapshot?.room?.id==room?.id,!Task.isCancelled else{return}
+        if queueReadOnly{
+            let state=accountQueueReplica.remote
+            let shown=state.flatMap{q in deviceSnapshot?.session?.transport.track.flatMap{q.aligned(to:$0,position:deviceSnapshot?.position() ?? 0)} ?? q}
+            if displayedRemoteQueue == nil || shown?.sameOrder(displayedRemoteQueue) != true{displayedRemoteQueue=shown}
+        }
+        else if room==nil,let recovered,!player.wantsPlayback,!player.loading,(player.playbackSnapshot.flatMap(QueueState.init)?.sameOrder(local)==true || player.track==nil){
+            let ids=Set(catalog.map(\.id));guard recovered.ids.allSatisfy({ids.contains($0)}) else{return}
+            if local.map({$0.sameOrder(recovered) && abs($0.position-recovered.position)<2}) != true {player.restore(recovered.snapshot(),rows:catalog)}
+            accountQueueReplica.didRestore(recovered)
+        }
+    }
     private var deviceLoop:Task<Void,Never>?
+    private var playbackQueueLoop:Task<Void,Never>?
     private var deviceBusy=false
     private var deviceCommands=Set<String>()
     private var devicePublished:DeviceTransport?
@@ -104,7 +147,7 @@ final class MobileModel:ObservableObject{
         }
         player.canPlay={[weak self] track in self?.playable(track) ?? false}
         player.didChange={[weak self] track in self?.loadLyrics(track);if let self,let track{self.recent.removeAll{$0==track.id};self.recent.insert(track.id,at:0);self.recent=Array(self.recent.prefix(100));try? self.store.write(self.recent,name:"recent")}}
-        player.save={[weak self] snapshot in if let self{try? self.store.write(snapshot,name:"playback")}}
+        player.save={[weak self] snapshot in if let self,!self.queueReadOnly{try? self.store.write(snapshot,name:"playback")}}
         player.crossfade=crossfade
         player.sample={[weak self] track,entry,position,duration,rate,local in
             guard let self else{return}
@@ -117,7 +160,7 @@ final class MobileModel:ObservableObject{
             return graph.autoplay(anchor:anchor,stats:self.listening.rows,favorites:self.library.favorites,recent:self.recent,playlists:self.playlists,queue:self.player.queue,limit:12).filter{self.playable($0)}
         }
         player.mixForPair={[weak self] a,b in
-            guard let self,let id=self.originPlaylist,let p=self.playlists.first(where:{$0.id==id}),p.mix.enabled else{return nil}
+            guard let self,let id=self.player.originPlaylist,let p=self.playlists.first(where:{$0.id==id}),p.mix.enabled else{return nil}
             return p.mix.plan(a.id,b.id)
         }
         monitor.pathUpdateHandler={[weak self] path in
@@ -156,8 +199,8 @@ final class MobileModel:ObservableObject{
     private func invalidate(){
         epoch=UUID();refreshTask?.cancel();refreshTask=nil;syncTask?.cancel();syncTask=nil;downloadTask?.cancel();downloadTask=nil;lyricTask?.cancel()
         images.values.forEach{$0.cancel()};images=[:];memory.removeAllObjects();player.persist();player.stop()
-        shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;shareBusy=false;deviceBusy=false;shareSnapshot=nil;deviceSnapshot=nil;sharedPrepared=nil;sharedStarted=nil;sharedReadyKey=nil;sharedStartAttempt=nil;sharedCommands=[];partyRounds=[];approvals=nil;managedUsers=[];chatCache=[:]
-        statsTask?.cancel();statsTask=nil;graphTask?.cancel();graph=nil;social=nil;spotify=nil;originPlaylist=nil;motionCache=nil;tracker=ListeningTracker()
+        shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;playbackQueueLoop?.cancel();playbackQueueLoop=nil;shareBusy=false;deviceBusy=false;shareSnapshot=nil;deviceSnapshot=nil;sharedPrepared=nil;sharedStarted=nil;sharedReadyKey=nil;sharedStartAttempt=nil;sharedCommands=[];partyRounds=[];approvals=nil;managedUsers=[];chatCache=[:]
+        statsTask?.cancel();statsTask=nil;graphTask?.cancel();graph=nil;social=nil;spotify=nil;player.originPlaylist=nil;player.originAlbum=nil;motionCache=nil;tracker=ListeningTracker()
         annualPreview=false;busy=false;downloadActive=nil;progress=nil;lyrics=nil;lyricsSaved=false
     }
     private func activateGuest(){
@@ -273,7 +316,7 @@ final class MobileModel:ObservableObject{
         }
         let rows=tracks.filter{playable($0)}
         guard rows.contains(where:{$0.id==track.id})else{notice="Esta canción aún no está disponible sin conexión.";return}
-        originPlaylist=playlist?.id
+        player.originPlaylist=playlist?.id;player.originAlbum=nil
         player.start(rows,at:track.id)
         if let playlist{edit(.init(.played,target:playlist.id))}
     }
@@ -595,6 +638,13 @@ extension MobileModel{
                 do{try await Task.sleep(for:.seconds(5))}catch{return}
             }
         }}
+        if playbackQueueLoop==nil{playbackQueueLoop=Task{[weak self] in
+            while !Task.isCancelled{
+                guard let self,self.epoch==token,!self.offline else{return}
+                if self.online{await self.syncPlaybackQueue()}
+                do{try await Task.sleep(for:.seconds(2))}catch{return}
+            }
+        }}
     }
     @discardableResult func shareRequest(_ action:ShareAction,args:[String:JSONValue]=[:])async throws->ShareSnapshot{
         guard let client,let uid=member?.id,!offline,online,!shareBusy else{throw NoiseError.noSession}
@@ -674,10 +724,12 @@ extension MobileModel{
         guard !deviceBusy else{return}
         do{
             let snapshot=try await deviceRequest("snapshot")
+            if snapshot.active(),!ownsDevice,player.wantsPlayback{player.pause()}
             if ownsDevice,let pending=snapshot.session?.commands.first{
                 if deviceCommands.insert(pending.id).inserted,snapshot.serverMS-pending.at<30000{
                     switch pending.type{
                     case "select":if let id=pending.track,let song=rows([id]).first{play(song,in:[song])}
+                    case "enqueue":if let id=pending.track,let song=rows([id]).first{player.insertNext(song)}
                     case "toggle":player.toggle()
                     case "play":player.resume()
                     case "pause":player.pause()
@@ -703,6 +755,11 @@ extension MobileModel{
     func takeDevice()async throws{
         guard let owner=deviceSnapshot?.session?.device else{return}
         let next=try await deviceRequest("takeover",args:["p_label":.string(UIDevice.current.name),"p_command":.object(["device":.string(owner)])])
-        if ownsDevice,let id=next.session?.transport.track,let song=rows([id]).first{player.selectShared(song,at:next.position(),play:true)}
+        if ownsDevice,let id=next.session?.transport.track,let song=rows([id]).first{
+            let state:QueueState?
+            if let client,let uid=member?.id{state=(try? await client.queueSync(device:deviceID,room:nil,expectedUID:uid))?.state}else{state=nil}
+            if let queue=state?.aligned(to:id,position:next.position()){player.restore(queue.snapshot(),rows:catalog);player.resume()}
+            else{player.selectShared(song,at:next.position(),play:true)}
+        }
     }
 }

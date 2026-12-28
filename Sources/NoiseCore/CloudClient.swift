@@ -199,6 +199,16 @@ public actor CloudClient {
         guard session?.user.id==expectedUID else{throw NoiseError.changedAccount}
         return try DeviceSnapshot(value)
     }
+    public func queueSync(device:String,room:String?,state:QueueState?=nil,revision:Int?=nil,expectedUID:String)async throws->QueueSyncResponse{
+        guard session?.user.id==expectedUID,UUID(uuidString:device) != nil,room.map({UUID(uuidString:$0) != nil}) != false else{throw NoiseError.changedAccount}
+        let epoch=generation
+        var body:[String:JSONValue]=["p_device":.string(device)]
+        if let room{body["p_room"] = .string(room)}
+        if let state{body["p_state"]=state.raw;body["p_revision"] = .number(Double(revision ?? 0))}
+        let raw=try await authorized(path:"/rest/v1/rpc/noise_queue_sync",worker:false,method:"POST",body:.object(body))
+        guard epoch==generation,session?.user.id==expectedUID,!Task.isCancelled else{throw NoiseError.changedAccount}
+        return try QueueSyncResponse(raw)
+    }
     public func deezerCatalog(path:String,query:String="",index:Int=0)async throws->JSONValue{
         guard path.range(of:"^(track/[0-9]{1,20}|search(/(track|album|artist|playlist))?|(album|artist|playlist)/[0-9]{1,20}(/(tracks|albums))?)$",options:.regularExpression) != nil,(0...5000).contains(index),query.count<=250 else{throw NoiseError.invalidConfiguration("Consulta de catálogo inválida.")}
         var params=[URLQueryItem(name:"path",value:path),URLQueryItem(name:"index",value:String(index))]

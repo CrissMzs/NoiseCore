@@ -1,0 +1,107 @@
+import Foundation
+
+/// Shared wire contract. Only catalog identifiers and playback order are sent;
+/// local files, credentials and audio URLs never leave the device.
+public struct QueueState:Equatable,Sendable{
+    public let ids:[String],index:Int,position:Double,shuffle:Bool,repeatMode:String
+    public let originPlaylist:String?,originAlbum:String?
+    public init?(_ snapshot:PlaybackSnapshot){
+        guard snapshot.trackIDs.indices.contains(snapshot.index),
+              UUID(uuidString:snapshot.trackIDs[snapshot.index]) != nil else{return nil}
+        let valid=snapshot.trackIDs.indices.filter{UUID(uuidString:snapshot.trackIDs[$0]) != nil}
+        guard let at=valid.firstIndex(of:snapshot.index)else{return nil}
+        let low=max(0,at-4999),high=min(valid.count,low+5000)
+        ids=valid[low..<high].map{snapshot.trackIDs[$0]};index=at-low
+        position=MixPlan.clamp(snapshot.position,0,86400);shuffle=snapshot.shuffle
+        repeatMode=["off","all","one"].contains(snapshot.repeatMode) ? snapshot.repeatMode:"off"
+        originPlaylist=snapshot.originPlaylist;originAlbum=snapshot.originAlbum
+    }
+    public init?(_ raw:JSONValue){
+        guard let rows=raw["track_ids"].array,(1...5000).contains(rows.count),
+              let at=raw["index"].number,at.isFinite,at.rounded()==at,at>=0,at<Double(rows.count),
+              let position=raw["position"].number,position.isFinite,(0...86400).contains(position),
+              let shuffle=raw["shuffle"].bool,let repeatMode=raw["repeat"].string,
+              ["off","all","one"].contains(repeatMode)else{return nil}
+        let ids=rows.compactMap(\.string);guard ids.count==rows.count,ids.allSatisfy({UUID(uuidString:$0) != nil})else{return nil}
+        self.ids=ids;index=Int(at);self.position=position;self.shuffle=shuffle;self.repeatMode=repeatMode
+        originPlaylist=raw["origin_playlist"].string;originAlbum=raw["origin_album"].string
+    }
+    public var raw:JSONValue{
+        var fields:[String:JSONValue]=["track_ids":.array(ids.map(JSONValue.string)),"index":.number(Double(index)),"position":.number(position),"shuffle":.bool(shuffle),"repeat":.string(repeatMode)]
+        if let originPlaylist{fields["origin_playlist"] = .string(String(originPlaylist.prefix(128)))}
+        if let originAlbum{fields["origin_album"] = .string(String(originAlbum.prefix(300)))}
+        return .object(fields)
+    }
+    public var current:String{ids[index]}
+    public func snapshot(volume:Double=1,position:Double?=nil)->PlaybackSnapshot{
+        .init(trackIDs:ids,index:index,position:position ?? self.position,shuffle:shuffle,repeatMode:repeatMode,volume:volume,originPlaylist:originPlaylist,originAlbum:originAlbum)
+    }
+    public func sameOrder(_ other:Self?)->Bool{
+        guard let other else{return false}
+        return ids==other.ids && index==other.index && shuffle==other.shuffle && repeatMode==other.repeatMode && originPlaylist==other.originPlaylist && originAlbum==other.originAlbum
+    }
+    public func changed(_ other:Self?)->Bool{!sameOrder(other) || abs(position-(other?.position ?? 0))>=10}
+    public func aligned(to song:String,position:Double)->Self?{
+        if current==song{return QueueState(snapshot(position:position))}
+        let at=ids.indices.filter{ids[$0]==song}.min{abs($0-index)<abs($1-index)}
+        guard let at else{return nil}
+        var s=snapshot(position:position);s.index=at;return QueueState(s)
+    }
+}
+public struct VisibleQueueRow:Identifiable,Sendable{
+    public let id:Int,track:Track
+    public init(id:Int,track:Track){self.id=id;self.track=track}
+}
+public struct QueueSyncResponse:Sendable{
+    public let revision:Int, state:QueueState?, writer:String?, activeDevice:String?, conflict:Bool
+    public init(_ raw:JSONValue)throws{
+        guard let n=raw["revision"].number,n.isFinite,n.rounded()==n,(0...Double(Int32.max)).contains(n)else{throw NoiseError.invalidResponse}
+        revision=Int(n);state=QueueState(raw["state"]);writer=raw["writer"].string;activeDevice=raw["active_device"].string;conflict=raw["conflict"].bool ?? false
+    }
+}
+
+/// Read before write; CAS is enforced by the server. Receiving a remote queue
+/// never starts audio or touches the locally cached library. One poll per scope.
+@MainActor
+public final class QueueReplica{
+    public private(set) var remote:QueueState?
+    private var revision:Int?
+    private var lastLocal:QueueState?
+    private var lastWritable:Bool?
+    private var pendingRecovery=false
+    private var lastRoom:String?
+    private var nextPoll=Date.distantPast
+    private var epoch=UUID()
+    public init(){}
+    public func reset(){epoch=UUID();remote=nil;revision=nil;lastLocal=nil;lastWritable=nil;pendingRecovery=false;lastRoom=nil;nextPoll = .distantPast}
+    public func didRestore(_ state:QueueState){lastLocal=state;pendingRecovery=false}
+    public func wake(){nextPoll = .distantPast}
+    public func poll(client:CloudClient,uid:String,device:String,room:String?,local:QueueState?,writable:Bool,playing:Bool)async->QueueState?{
+        if room != lastRoom{reset();lastRoom=room}
+        guard Date()>=nextPoll else{return nil}
+        nextPoll=Date().addingTimeInterval(room==nil ? 5:3)
+        let token=epoch,previous=(lastWritable == false && writable) ? nil:revision,baseline=lastLocal
+        lastWritable=writable
+        do{
+            let result=try await client.queueSync(device:device,room:room,expectedUID:uid)
+            guard token==epoch,!Task.isCancelled else{return nil}
+            remote=result.state;revision=result.revision
+            let allowed=writable && (result.activeDevice==nil || result.activeDevice==device)
+            let changed=local.map{$0.changed(baseline)} ?? false
+            let edited=local.map{!$0.sameOrder(baseline)} ?? false
+            let publish=allowed && local != nil && (room != nil || playing || result.state==nil || (previous != nil && changed && (!pendingRecovery || edited) && (previous==result.revision || edited)))
+            if publish,let local,local.changed(result.state){
+                let answer=try await client.queueSync(device:device,room:room,state:local,revision:result.revision,expectedUID:uid)
+                guard token==epoch,!Task.isCancelled else{return nil}
+                revision=answer.revision;remote=answer.state;lastLocal=local;pendingRecovery=answer.conflict
+                return answer.conflict ? answer.state:nil
+            }
+            lastLocal=local
+            if (previous != result.revision && (result.writer != device || previous==nil)) || pendingRecovery {
+                pendingRecovery=room==nil && allowed && !playing && result.state != nil
+                return result.state
+            }
+        }catch{if token==epoch{nextPoll=Date().addingTimeInterval(10)}}
+        return nil
+    }
+}

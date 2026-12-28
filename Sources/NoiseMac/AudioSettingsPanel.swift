@@ -7,7 +7,8 @@ struct AudioSettingsPanel:View {
     // Position ticks are irrelevant to settings. Subscribe only to values
     // rendered here, so a large EQ layout is not rebuilt while listening.
     let player:NativePlayer
-    @State private var bandIndex=0
+    // EQ temporarily disabled (preserved below).
+    // @State private var bandIndex=0
     @State private var prefs:NativeAudioPreferences
     @State private var hasTrack:Bool
     @State private var usingPCM:Bool
@@ -17,7 +18,7 @@ struct AudioSettingsPanel:View {
         _hasTrack=State(initialValue:player.track != nil)
         _usingPCM=State(initialValue:player.usingPCM)
     }
-    private var band:EqualizerState.Band{prefs.equalizer.bands[bandIndex]}
+    // private var band:EqualizerState.Band{prefs.equalizer.bands[bandIndex]}
     var body:some View {
         VStack(alignment:.leading,spacing:14){
             HStack{
@@ -29,6 +30,7 @@ struct AudioSettingsPanel:View {
             Toggle("Reproducción sin pausas",isOn:Binding(get:{prefs.gapless},set:{v in edit{$0.gapless=v}}))
             slider("Crossfade",unit:"s",value:prefs.crossfade,range:0...12,step:1){v in edit{$0.crossfade=v}}
             Text("Las mezclas usan primero los audios locales. Si falta una fuente, Nøise prepara la transición sin detener la reproducción; cuando no está lista, la canción sigue reproduciéndose normalmente.").font(.caption).foregroundStyle(.secondary)
+            /* Nøise EQ — disabled temporarily for performance isolation.
             Divider()
             HStack{
                 Text("Nøise EQ").font(.title3.bold())
@@ -63,6 +65,7 @@ struct AudioSettingsPanel:View {
                 slider("Volumen maestro",unit:"dB",value:prefs.equalizer.master,range:-12...6,step:0.1){v in edit{$0.equalizer.master=v}}
             }.id(bandIndex)
             Text("El ecualizador y la normalización adaptativa funcionan en archivos locales y streaming compatible. Si el formato no admite procesamiento, se conserva la reproducción normal.").font(.caption).foregroundStyle(.secondary)
+            */
         }
         .onReceive(player.$audioPreferences.removeDuplicates()){prefs=$0.normalized}
         .onReceive(player.$track.map{$0 != nil}.removeDuplicates()){hasTrack=$0}

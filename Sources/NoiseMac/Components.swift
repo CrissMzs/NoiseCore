@@ -193,34 +193,34 @@ struct TrackRow: View {
     var body: some View {
         let _=appearanceRevision
         HStack(spacing: 11) {
-            Button {
-                model.play(song, in: context, playlistID:removableFrom)
-            } label: {
-                HStack(spacing: 10) {
-                    if showNumber { Text(song.trackNumber.map { String($0) } ?? "—").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 23) }
-                    ZStack {
-                        SongArt(model: model, track: song, radius: 8).frame(width: 45, height: 45)
-                        if playbackState != 0 {
-                            RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.38))
-                            PlayingNoiseMark(playing:playbackState == 2).padding(9).foregroundStyle(.white)
-                        } else if hover { Image(systemName: "play.fill").foregroundStyle(.white).shadow(radius: 4) }
-                    }.frame(width: 45, height: 45)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 5) {
-                            Text(song.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                            if song.explicit_lyrics == true {
-                                Text("E").font(.system(size: 9, weight: .bold)).padding(.horizontal, 3).padding(.vertical, 2)
-                                    .background(.secondary.opacity(0.2), in: RoundedRectangle(cornerRadius: 3)).help("Contenido explícito")
-                            }
-                        }
-                        HStack(spacing: 4) {
-                            if downloaded { Image(systemName: "arrow.down.circle.fill").foregroundStyle(model.color) }
-                            Text(song.artistLabel + " · " + song.albumLabel).lineLimit(1)
-                        }.font(.system(size: 12)).foregroundStyle(.secondary)
+            HStack(spacing:10){
+                Button{model.play(song,in:context,playlistID:removableFrom)}label:{
+                    HStack(spacing:10){
+                        if showNumber{Text(song.trackNumber.map{String($0)} ?? "—").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width:23)}
+                        ZStack{
+                            SongArt(model:model,track:song,radius:8).frame(width:45,height:45)
+                            if playbackState != 0 {
+                                RoundedRectangle(cornerRadius:8).fill(.black.opacity(0.38))
+                                PlayingNoiseMark(playing:playbackState==2).padding(9).foregroundStyle(.white)
+                            }else if hover{Image(systemName:"play.fill").foregroundStyle(.white).shadow(radius:4)}
+                        }.frame(width:45,height:45)
                     }
-                    Spacer(minLength: 4)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+                }.buttonStyle(.plain)
+                VStack(alignment:.leading,spacing:4){
+                    Button{model.play(song,in:context,playlistID:removableFrom)}label:{
+                        HStack(spacing:5){
+                            Text(song.title).font(.system(size:14,weight:.semibold)).lineLimit(1)
+                            if song.explicit_lyrics==true{Text("E").font(.system(size:9,weight:.bold)).padding(3).background(.secondary.opacity(0.2),in:RoundedRectangle(cornerRadius:3))}
+                        }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    HStack(spacing:4){
+                        if downloaded{Image(systemName:"arrow.down.circle.fill").foregroundStyle(model.color)}
+                        ArtistLinks(model:model,song:song)
+                        Text("·").foregroundStyle(.secondary)
+                        Button(song.albumLabel){model.navigate(.album(song.albumKey))}.buttonStyle(.plain).lineLimit(1)
+                    }.font(.system(size:12)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
             Text(durationLabel(song.duration)).monospacedDigit().font(.system(size: 12)).foregroundStyle(.secondary)
             IconButton(symbol: liked ? "heart.fill" : "heart", label: "Favorito", color: liked ? model.color : .secondary) { model.toggleFavorite(song) }
             if !song.isLocal,signedIn{DownloadStatusButton(model:model,track:song)}
@@ -291,5 +291,29 @@ struct CoverCard: View {
                 Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }.frame(width: 140, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(NoiseCardSurface())
+    }
+}
+
+/// One navigation target per credited artist, as in the PWA. No playback side effect.
+@MainActor
+struct ArtistLinks:View{
+    let model:AppModel
+    let song:Track
+    var closeExpanded=false
+    private var names:[String]{
+        let credits=song.artists?.isEmpty==false ? song.artists!:[song.artist]
+        var seen=Set<String>()
+        return credits.map{$0.trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty && seen.insert($0.folded).inserted}
+    }
+    var body:some View{
+        HStack(spacing:0){
+            ForEach(Array(names.enumerated()),id:\.offset){i,name in
+                if i>0{Text(", ")}
+                Button(name){
+                    if closeExpanded{model.closeExpandedPlayer()}
+                    model.navigate(.artist(name.folded))
+                }.buttonStyle(.plain).help("Ver artista: "+name).lineLimit(1)
+            }
+        }.lineLimit(1)
     }
 }

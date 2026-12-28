@@ -59,7 +59,7 @@ struct SettingsView: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(tab==entry.0 ? .isSelected:[])
                 }
                 Spacer()
-                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.79.0")).font(.caption).foregroundStyle(colors.muted).padding(10)
+                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.80.0")).font(.caption).foregroundStyle(colors.muted).padding(10)
             }.padding(14).frame(width:200).background(colors.panel).animation(motion,value:tab)
             Rectangle().fill(colors.line).frame(width:1)
             VStack(alignment:.leading,spacing:0){
@@ -282,7 +282,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.79.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.80.0 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             ReleaseStrip(permanent:true)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

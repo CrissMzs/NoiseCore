@@ -21,9 +21,14 @@ final class MobilePlayer: ObservableObject {
     private var pcmSegment:UUID?
     private var preparedNext:String?
     @Published private(set) var blendProgress=0.0
-    @Published var shuffle=false{didSet{refreshMix()}}
+    private var restoringOrder=false
+    @Published var shuffle=false{didSet{
+        guard shuffle != oldValue,!restoringOrder else{return}
+        if shuffle,!pcm.hasCommittedNext,queue.indices.contains(index){queue=Array(queue.prefix(index+1))+queue.dropFirst(index+1).shuffled()}
+        refreshMix();persist()
+    }}
     enum RepeatMode:String,CaseIterable{case off,all,one}
-    @Published var repeatMode=RepeatMode.off{didSet{refreshMix()}}
+    @Published var repeatMode=RepeatMode.off{didSet{if !restoringOrder{refreshMix();persist()}}}
     var vocals:((URL)->(URL,Double)?)?{didSet{pcm.vocals=vocals}}
     private var recovery:Task<Void,Never>?
     private var retries=0
@@ -54,6 +59,8 @@ final class MobilePlayer: ObservableObject {
     var boundary:((ListenBoundary)->Void)?
     var fillQueue:((Track)->[Track])?
     var crossfade:Double=0{didSet{refreshMix()}}
+    var originPlaylist:String?
+    var originAlbum:String?
     var mixForPair:((Track,Track)->MixPlan?)?
     private var overlap:AVPlayer?
     private var overlapStart:Double=0
@@ -124,7 +131,7 @@ final class MobilePlayer: ObservableObject {
     }
     func start(_ rows:[Track],at id:String){
         guard let i=rows.firstIndex(where:{$0.id==id})else{return}
-        queue=rows;index=i;load(rows[i],offset:0,play:true)
+        queue=shuffle ? [rows[i]]+rows.indices.filter{$0 != i}.map{rows[$0]}.shuffled():rows;index=shuffle ? 0:i;load(rows[i],offset:0,play:true)
     }
     var transport:DeviceTransport{.init(track:track?.id,entry:track == nil ? nil:entry.uuidString.lowercased(),position:position,duration:duration,playing:playing && !loading)}
     var wantsPlayback:Bool{wantsPlay}
@@ -133,13 +140,15 @@ final class MobilePlayer: ObservableObject {
     func prepareShared(_ song:Track,at position:Double){
         if track?.id != song.id || !queue.indices.contains(index){queue=[song];index=0};load(song,offset:position,play:false,preferPCM:false,continuation:track?.id==song.id,preparePaused:true)
     }
-    func selectShared(_ song:Track,at position:Double,play:Bool){queue=[song];index=0;load(song,offset:position,play:play,preferPCM:false,preparePaused:!play)}
+    func selectShared(_ song:Track,at position:Double,play:Bool){originPlaylist=nil;originAlbum=nil;queue=[song];index=0;load(song,offset:position,play:play,preferPCM:false,preparePaused:!play)}
     func insertNext(_ song:Track){guard !pcm.hasCommittedNext else{return};let at=min(queue.count,index+1);queue.insert(song,at:at);preparedNext=nil;refreshMix();persist()}
     func restore(_ snapshot:PlaybackSnapshot,rows:[Track]){
         let lookup=Dictionary(rows.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
-        let restored=snapshot.trackIDs.compactMap{lookup[$0]}
-        guard snapshot.trackIDs.indices.contains(snapshot.index),let selected=lookup[snapshot.trackIDs[snapshot.index]],let i=restored.firstIndex(where:{$0.id==selected.id})else{return}
-        queue=restored;index=i;shuffle=snapshot.shuffle;repeatMode=RepeatMode(rawValue:snapshot.repeatMode) ?? .off;load(selected,offset:snapshot.position,play:false)
+        guard snapshot.trackIDs.indices.contains(snapshot.index),let selected=lookup[snapshot.trackIDs[snapshot.index]]else{return}
+        let prefix=snapshot.trackIDs.prefix(snapshot.index).compactMap{lookup[$0]}
+        queue=prefix+[selected]+snapshot.trackIDs.dropFirst(snapshot.index+1).compactMap{lookup[$0]}
+        index=prefix.count;originPlaylist=snapshot.originPlaylist;originAlbum=snapshot.originAlbum;restoringOrder=true;shuffle=snapshot.shuffle;repeatMode=RepeatMode(rawValue:snapshot.repeatMode) ?? .off;restoringOrder=false
+        load(selected,offset:snapshot.position,play:false)
     }
     private func load(_ song:Track,offset:Double,play:Bool,preferPCM:Bool=true,continuation:Bool=false,recovering:Bool=false,preparePaused:Bool=false){
         boundary?(continuation ? .seek:.switchTrack);if !continuation{entry=UUID()};cancelOverlap()
@@ -227,7 +236,6 @@ final class MobilePlayer: ObservableObject {
     private func advance(automatic:Bool){
         if automatic{boundary?(.ended)}
         if automatic,repeatMode == .one,let track{load(track,offset:0,play:true);return}
-        if shuffle,let i=queue.indices.filter({$0 != index && (canPlay?(queue[$0]) ?? true)}).randomElement(){index=i;load(queue[i],offset:0,play:true);return}
         if repeatMode == .all,!queue.indices.dropFirst(index+1).contains(where:{canPlay?(queue[$0]) ?? true}),let i=queue.indices.first(where:{canPlay?(queue[$0]) ?? true}){index=i;load(queue[i],offset:0,play:true);return}
         if !queue.indices.dropFirst(index+1).contains(where:{canPlay?(queue[$0]) ?? true}),let track,let more=fillQueue?(track),!more.isEmpty{queue += more}
         guard let i=queue.indices.dropFirst(index+1).first(where:{canPlay?(queue[$0]) ?? true})else{pause();return}
@@ -355,10 +363,12 @@ final class MobilePlayer: ObservableObject {
         if let ended{NotificationCenter.default.removeObserver(ended);self.ended=nil}
         engine.replaceCurrentItem(with:nil)
     }
+    var playbackSnapshot:PlaybackSnapshot?{
+        guard track != nil,queue.indices.contains(index)else{return nil}
+        return PlaybackSnapshot(trackIDs:queue.map(\.id),index:index,position:position,shuffle:shuffle,repeatMode:repeatMode.rawValue,volume:1,originPlaylist:originPlaylist,originAlbum:originAlbum)
+    }
     func persist(){
-        guard track != nil,queue.indices.contains(index)else{return}
-        lastSave=Date()
-        save?(PlaybackSnapshot(trackIDs:queue.map(\.id),index:index,position:position,shuffle:shuffle,repeatMode:repeatMode.rawValue,volume:1))
+        guard let snapshot=playbackSnapshot else{return};lastSave=Date();save?(snapshot)
     }
     private func publish(){
         guard let track else{return}

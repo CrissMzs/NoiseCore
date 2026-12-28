@@ -82,17 +82,28 @@ final class LocalPCMTransport {
         try Task.checkCancellation()
         guard generation==epoch else{throw CancellationError()}
         let format=AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:rate,channels:2,interleaved:false)!
-        let graph=AVAudioEngine(),p=AVAudioPlayerNode(),filter=AVAudioUnitEQ(numberOfBands:10)
+        let graph=AVAudioEngine(),p=AVAudioPlayerNode()
+        #if os(iOS)
+        let filter=AVAudioUnitEQ(numberOfBands:10)
+        #endif
         let normalizer=AVAudioUnitEQ(numberOfBands:1),meter=PCMAudioMeter()
         normalizer.bands[0].bypass=true;normalizer.globalGain=0
-        graph.attach(p);graph.attach(normalizer);graph.attach(filter)
-        graph.connect(p,to:normalizer,format:format);graph.connect(normalizer,to:filter,format:format);graph.connect(filter,to:graph.mainMixerNode,format:format)
+        graph.attach(p);graph.attach(normalizer)
+        graph.connect(p,to:normalizer,format:format)
+        #if os(iOS)
+        graph.attach(filter);graph.connect(normalizer,to:filter,format:format);graph.connect(filter,to:graph.mainMixerNode,format:format)
+        #else
+        // Mac: bypass the entire 10-band node, not just its sliders.
+        graph.connect(normalizer,to:graph.mainMixerNode,format:format)
+        #endif
         self.meter=meter;normalizerUnit=normalizer
         meter.setEnabled(normalizationEnabled || visualEnabled)
         p.installTap(onBus:0,bufferSize:2048,format:format){buffer,_ in meter.capture(buffer)}
         graph.mainMixerNode.outputVolume=level
-        engine=graph;node=p;eq=filter
-        applyEQ(eqState)
+        engine=graph;node=p
+        #if os(iOS)
+        eq=filter;applyEQ(eqState)
+        #endif
         do{try graph.start()}catch{stop();throw error}
         // A UI boundary seek uses the decoder's exact duration, not a
         // rounded catalog duration. This prevents missing the transition

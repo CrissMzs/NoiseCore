@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AppKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
@@ -6,8 +7,8 @@ import NoiseCore
 
 @MainActor
 struct PlayerAppearance:View {
-    @AppStorage("clock24") private var clock24=true
-    @AppStorage("coverDuration") private var duration=800.0
+    // @AppStorage("clock24") private var clock24=true // Mac has no car mode
+    @AppStorage("coverDuration") private var duration=820.0
     @AppStorage("useLiquidGlass") private var glass=false
     @AppStorage("liquidGlass") private var level=0.0
     @AppStorage("liquidGlassBlur") private var blur=30.0
@@ -22,10 +23,10 @@ struct PlayerAppearance:View {
                 Toggle("Reducir animaciones generales",isOn:$disableMotion)
                 Toggle("Desactivar ondas de audio",isOn:$disableWaves)
                 HStack{Text("Animación de portada");Spacer();Text("\(Int(duration)) ms").monospacedDigit()}
-                Slider(value:$duration,in:360...2000,step:20)
+                Slider(value:$duration,in:480...2000,step:20)
             }else{
                 Toggle("Color del reproductor según la portada",isOn:$dynamic)
-                Toggle("Reloj de 24 horas en modo carro",isOn:$clock24)
+                // Toggle("Reloj de 24 horas en modo carro",isOn:$clock24)
             DisclosureGroup(isExpanded:$expanded){
                 VStack(alignment:.leading,spacing:10){
                     Toggle("Activar en el reproductor",isOn:$glass)
@@ -100,47 +101,80 @@ enum ArtworkAccent {
 
 @MainActor
 struct TransportCover:View {
-    @ObservedObject var model:AppModel
-    @ObservedObject var player:NativePlayer
-    private var track:Track? { player.track }
+    let model:AppModel
+    let player:NativePlayer
     let radius:CGFloat
     var motion=false
-    @AppStorage("coverDuration") private var duration=800.0
+    @AppStorage("coverDuration") private var duration=820.0
     @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage("noiseDisableMotion") private var disableMotion=false
+    @State private var current:Track?
+    @State private var previousIndex=0
+    @State private var blend:NativePlayer.CoverBlend?
+    @State private var blendedTarget:String?
+    @State private var flip:Flip?
+    private struct Flip:Identifiable{
+        let id=UUID(),old:Track,new:Track,start:Date,seconds:Double,back:Bool
+    }
     var body:some View{
-        ZStack {
-            if !reduce, let blend = player.coverBlend, player.queue.indices.contains(blend.index) {
-                let incoming = player.queue[blend.index]
-                let progress = blend.progress * blend.progress * (3 - 2 * blend.progress)
-                ZStack {
-                    SongArt(model:model,track:track,radius:radius)
-                    SongArt(model:model,track:incoming,radius:radius).opacity(progress)
-                }
-                .animation(player.playing ? .linear(duration:0.08) : nil,value:blend.progress)
-                .transition(.identity)
-            } else {
-                normalCover.transition(.identity)
-            }
+        GeometryReader{geometry in
+            let w=Double(geometry.size.width),h=Double(geometry.size.height)
+            ZStack{
+                if !reduce,!disableMotion,let blend,player.queue.indices.contains(blend.index) {
+                    mixPair(incoming:player.queue[blend.index],p:blend.progress,width:w,height:h)
+                }else if !reduce,!disableMotion,let flip{
+                    TimelineView(.animation(minimumInterval:1.0/60)){clock in
+                        let p=max(0,min(1,clock.date.timeIntervalSince(flip.start)/flip.seconds))
+                        ZStack{
+                            face(flip.old,frame:CoverFlipFrame.sample(p,incoming:false,back:flip.back,width:w),width:w)
+                            face(flip.new,frame:CoverFlipFrame.sample(p,incoming:true,back:flip.back,width:w),width:w)
+                        }
+                    }.task(id:flip.id){
+                        try? await Task.sleep(for:.seconds(flip.seconds+0.02))
+                        if !Task.isCancelled,self.flip?.id==flip.id{self.flip=nil}
+                    }
+                }else if motion{MotionCover(model:model,track:current ?? player.track,radius:radius)}
+                else{SongArt(model:model,track:current ?? player.track,radius:radius)}
+            }.frame(width:geometry.size.width,height:geometry.size.height)
+        }
+        .aspectRatio(1,contentMode:.fit)
+        .onAppear{current=player.track;previousIndex=player.index;blend=player.coverBlend}
+        .onReceive(player.$coverBlend.removeDuplicates()){value in
+            blend=value
+            if let value,player.queue.indices.contains(value.index){blendedTarget=player.queue[value.index].id;flip=nil}
+        }
+        .onReceive(player.$track.removeDuplicates()){next in
+            let back=player.index<previousIndex;previousIndex=player.index
+            guard current?.id != next?.id else{current=next;return}
+            if let old=current,let next,!reduce,!disableMotion,blendedTarget != next.id{
+                flip=Flip(old:old,new:next,start:Date(),seconds:min(2,max(0.48,duration/1000)),back:back)
+            }else{flip=nil}
+            blendedTarget=nil;current=next
         }
     }
-    private var normalCover: some View {
-        ZStack {
-            Group {
-                if motion {MotionCover(model:model,track:track,radius:radius)}
-                else {SongArt(model:model,track:track,radius:radius)}
-            }
-            .id(track?.id)
-            .transition(reduce || disableMotion ? .identity:.asymmetric(insertion:.modifier(active:CoverTurn(angle:78),identity:CoverTurn(angle:0)),removal:.modifier(active:CoverTurn(angle:-78),identity:CoverTurn(angle:0))))
-        }
-        .animation(reduce || disableMotion ? nil:.easeInOut(duration:min(2,max(0.36,duration/1000))),value:track?.id)
+    private func face(_ song:Track,frame:CoverFlipFrame,width:Double)->some View{
+        SongArt(model:model,track:song,radius:radius)
+            .scaleEffect(frame.contentScale).blur(radius:frame.blur).brightness(frame.brightness-1)
+            .overlay{RoundedRectangle(cornerRadius:radius).fill(model.color.opacity(frame.pulse))}
+            .clipShape(RoundedRectangle(cornerRadius:radius))
+            .scaleEffect(frame.scale)
+            .rotation3DEffect(.degrees(frame.angle),axis:(x:0,y:1,z:0),perspective:CGFloat(width/900))
+            .opacity(frame.opacity)
     }
-}
-private struct CoverTurn:ViewModifier {
-    let angle:Double
-    func body(content:Content)->some View {
-        content.rotation3DEffect(.degrees(angle),axis:(x:0,y:1,z:0),perspective:0.44)
-            .scaleEffect(angle==0 ? 1:0.92).opacity(angle==0 ? 1:0)
+    private func mixPair(incoming:Track,p:Double,width:Double,height:Double)->some View{
+        let gap=min(motion ? 18:4,width*0.06),padding=width*(motion ? 0.045:0.025)
+        let side=max(1,min(height*(motion ? 0.64:0.80),(width-2*padding-gap)/2))
+        let scale=side/max(1,min(width,height)),x=(side+gap)/2
+        // The central hold follows the audio transition, not an independent timer.
+        let seconds=max(0.1,player.coverTransitionDuration)
+        let edge=min(0.24,0.65/seconds),enter=min(1,p/edge),exit=max(0,min(1,(p-(1-edge))/edge))
+        let a=enter*enter*(3-2*enter),b=exit*exit*(3-2*exit)
+        return ZStack{
+            SongArt(model:model,track:current,radius:radius)
+                .scaleEffect(1+(scale-1)*a).offset(x:-x*a+(-width*0.72+x)*b).opacity(1-b)
+            SongArt(model:model,track:incoming,radius:radius)
+                .scaleEffect(scale+(1-scale)*b).offset(x:width*0.72+(x-width*0.72)*a-x*b).opacity(a)
+        }.animation(.linear(duration:0.08),value:p)
     }
 }
 

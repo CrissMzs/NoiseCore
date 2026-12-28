@@ -14,6 +14,11 @@ final class StreamAudioEffects {
     }
     deinit{NoiseStreamDSPRelease(state)}
     func configure(_ preferences:NativeAudioPreferences,visual:Bool){
+        #if os(macOS)
+        // No EQ coefficient mapping or gain in the macOS render graph.
+        var disabled=NoiseStreamBand(frequency:1000,gain:0,q:1,type:1,enabled:false)
+        NoiseStreamDSPConfigure(state,false,0,&disabled,0,preferences.normalization,visual)
+        #else
         let eq=preferences.equalizer.normalized()
         let bands=eq.bands.map{band in
             let type:Int32
@@ -24,6 +29,7 @@ final class StreamAudioEffects {
             guard let base=buffer.baseAddress else{return}
             NoiseStreamDSPConfigure(state,eq.enabled,Float(eq.master),base,Int32(buffer.count),preferences.normalization,visual)
         }
+        #endif
     }
     func mix(track:AVAssetTrack)->AVAudioMix?{
         guard let tap=NoiseStreamDSPCreateTap(state) else{return nil}

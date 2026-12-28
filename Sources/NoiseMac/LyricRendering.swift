@@ -44,21 +44,26 @@ struct TimedLyricText:View{
     var foreground:Color
     var muted:Color
     var size:CGFloat=24
+    var playing=false
+    @State private var sampledAt=Date()
     var body:some View{
         let right=line.vocalRight==true
         if active,wordSync,let words=line.words,!words.isEmpty{
-            LyricWordWrap(right:right){
+            TimelineView(.animation(minimumInterval:1.0/30,paused:!playing)){clock in
+                let time=position+(playing ? min(0.25,max(0,clock.date.timeIntervalSince(sampledAt))):0)
+                LyricWordWrap(right:right){
                 ForEach(Array(words.enumerated()),id:\.offset){_,word in
                     Text(word.text).font(.system(size:size,weight:.bold)).foregroundStyle(muted)
                         .overlay(alignment:.leading){
                             GeometryReader{g in
                                 Text(word.text).font(.system(size:size,weight:.bold)).foregroundStyle(foreground)
                                     .fixedSize(horizontal:true,vertical:false)
-                                    .mask(alignment:.leading){Rectangle().frame(width:g.size.width*word.progress(at:position))}
+                                    .mask(alignment:.leading){Rectangle().frame(width:g.size.width*word.progress(at:time))}
                             }
                         }.lineLimit(1)
                 }
-            }.frame(maxWidth:.infinity,alignment:right ? .trailing:.leading)
+                }.frame(maxWidth:.infinity,alignment:right ? .trailing:.leading)
+            }.onAppear{sampledAt=Date()}.onChange(of:position){_,_ in sampledAt=Date()}.onChange(of:playing){_,_ in sampledAt=Date()}
         }else{
             Text(line.words?.map(\.text).joined() ?? (line.text.isEmpty ? "♪":line.text))
                 .font(.system(size:size,weight:.bold))
@@ -75,20 +80,24 @@ struct SyncedLyricsView:View{
     var colors:NoiseColors
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("noiseDisableMotion") private var disableMotion=false
+    @State private var voiceTimeline=LyricVoiceTimeline([])
     var body:some View{
         let rows=model.lyricsDisplay
-        let active=LyricPresentation.active(rows,position:player.position)
+        let activeIndex=LyricPresentation.active(rows,position:player.position)
+        let primary=activeIndex.flatMap{rows.indices.contains($0) ? rows[$0]:nil}
+        let active=primary?.id
+        let voices=voiceTimeline.active(at:player.position,excluding:primary)
         ScrollViewReader{proxy in
             ScrollView{
                 LazyVStack(alignment:.leading,spacing:20){
                     ForEach(rows){line in
                         VStack(alignment:.leading,spacing:8){
                             Button{player.seek(line.time)}label:{
-                                TimedLyricText(line:line,position:player.position,active:line.id==active,wordSync:model.lyricPrefs.wordSync,foreground:colors.text,muted:colors.muted.opacity(line.id==active ? 0.65:0.5),size:line.role == .background ? 18:25)
+                                TimedLyricText(line:line,position:player.position,active:line.id==active,wordSync:model.lyricPrefs.wordSync,foreground:colors.text,muted:colors.muted.opacity(line.id==active ? 0.65:0.5),size:line.role == .background ? 18:25,playing:player.playing && !player.loading)
                             }.buttonStyle(.plain).help("Ir a "+durationLabel(line.time))
-                            if line.id==active,let voices=line.backing{
-                                ForEach(Array(voices.filter{$0.visible(at:player.position)}.enumerated()),id:\.offset){_,voice in
-                                    TimedLyricText(line:voice,position:player.position,active:true,wordSync:model.lyricPrefs.wordSync,foreground:colors.text.opacity(0.88),muted:colors.muted.opacity(0.6),size:voice.role == .background ? 15:20)
+                            if line.id==active{
+                                ForEach(voices){voice in
+                                    TimedLyricText(line:voice,position:player.position,active:true,wordSync:model.lyricPrefs.wordSync,foreground:colors.text.opacity(0.88),muted:colors.muted.opacity(0.6),size:voice.role == .background ? 15:20,playing:player.playing && !player.loading)
                                         .padding(.horizontal,voice.role == .background ? 10:0)
                                 }
                             }
@@ -102,8 +111,8 @@ struct SyncedLyricsView:View{
                 LinearGradient(colors:[.black,.clear],startPoint:.top,endPoint:.bottom).frame(height:28)
             }}
             .onChange(of:active){_,new in if let new{withAnimation(systemReduceMotion || disableMotion ? nil:.easeInOut(duration:0.35)){proxy.scrollTo(new,anchor:.center)}}}
-            .onChange(of:model.lyrics){_,_ in if let active{proxy.scrollTo(active,anchor:.center)}}
-            .onAppear{if let active{proxy.scrollTo(active,anchor:.center)}}
+            .onChange(of:model.lyricsDisplay){_,new in voiceTimeline=LyricVoiceTimeline(new);if let active{proxy.scrollTo(active,anchor:.center)}}
+            .onAppear{voiceTimeline=LyricVoiceTimeline(rows);if let active{proxy.scrollTo(active,anchor:.center)}}
         }
     }
 }

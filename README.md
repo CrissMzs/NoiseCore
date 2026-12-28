@@ -1,4 +1,4 @@
-# NøiseCore · 0.79.0
+# NøiseCore · 0.80.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,13 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.80.0 · Cola entre dispositivos y reproductor macOS
+
+- Cola persistente de cuenta y de Nøise Share; mismo orden, canción, posición, aleatorio y repetición en PWA 4.4.x, iOS y macOS. La sincronización usa identificadores de catálogo y revisiones; no sincroniza archivos locales ni toca canciones o playlists.
+- Nøise EQ de diez bandas temporalmente desactivado en macOS, incluida la ruta PCM y de streaming; el código y las preferencias se conservan. iOS no cambia su EQ.
+- Reproductor expandido minimalista, ondas a todo el ancho, enlaces de artistas y giro de carátula con keyframes de la PWA.
+- Letras con voz secundaria en su propia línea temporal y progreso de palabra real; la precisión depende del proveedor. Compilación Apple y pruebas simultáneas en dispositivos pendientes de CI/QA.
 
 ## 0.79.0 · macOS · Discografía y centro de descargas
 
@@ -486,5 +493,5 @@ Consulta [el avance por función](docs/PARITY.md) y [contratos y validación](do
 ## Cliente nativo iOS (desarrollo)
 
 Abre `NoiseCore.xcworkspace` desde la raíz del repositorio y selecciona el esquema **NoiseiOS**. También se admite abrir `Apps/NoiseiOS/NoiseiOS.xcodeproj` directamente.
-La versión iOS 0.3.2 es independiente de la versión macOS y comparte el paquete
+La versión iOS 0.4.0 es independiente de la versión macOS y comparte el paquete
 NoiseCore. Consulta [alcance y configuración](Apps/NoiseiOS/README.md).

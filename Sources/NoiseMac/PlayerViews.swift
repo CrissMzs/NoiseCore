@@ -112,7 +112,9 @@ struct DesktopPlayerBar: View {
                             Button{model.navigate(.album(song.albumKey))}label:{
                                 Text(song.title).font(.system(size:13,weight:.semibold)).lineLimit(1)
                             }.buttonStyle(.plain).help("Ver álbum")
-                            Text(model.remoteDeviceLabel.map{"Escuchando en "+$0} ?? (model.share.guest && model.share.mode == .single ? "Nøise Share · Escucha en el anfitrión":song.artistLabel)).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                            if let label=model.remoteDeviceLabel{Text("Escuchando en "+label).font(.caption).foregroundStyle(colors.muted).lineLimit(1)}
+                            else if model.share.guest && model.share.mode == .single{Text("Nøise Share · Escucha en el anfitrión").font(.caption).foregroundStyle(colors.muted)}
+                            else{ArtistLinks(model:model,song:song).font(.caption).foregroundStyle(colors.muted)}
                         }else{
                             Text("Nøise").font(.headline)
                             Text("Elige una canción").font(.caption).foregroundStyle(colors.muted)
@@ -208,15 +210,11 @@ struct FullPlayer: View {
     @ObservedObject var model:AppModel
     @ObservedObject var player:NativePlayer
     @Environment(\.colorScheme) private var scheme
-    @State private var showLyrics=true
-    @State private var carMode=false
-    @State private var showCredits=false
     @State private var backgroundArt:NSImage?
     @State private var extracted:Color?
     @State private var artTones:[UInt32]=[]
     @AppStorage("noiseDisableMotion") private var disableMotion=false
     @AppStorage("noiseDisableWaves") private var disableWaves=false
-    @AppStorage("clock24") private var clock24=true
     @AppStorage("dynamicPlayerColor") private var dynamic=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var colors:NoiseColors{
@@ -227,107 +225,61 @@ struct FullPlayer: View {
     }
     var body:some View{
         GeometryReader{g in
-            let panelWidth=max(220,min(460,g.size.width*(showLyrics ? 0.43:0.62)-53))
-            let extra:CGFloat=(player.momentsMode ? 48:0)+(model.share.party != nil && !carMode ? 50:0)
-            let coverSize=max(90,min(panelWidth-25,g.size.height-320-extra))
-            VStack(spacing:8){
-                HStack{
-                    IconButton(symbol:"arrow.down.right.and.arrow.up.left",label:"Cerrar pantalla completa",color:.white,size:20){model.closeExpandedPlayer()}
-                        .keyboardShortcut(.cancelAction).accessibilityIdentifier("noise.closeExpandedPlayer")
-                    Spacer()
-                    if carMode{
-                        TimelineView(.periodic(from:Date(),by:60)){context in
-                            let c=Calendar.current.dateComponents([.hour,.minute],from:context.date)
-                            Text(clock24 ? String(format:"%02d:%02d",c.hour ?? 0,c.minute ?? 0):String(format:"%d:%02d %@",((c.hour ?? 0)+11)%12+1,c.minute ?? 0,(c.hour ?? 0)<12 ? "AM":"PM")).font(.title2.monospacedDigit().bold())
-                        }
-                    }else if model.share.active{Text(model.share.party == nil ? "Nøise Share":"Nøise Party").font(.headline)}else{ExpandedSessionTitle(model:model,player:player,accent:colors.accent)}
-                    Spacer()
-                    ActivityCloudButton(model:model,color:.white)
-                    if model.account != nil{ShareControlButton(model:model,share:model.share,color:.white)}
-                    IconButton(symbol:"car",label:carMode ? "Salir de modo carro":"Modo carro",color:carMode ? colors.accent:.white,size:19){carMode.toggle();if carMode{showLyrics=true}}
-                    IconButton(symbol:"quote.bubble",label:showLyrics ? "Ocultar letras":"Mostrar letras",color:showLyrics ? colors.accent:.white.opacity(0.65),size:19){
-                        withAnimation(reduceMotion ? nil:.easeInOut(duration:0.20)){showLyrics.toggle()}
-                    }
-                }.padding(.horizontal,15)
-                if model.share.party != nil,!carMode{PartyRibbon(model:model,share:model.share)}
-                HStack(alignment:.center,spacing:showLyrics ? 34:0){
-                    Spacer(minLength:0)
-                    VStack(alignment:.leading,spacing:12){
-                        TransportCover(model:model,player:player,radius:18,motion:true)
-                            .frame(width:coverSize,height:coverSize).frame(maxWidth:.infinity)
-                            .shadow(color:.black.opacity(0.25),radius:22,y:12)
-                            .background {
-                                if !colors.monochrome && (player.flowMode || player.djMode) {
-                                    ModeCoverAura(player:player,first:artTones.first.map{Color(hex:$0)} ?? colors.accent,second:artTones.dropFirst().first.map{Color(hex:$0)} ?? colors.accent,active:!disableWaves && !disableMotion && !reduceMotion)
-                                        .frame(width:coverSize+54,height:coverSize+54)
+            let left=max(150,min(430,g.size.width*0.43-40))
+            let cover=max(82,min(left,g.size.height-240))
+            ZStack(alignment:.bottom){
+                // One continuous ribbon canvas, behind both columns.
+                if visualMeterActive,player.track != nil{
+                    LyricRibbons(active:player.playing,color:colors.monochrome ? .white : colors.accent,amplitude:{player.visualAmplitude})
+                        .frame(width:g.size.width,height:max(120,g.size.height*0.36))
+                        .opacity(0.42).allowsHitTesting(false)
+                }
+                VStack(spacing:0){
+                    HStack{
+                        IconButton(symbol:"arrow.down.right.and.arrow.up.left",label:"Cerrar pantalla completa",color:.white,size:20){model.closeExpandedPlayer()}
+                            .keyboardShortcut(.cancelAction).accessibilityIdentifier("noise.closeExpandedPlayer")
+                        Spacer()
+                        ActivityCloudButton(model:model,color:.white)
+                    }.padding(.horizontal,18).padding(.top,9)
+                    HStack(alignment:.center,spacing:36){
+                        VStack(alignment:.leading,spacing:14){
+                            TransportCover(model:model,player:player,radius:18,motion:true)
+                                .frame(width:cover,height:cover).frame(maxWidth:.infinity)
+                                .shadow(color:.black.opacity(0.25),radius:22,y:12)
+                            if let song=player.track{
+                                HStack{
+                                    VStack(alignment:.leading,spacing:4){
+                                        Button{model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}label:{
+                                            Text(song.title).font(.system(size:22,weight:.bold)).lineLimit(1)
+                                        }.buttonStyle(.plain)
+                                        ArtistLinks(model:model,song:song,closeExpanded:true).font(.system(size:14,weight:.medium)).foregroundStyle(.white.opacity(0.70))
+                                    }
+                                    Spacer()
+                                    IconButton(symbol:model.isLiked(song) ? "heart.fill":"heart",label:"Favorito",color:model.isLiked(song) ? colors.accent:.white,size:21){model.toggleFavorite(song)}
                                 }
                             }
-                            .overlay(alignment:.bottomLeading) {
-                                if player.audioPreferences.equalizer.enabled{
-                                    Text("Nøise EQ").font(.caption2.bold()).padding(7).background(.ultraThinMaterial,in:Capsule()).padding(8)
-                                }
-                            }
-                            .overlay(alignment:.bottomTrailing) {
-                                KaraokeButton(model:model,player:player,service:model.karaoke).padding(8)
-                            }
-                        HStack(spacing:10){
-                            VStack(alignment:.leading,spacing:4){
-                                if let song=player.track{
-                                    Button{model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}label:{
-                                        Text(song.title).font(.system(size:21,weight:.bold)).lineLimit(1)
-                                    }.buttonStyle(.plain).help("Ver álbum")
-                                    Button{model.closeExpandedPlayer();model.navigate(.artist(song.artist.folded))}label:{
-                                        Text(song.artistLabel).font(.system(size:14,weight:.medium)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
-                                    }.buttonStyle(.plain)
-                                }else{Text("Nøise").font(.title.bold())}
-                            }
-                            Spacer(minLength:0)
-                            if let song=player.track {
-                                IconButton(symbol:"globe.americas",label:"Nøise Connections",color:.white,size:18){model.closeExpandedPlayer();model.navigate(.connections)}
-                                IconButton(symbol:"bookmark",label:"Marcadores musicales",color:.white,size:18){model.openBookmarks(song)}
-                                if model.account != nil,!song.isLocal{DownloadStatusButton(model:model,track:song)}
-                                QuickLibraryButton(model:model,song:song,accent:colors.accent,inactive:.white,size:20)
-                                Menu{
-                                    Button("Ver álbum"){model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}
-                                    Button("Ver artista"){model.closeExpandedPlayer();model.navigate(.artist(song.artist.folded))}
-                                    Button("Ver cola"){model.closeExpandedPlayer();model.navigate(.queue)}
-                                    Button("Marcadores musicales"){model.openBookmarks(song)}
-                                    Button("Song DNA") { showCredits=true }
-                                    if model.account != nil,!song.isLocal{Button("Compartir canción"){model.shareSong(song)}}
-                                }label:{Image(systemName:"ellipsis.circle").font(.system(size:20))}
-                                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                                .popover(isPresented:$showCredits) { SongCreditsView(model:model,song:song).id(song.id) }
-                            }
-                        }
-                        PlayerTimeline(model:model,player:player,accent:colors.accent)
-                        PlayerTransport(player:player,accent:colors.accent,large:true,onAccent:accentInk(colors.accent)).frame(maxWidth:.infinity)
-                        HStack(spacing:7){
-                            Image(systemName:"speaker.fill").font(.caption2)
-                            Slider(value:$player.volume,in:0...1).tint(.white.opacity(0.7))
-                            Image(systemName:"speaker.wave.2.fill").font(.caption2)
-                        }.foregroundStyle(.white.opacity(0.8))
-                        if let error=player.error{Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)}
-                    }.frame(width:panelWidth)
-                    if showLyrics{
-                        VStack(spacing:8){
-                            LyricsPanel(model:model,player:player,colors:colors)
-                                .frame(maxWidth:.infinity,maxHeight:.infinity)
-                            if !disableWaves && !disableMotion && !reduceMotion,player.track != nil{
-                                LyricRibbons(active:player.playing,color:colors.monochrome ? .white : colors.accent,amplitude:{player.visualAmplitude})
-                                    .frame(height: min(86,max(38,g.size.height*0.10)))
-                            }
-                            if !carMode,let track=player.track,!track.isLocal{
-                                NoiseDataPanel(model:model,subject:.init(kind:.song,id:track.id,tracks:[track]),compact:true)
-                            }
-                        }.frame(maxWidth:.infinity,maxHeight:.infinity).padding(.horizontal,16)
-
-                    }
-                    Spacer(minLength:0)
-                }.modifier(PlayerGlass(moments:player.momentsMode))
-                    .padding(.horizontal,showLyrics ? 23: max(12,(g.size.width-panelWidth-60)/2))
-                    .padding(.top,player.momentsMode ? 24:0)
-                    .padding(.bottom,14).frame(maxWidth:.infinity,maxHeight:.infinity)
-            }.padding(.top,9)
+                            HStack(spacing:8){
+                                Text(durationLabel(player.timelinePosition))
+                                PlayerTimeline(model:model,player:player,accent:colors.accent,compact:true)
+                                Text(durationLabel(player.timelineDuration))
+                            }.font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.70))
+                            HStack(spacing:24){
+                                IconButton(symbol:"backward.end.fill",label:"Anterior",color:.white,size:24){player.previous()}
+                                Button{player.toggle()}label:{
+                                    ZStack{Circle().fill(colors.accent).frame(width:54,height:54)
+                                        if player.loading{ProgressView().controlSize(.small)}
+                                        else{Image(systemName:player.playing ? "pause.fill":"play.fill").font(.title2.bold()).foregroundStyle(accentInk(colors.accent))}
+                                    }
+                                }.buttonStyle(.plain)
+                                IconButton(symbol:"forward.end.fill",label:"Siguiente",color:.white,size:24){player.next()}
+                            }.frame(maxWidth:.infinity)
+                            if let error=player.error{Text(error).font(.caption2).foregroundStyle(.red).lineLimit(2)}
+                        }.frame(width:left)
+                        LyricsPanel(model:model,player:player,colors:colors,minimal:true)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    }.padding(.horizontal,32).padding(.vertical,18).frame(maxWidth:.infinity,maxHeight:.infinity)
+                }
+            }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
             .foregroundStyle(.white).environment(\.colorScheme,.dark)
             .background{
@@ -379,26 +331,27 @@ struct FullPlayer: View {
             .onDisappear {player.useVisualMeter(false,owner:"expanded")}
             .onChange(of:visualMeterActive){_,value in player.useVisualMeter(value,owner:"expanded")}
     }
-    private var visualMeterActive:Bool{!disableWaves && !disableMotion && !reduceMotion && (showLyrics || player.flowMode || player.djMode || player.momentsMode)}
+    private var visualMeterActive:Bool{!disableWaves && !disableMotion && !reduceMotion && player.track != nil}
 }
 @MainActor
 struct LyricsPanel: View {
     @ObservedObject var model: AppModel
     @ObservedObject var player: NativePlayer
     var colors: NoiseColors
+    var minimal=false
     @State private var confirmDownload=false
     @State private var sharing=false
     var body:some View{
         VStack(alignment:.leading,spacing:8){
             if let doc=model.lyrics{
-                HStack{
+                if !minimal{HStack{
                     if let source=doc.source{Text(source.label).font(.caption2).foregroundStyle(colors.muted)}
                     Spacer()
                     IconButton(symbol:"square.and.arrow.up",label:"Compartir fragmento",color:colors.muted){sharing=true}.disabled(!doc.hasText)
                     IconButton(symbol:model.lyricsDownloaded ? "checkmark.circle.fill":"arrow.down.circle",label:model.lyricsDownloaded ? "Eliminar letra descargada":"Descargar letra",color:model.lyricsDownloaded ? colors.accent:colors.muted){
                         confirmDownload=true
                     }.disabled(!model.lyricsDownloaded && !doc.hasText)
-                }
+                }}
                 if doc.instrumental{EmptyMessage(icon:"music.note",title:"Instrumental",detail:"")}
                 else if !doc.lines.isEmpty{SyncedLyricsView(model:model,player:player,colors:colors)}
                 else{ScrollView{Text(doc.plain).font(.title3).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)}}
@@ -423,32 +376,34 @@ struct QueueView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             SectionTitle(title:player.flowMode ? "Nøise Flow":"Cola de reproducción")
-            if player.track != nil{
+            if player.track != nil,!model.queueReadOnly{
                 DisclosureGroup("Configurar reproducción automática"){AutoplaySettingsPanel(model:model).padding(.vertical,10)}
                 if model.recommendationWorking{ProgressView("Preparando canciones…").controlSize(.small)}
                 else if !model.recommendationStatus.isEmpty{Text(model.recommendationStatus).font(.caption).foregroundStyle(.secondary)}
             }
-            if player.queue.isEmpty { EmptyMessage(icon: "list.bullet", title: "Tu cola está vacía", detail: "Añade canciones para reproducirlas a continuación.") }
+            if model.queueReadOnly{Text("Cola del dispositivo o anfitrión · solo lectura").font(.caption).foregroundStyle(.secondary)}
+            if model.visibleQueue().isEmpty { EmptyMessage(icon: "list.bullet", title: "Tu cola está vacía", detail: "Añade canciones para reproducirlas a continuación.") }
             else {
                 LazyVStack(spacing:6){
-                ForEach(Array(player.queue.enumerated()), id: \.offset) { index, song in
+                ForEach(model.visibleQueue()) { row in
+                    let index=row.id, song=row.track
                     HStack(spacing: 12) {
-                        Button { player.jump(to: index) } label: {
+                        Button { if !model.queueReadOnly{player.jump(to: index)} } label: {
                             HStack {
                                 SongArt(model: model, track: song).frame(width: 43)
                                 VStack(alignment: .leading, spacing: 4) { Text(song.title).font(.headline).lineLimit(1); Text(song.artistLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                                 Spacer()
                             }.contentShape(Rectangle())
                         }.buttonStyle(.plain)
-                        if index == player.index { PlayingNoiseMark(playing:player.playing).frame(width:25,height:25).foregroundStyle(model.color).accessibilityLabel("Actual") }
-                        else {
+                        if index == model.visibleQueueIndex { PlayingNoiseMark(playing:player.playing).frame(width:25,height:25).foregroundStyle(model.color).accessibilityLabel("Actual") }
+                        else if !model.queueReadOnly {
                             if player.automaticIDs.contains(song.id){Image(systemName:"sparkles").font(.caption).foregroundStyle(model.color).help("Reproducir a continuación")}
                             if index>player.index,!player.shareSession,!player.remoteDisplay {
                                 IconButton(symbol:"chevron.up",label:"Subir en la cola"){if !player.moveUpcoming(from:index,to:index-1){model.notification="Espera a que termine la transición para ordenar la cola."}}.disabled(index==player.index+1)
                                 IconButton(symbol:"chevron.down",label:"Bajar en la cola"){if !player.moveUpcoming(from:index,to:index+1){model.notification="Espera a que termine la transición para ordenar la cola."}}.disabled(index==player.queue.count-1)
                             }
                             IconButton(symbol: "xmark", label: "Quitar de la cola") { player.remove(at: index) } }
-                    }.padding(8).background(index == player.index ? model.color.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                    }.padding(8).background(index == model.visibleQueueIndex ? model.color.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
                 }
                 }
             }

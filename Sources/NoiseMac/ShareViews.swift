@@ -107,6 +107,9 @@ struct SharePanel:View{
                             Text("Pendientes de unirse").font(.headline)
                             ForEach(share.members.filter{$0.status=="invited"}){member in memberRow(member,detail:"Invitación enviada",remove:true)}
                         }
+                        DisclosureGroup("Cola compartida"){
+                            ShareQueuePreview(model:model,player:model.player)
+                        }
                         if share.needsPlay{Button("Sincronizar audio"){share.unlock()}.buttonStyle(.borderedProminent).frame(maxWidth:.infinity)}
                         if share.host{
                             Button(share.party==nil ? "Iniciar Nøise Party":"Terminar Nøise Party"){perform(share.party==nil ? .partyEnable:.partyDisable)}
@@ -141,6 +144,27 @@ struct SharePanel:View{
         }
     }
     private func perform(_ action:ShareAction,id:String?=nil,mode:ShareMode?=nil){Task{await share.action(action,id:id,mode:mode)}}
+}
+
+@MainActor
+private struct ShareQueuePreview:View{
+    @ObservedObject var model:AppModel
+    @ObservedObject var player:NativePlayer
+    var body:some View{
+        let rows=model.visibleQueue().filter{$0.id>=model.visibleQueueIndex}
+        if rows.isEmpty{Text("Esperando la cola de reproducción…").font(.caption).foregroundStyle(.secondary)}
+        else{
+            ForEach(rows.prefix(8)){row in
+                HStack{
+                    SongArt(model:model,track:row.track,radius:6).frame(width:31,height:31)
+                    VStack(alignment:.leading){Text(row.track.title).lineLimit(1);Text(row.track.artistLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)}
+                    Spacer()
+                    if row.id==model.visibleQueueIndex{Image(systemName:"waveform").foregroundStyle(model.color)}
+                }
+            }
+            Button("Ver cola completa (\(rows.count))"){model.navigate(.queue)}.buttonStyle(.borderless)
+        }
+    }
 }
 
 @MainActor

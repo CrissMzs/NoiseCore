@@ -279,3 +279,39 @@ public enum LyricPresentation {
         return lo>0 ? lo-1:nil
     }
 }
+
+/// Secondary vocals have their own clock. Keep a searchable timeline (not a
+/// per-frame scan of the whole lyric document) even when the lead has ended.
+public struct LyricVoiceTimeline:Sendable{
+    private let voices:[LyricLine],prefixEnd:[Double]
+    private static func key(_ v:LyricLine)->String{
+        "\(v.time)|\(v.endOf)|\(v.text)|\(v.vocalist ?? "")"
+    }
+    public init(_ grouped:[LyricLine]){
+        var rows:[LyricLine]=[],seen=Set<String>()
+        for line in grouped{
+            var candidates=line.backing ?? []
+            if line.role == .background || line.role == .parallel{candidates.append(line)}
+            for var voice in candidates where voice.endOf>voice.time{
+                if seen.insert(Self.key(voice)).inserted{voice.backing=nil;rows.append(voice)}
+            }
+        }
+        rows.sort{($0.time,$0.endOf,$0.text)<($1.time,$1.endOf,$1.text)}
+        var maximum=0.0,ends:[Double]=[]
+        for i in rows.indices{rows[i].id=i;maximum=max(maximum,rows[i].endOf);ends.append(maximum)}
+        voices=rows;prefixEnd=ends
+    }
+    public func active(at position:Double,excluding primary:LyricLine?=nil)->[LyricLine]{
+        guard position.isFinite else{return []}
+        var lo=0,hi=voices.count
+        while lo<hi{let mid=(lo+hi)/2;if voices[mid].time<=position{lo=mid+1}else{hi=mid}}
+        var result:[LyricLine]=[],i=lo-1
+        let excluded=primary.map(Self.key)
+        while i>=0,prefixEnd[i]>position{
+            let voice=voices[i]
+            if voice.visible(at:position),Self.key(voice) != excluded{result.append(voice)}
+            i-=1
+        }
+        return Array(result.reversed())
+    }
+}
