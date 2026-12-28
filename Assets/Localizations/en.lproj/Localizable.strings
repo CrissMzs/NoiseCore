@@ -23,7 +23,6 @@
 "Abre my.telegram.org e inicia sesión con tu número." = "Open my.telegram.org and sign in with your number.";
 "Abre un álbum específico para ajustar su orden" = "Open a specific album to change its order";
 "Abrir Ajustes" = "Open Settings";
-"Abrir Nøise Connections" = "Open Nøise Connections";
 "Abrir Nøise DJ" = "Open Nøise DJ";
 "Abrir Spotify Dashboard" = "Open Spotify Dashboard";
 "Abrir Telegram" = "Open Telegram";
@@ -49,7 +48,6 @@
 "Activa la interfaz de cristal sin modificar el tema original." = "Enable the glass interface without changing the original theme.";
 "Activa la nueva apariencia de Inicio." = "Enable the new Home appearance.";
 "Activar" = "Enable";
-"Activar Nøise Connections" = "Enable Nøise Connections";
 "Activar Nøise K" = "Enable Nøise K";
 "Activar banda" = "Enable band";
 "Activar descarga automática" = "Enable automatic downloads";
@@ -110,7 +108,6 @@
 "Ajustes guardados · se conserva el orden del comando" = "Settings saved · command order preserved";
 "Aleatorio" = "Shuffle";
 "Aleatorio desactivado" = "Shuffle off";
-"Aleja el mapa de Connections e insiste para explorar el universo." = "Zoom out of the Connections map and keep pinching to explore Universe.";
 "Alejar" = "Zoom out";
 "Algo para manejar" = "Something for driving";
 "Algoritmo de recomendaciones" = "Recommendation algorithm";
@@ -193,7 +190,6 @@
 "Borrar tareas" = "Clear tasks";
 "Busca en" = "Search on";
 "Busca entre tus descargas." = "Search your downloads.";
-"Busca un artista del universo." = "Search for an artist in Universe.";
 "Busca un artista." = "Search for an artist.";
 "Busca álbumes y artistas en Deezer." = "Search albums and artists on Deezer.";
 "Buscando canciones afines…" = "Finding similar songs…";
@@ -266,7 +262,6 @@
 "Centro de control" = "Control center";
 "Centro de descargas" = "Download center";
 "Cerrar" = "Close";
-"Cerrar Connections" = "Close Connections";
 "Cerrar ajustes" = "Close settings";
 "Cerrar cola" = "Close queue";
 "Cerrar letras" = "Close lyrics";
@@ -349,7 +344,6 @@
 "Conoce este artista" = "Get to know this artist";
 "Conoce este álbum" = "Get to know this album";
 "Construcción del mapa" = "Map construction";
-"Construyendo universo…" = "Building universe…";
 "Consulta Spotify o Deezer al entrar a un artista y amplía las búsquedas sin resultados, solo con internet." = "Query Spotify or Deezer when opening an artist and extend searches with no results, online only.";
 "Consulta las señales sincronizadas de un usuario." = "View a user's synced signals.";
 "Consulta manual. No se generan solicitudes mientras esperas." = "Manual query. No requests are generated while you wait.";
@@ -956,7 +950,6 @@
 "Nuevo" = "New";
 "Nuevo diseño de Inicio" = "New Home design";
 "Nøise / RESUMEN" = "Nøise / RECAP";
-"Nøise Connections. Volver a la carátula" = "Nøise Connections. Return to cover";
 "Nøise K · Beta" = "Nøise K · Beta";
 "Nøise — Tu música, tu mundo" = "Nøise — Your music, your world";
 "Número de canciones afectadas." = "Number of songs affected.";
@@ -1123,7 +1116,6 @@
 "Reproducción aleatoria" = "Shuffle playback";
 "Reproducción automática" = "Autoplay";
 "Reproducción sin pausas" = "Gapless playback";
-"Reproduce una canción para explorar sus conexiones." = "Play a song to explore its connections.";
 "Reproduciendo ahora" = "Now playing";
 "Reproducir" = "Play";
 "Reproducir a continuación" = "Play next";
@@ -1352,7 +1344,6 @@
 "URL pública de Nøise" = "Nøise public URL";
 "Una sesión por día · disponible desde las 20:00. Historial privado de este dispositivo." = "One session per day · available from 8 PM. Private history on this device.";
 "Una sola copia optimizada" = "One optimized copy";
-"Universo completo" = "Universe complete";
 "Usa el planeta junto al favorito en el diseño inmersivo. En el diseño anterior, mantén presionada la carátula." = "Use the planet next to the favorite in immersive mode. In the previous design, press and hold the cover.";
 "Usa fotografías propias o con permiso de reutilización." = "Use your own photos or those you have permission to reuse.";
 "Usar IA en DJ" = "Use AI in DJ";

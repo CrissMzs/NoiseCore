@@ -183,17 +183,10 @@ final class NativePlayer: ObservableObject {
     private let player = AVPlayer()
     private let pcm=LocalPCMTransport()
     let systemNowPlaying=SystemNowPlaying()
-    private var visualOwners=Set<String>()
     private var visualsActive=true
-    private var meterNeeded:Bool{visualsActive && !visualOwners.isEmpty}
     func setVisualsActive(_ active:Bool){
-        guard visualsActive != active else{return}
-        visualsActive=active;pcm.setVisualMeter(meterNeeded);updateStreamEffects()
-    }
-    func useVisualMeter(_ active:Bool,owner:String="connections") {
-        if active{visualOwners.insert(owner)}else{visualOwners.remove(owner)}
-        pcm.setVisualMeter(meterNeeded)
-        updateStreamEffects()
+        // Visual presentation is independent from the audio graph.
+        visualsActive=active
     }
     var visualAmplitude:Double { playing ? (usingPCM ? pcm.visualAmplitude:streamEffects?.amplitude ?? 0) : 0 }
     private var streamEffects:StreamAudioEffects?
@@ -429,13 +422,13 @@ final class NativePlayer: ObservableObject {
         var prefs=audioPreferences;prefs.equalizer.enabled=false;return prefs
     }
     private func updateStreamEffects(){
-        if let streamEffects{streamEffects.configure(macAudioPreferences,visual:meterNeeded)}
+        if let streamEffects{streamEffects.configure(macAudioPreferences,visual:false)}
         else if !usingPCM,let item=player.currentItem,item.status == .readyToPlay{
             prepareStreamEffects(item,epoch:generation)
         }
     }
     private func prepareStreamEffects(_ item:AVPlayerItem,epoch:UUID){
-        guard audioPreferences.normalization || meterNeeded else{return}
+        guard audioPreferences.normalization else{return}
         guard streamEffectTask==nil,streamEffects==nil else{return}
         streamEffectTask=Task{[weak self,weak item] in
             guard let self,let item else{return}
@@ -446,8 +439,8 @@ final class NativePlayer: ObservableObject {
                 let tracks=try await item.asset.loadTracks(withMediaType:.audio)
                 guard !Task.isCancelled,generation==epoch,player.currentItem===item,!usingPCM,
                       let track=tracks.first,let effect=StreamAudioEffects() else{return}
-                guard audioPreferences.normalization || meterNeeded else{return}
-                effect.configure(macAudioPreferences,visual:meterNeeded)
+                guard audioPreferences.normalization else{return}
+                effect.configure(macAudioPreferences,visual:false)
                 guard let mix=effect.mix(track:track)else{return}
                 streamEffects=effect;item.audioMix=mix
             }catch{ /* keep the original AVPlayer audio, never interrupt playback */ }

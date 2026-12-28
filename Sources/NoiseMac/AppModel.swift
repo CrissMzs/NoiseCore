@@ -9,7 +9,7 @@ import NoiseCore
 
 enum Route: Hashable {
     case storeCollection(StoreItem), notifications, messages
-    case bookmarks, telegram, catalogManagement, imports, home, search, albums, artists, recent, songs, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), connections, capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
+    case bookmarks, telegram, catalogManagement, imports, home, search, albums, artists, recent, songs, library, favorites, downloads, storage, album(String), artist(String), playlist(String), queue, friends, chat(String, String), wrapped, session(String), capsule(String), dj, store, approvals, person(String), personPlaylist(String,String), users, artistTracks(String), selection(String), genres, genre(String)
     var title: String {
         switch self {
         case .bookmarks:return "Marcadores musicales"
@@ -33,7 +33,6 @@ enum Route: Hashable {
         case .friends: return "Amigos"
         case .wrapped:return "Estadísticas"
         case .session:return "Nøise Session"
-        case .connections:return "Nøise Connections"
         case .capsule:return "Nøise Capsule"
         case .selection:return "Nøise Selection"
         case .genres:return "Géneros"
@@ -493,7 +492,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var artistPhotoRevision=UUID()
     private lazy var artistPhotos=ArtistPhotoService(store:store)
     private lazy var motionCache=MotionArtworkCache(root:store.root)
-    @Published var lyrics:LyricsDocument?{didSet{lyricsDisplay=LyricPresentation.grouped(lyrics?.lines ?? [])}}
+    @Published private(set) var lyrics:LyricsDocument?
+    private(set) var lyricsVoices=LyricVoiceTimeline([])
     @Published private(set) var lyricsDisplay:[LyricLine]=[]
     @Published private(set) var lyricsDownloaded=false
     @Published private(set) var lyricPrefs=LyricPreferences()
@@ -995,7 +995,7 @@ final class AppModel: ObservableObject {
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false;spotify=nil;spotifyID="";provider = .automatic
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;librarySyncWorking=false;spotifyImportActivity=nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
-        downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];downloadProgressUpdate=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
+        downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];downloadProgressUpdate=[:];offlinePrefs=OfflinePreferences();installLyrics(nil);lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
         coverColors=[];playlistCoverBusy=[];imageWork.cancelAll(); imageMemory.removeAllObjects()
         tracks=[];stagedIDs=[];byID=[:];albumCache=[:];artistCache=[:];downloadManifest = [];manifestByID=[:]
         player.stop();closeExpandedPlayer();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
@@ -1987,18 +1987,6 @@ final class AppModel: ObservableObject {
         if route == .selection(name){navigate(.playlist(id))}
     }
     var graphVersion:UUID{discoveryRevision}
-    func connectionTree(anchor:Track,universe:Bool)async->ConnectionTree?{
-        let offline=isOffline,revision=discoveryRevision,epoch=generation,pool=discoveryPool
-        let cached=graphCacheOffline==offline ? graphCache:nil
-        let work=Task.detached(priority:.utility){()->(DiscoveryGraph,ConnectionTree) in
-            let graph=cached ?? DiscoveryGraph(catalog:pool)
-            return (graph,ConnectionTree(graph:graph,root:anchor,universe:universe))
-        }
-        let (graph,tree)=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
-        guard !Task.isCancelled,generation==epoch,discoveryRevision==revision else{return nil}
-        graphCache=graph;graphCacheOffline=offline
-        return tree
-    }
     func startFlow(){
         guard !share.active else{notification="Termina Nøise Share para iniciar Flow.";return}
         guard remoteDeviceLabel==nil else{notification="Transfiere la reproducción a este Mac para iniciar Flow.";return}
@@ -2847,39 +2835,69 @@ final class AppModel: ObservableObject {
             }
         }catch{notification="No se pudo guardar el cambio de letra: "+error.localizedDescription}
     }
+    /// Prepared on a worker; the main actor only installs the finished document.
+    private struct PreparedLyrics:Sendable{
+        let document:LyricsDocument
+        let rows:[LyricLine]
+        let voices:LyricVoiceTimeline
+        init(_ document:LyricsDocument){
+            self.document=document
+            rows=LyricPresentation.grouped(document.lines)
+            voices=LyricVoiceTimeline(rows)
+        }
+    }
+    private func installLyrics(_ prepared:PreparedLyrics?){
+        lyricsVoices=prepared?.voices ?? LyricVoiceTimeline([])
+        lyricsDisplay=prepared?.rows ?? []
+        lyrics=prepared?.document
+    }
     func loadLyrics(for track:Track?,checkLocal:Bool=true){
-        lyricsTask?.cancel();lyricEpoch=UUID();lyrics=nil;lyricsLoading=false;lyricsDownloaded=false;lyricsTrackID=track?.id
+        lyricsTask?.cancel();lyricsTask=nil;lyricEpoch=UUID();installLyrics(nil);lyricsLoading=false;lyricsDownloaded=false;lyricsTrackID=track?.id
         guard let track else{return}
         let epoch=generation,request=lyricEpoch,currentStore=store,prefs=lyricPrefs
         let downloadKey="lyric-download-"+OfflineStore.digest(track.id)
         let cacheKey=PlaylistMix.key(track.id,prefs.effectiveProvider.rawValue)+"|\(prefs.wordSync)|\(prefs.preferKanji)"
-        let saved=try? currentStore.read(LyricsDocument.self,name:downloadKey)
-        lyricsDownloaded=saved?.hasText==true
-        if let saved{lyrics=saved}
-        else if let cached=lyricsSession[cacheKey]{lyrics=cached}
-        else if let cached=LyricDiskCache.read(currentStore,trackID:track.id,variant:cacheKey){lyrics=cached}
-        else if prefs.effectiveProvider != .karalyr,let legacy=try? currentStore.read(LyricsDocument.self,name:"lyrics-"+OfflineStore.digest(track.id)){lyrics=legacy}
-        if checkLocal,let url=localAudio(track), saved == nil {
-            lyricsLoading=lyrics==nil
-            lyricsTask=Task { [weak self] in
-                let result=await Task.detached(priority:.utility){LocalLyrics.read(beside:url)}.value
-                guard let self,self.generation==epoch,self.lyricEpoch==request,!Task.isCancelled else{return}
-                self.lyricsLoading=false;self.lyricsTask=nil
-                if let result { self.lyrics=result }
-                else if !self.isOffline { self.loadLyrics(for:track,checkLocal:false) }
-            }
-            return
-        }
-        guard !isOffline else{return}
-        if let doc=lyricsSession[cacheKey],doc.rank(preferences:prefs)>0,(!prefs.wordSync || doc.hasWords || doc.instrumental){return}
-        if let local=lyrics,(local.instrumental || !prefs.wordSync || local.hasWords),
-           (!prefs.preferKanji || local.japaneseScore != 1),
-           prefs.effectiveProvider == .auto || local.source==prefs.effectiveProvider{return}
+        let sessionDocument=lyricsSession[cacheKey]
+        let manifest=manifestByID[track.id],retainedStore=karaokeSourceStore,stagedStore=stageStore
+        let streamQuality=offlinePrefs.streamQuality,activeKaraoke=karaoke.active
         let cloud=account==nil ? nil:client
-        lyricsLoading=lyrics==nil
+        lyricsLoading=true
         lyricsTask=Task{[weak self] in
             guard let self else{return}
             defer{if generation==epoch,lyricEpoch==request{lyricsLoading=false;lyricsTask=nil}}
+            // Filesystem lookup, JSON decode and backing-vocal indexing never run
+            // on the UI thread (including cached downloads and sidecar files).
+            let work=Task.detached(priority:.utility){()->(saved:LyricsDocument?,prepared:PreparedLyrics?,sidecar:Bool) in
+                guard !Task.isCancelled else{return (nil,nil,false)}
+                let saved=try? currentStore.read(LyricsDocument.self,name:downloadKey)
+                var cached=saved ?? sessionDocument
+                if cached==nil{cached=LyricDiskCache.read(currentStore,trackID:track.id,variant:cacheKey)}
+                if cached==nil,prefs.effectiveProvider != .karalyr{
+                    cached=try? currentStore.read(LyricsDocument.self,name:"lyrics-"+OfflineStore.digest(track.id))
+                }
+                if checkLocal,saved==nil,!Task.isCancelled{
+                    let url:URL?
+                    if let path=track.localPath,FileManager.default.fileExists(atPath:path){url=URL(fileURLWithPath:path)}
+                    else{
+                        let permanent=currentStore.audio(track) ?? manifest.flatMap{currentStore.audio($0)}
+                        let retained=retainedStore.audio(track)
+                        if let activeKaraoke,activeKaraoke==retained || activeKaraoke==permanent{url=activeKaraoke}
+                        else{url=permanent ?? retained ?? streamQuality.source(for:track).flatMap{stagedStore.audio(track,source:$0) ?? stagedStore.audio(track)}}
+                    }
+                    if let url,let local=LocalLyrics.read(beside:url){return (saved,PreparedLyrics(local),true)}
+                }
+                return (saved,cached.map(PreparedLyrics.init),false)
+            }
+            let initial=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
+            guard generation==epoch,lyricEpoch==request,!Task.isCancelled,player.track?.id==track.id else{return}
+            lyricsDownloaded=initial.saved?.hasText==true
+            if let prepared=initial.prepared{installLyrics(prepared);lyricsLoading=false}
+            guard !initial.sidecar,!isOffline else{return}
+            if let doc=sessionDocument,doc.rank(preferences:prefs)>0,(!prefs.wordSync || doc.hasWords || doc.instrumental){return}
+            if let local=lyrics,(local.instrumental || !prefs.wordSync || local.hasWords),
+               (!prefs.preferKanji || local.japaneseScore != 1),
+               prefs.effectiveProvider == .auto || local.source==prefs.effectiveProvider{return}
+            let saved=initial.saved
             await withTaskGroup(of:LyricsDocument?.self){group in
                 if prefs.standard{group.addTask{await LyricsRemote.standard(track:track,preferences:prefs,client:cloud)}}
                 if prefs.karaoke{group.addTask{await LyricsRemote.karaoke(track:track,preferences:prefs)}}
@@ -2892,8 +2910,11 @@ final class AppModel: ObservableObject {
                     guard let candidate else{continue}
                     let currentRank=lyrics?.rank(preferences:prefs) ?? 0,newRank=candidate.rank(preferences:prefs)
                     if newRank>currentRank || (newRank==currentRank && newRank>0 && candidate.source==prefs.effectiveProvider){
-                        lyrics=candidate;lyricsLoading=false
-                        if lyricsDownloaded,candidate.hasText{try? currentStore.write(candidate,name:downloadKey)}
+                        let prepare=Task.detached(priority:.utility){PreparedLyrics(candidate)}
+                        let prepared=await withTaskCancellationHandler(operation:{await prepare.value},onCancel:{prepare.cancel()})
+                        guard generation==epoch,lyricEpoch==request,player.track?.id==track.id,!Task.isCancelled else{group.cancelAll();return}
+                        installLyrics(prepared);lyricsLoading=false
+                        if lyricsDownloaded,candidate.hasText{enqueueState(candidate,name:downloadKey,store:currentStore)}
                     }
                     if prefs.wordSync,prefs.standard,candidate.source == .lrclib,!candidate.hasWords,
                        let id=candidate.sourceID,enriched.insert(id).inserted,lyrics?.hasWords != true{

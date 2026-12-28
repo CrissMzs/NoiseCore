@@ -19,12 +19,26 @@ assert len(re.findall(r'\bexpandedPlayer\s*=\s*true\b',model))==1
 transport=(sources/'PlayerViews.swift').read_text().split('struct PlayerTimeline')[0]
 assert transport.index('label: "Siguiente"') < transport.index('noise.expandPlayer') < transport.index('label: "Repetir:')
 main=(sources/'MainView.swift').read_text()
-assert 'DesktopPlayerBar(' in main and 'if model.expandedPlayer' in main
+assert 'DesktopPlayerBar(' in main and 'if showingExpanded {' in main
 assert '.sheet(isPresented: $model.expandedPlayer)' not in main
 assert 'MiniPlayer(' not in main
 player=(sources/'PlayerViews.swift').read_text()
 assert 'ActivityCloudButton(model:model,color:colors.muted,anchorActive:!model.expandedPlayer)' in player
-assert 'ActivityCloudButton(model:model,color:.white)' in player
+full=player.split('struct FullPlayer:')[1].split('struct LyricsPanel:')[0]
+assert all(name not in full for name in ['NoiseDataPanel','ActivityCloudButton','LyricRibbons','MomentBackdrop','.blur(','useVisualMeter','MotionCover'])
+assert 'ExpandedTitleRibbons' in full and '.frame(height:34).clipped()' in full
+assert 'minimumInterval:1.0/15' in full
+assert '.opacity(model.expandedPlayer' not in main
+assert 'if showingExpanded {' in main and 'FullPlayer(model:model,player:model.player)' in main
+assert 'transaction.disablesAnimations=true' in main
+assert not (sources/'ConnectionsView.swift').exists()
+assert not re.search(r'\b(?:case\s+\.connections|connectionTree\(|useVisualMeter\()', '\n'.join(p.read_text() for p in sources.glob('*.swift')))
+assert 'case .connections,.universe' in (Path('Apps/NoiseiOS/Sources')/'MobileExperiences.swift').read_text()
+lyrics=model.split('func loadLyrics(')[1]
+assert 'Task.detached(priority:.utility)' in lyrics and 'PreparedLyrics' in lyrics
+render=(sources/'LyricRendering.swift').read_text().split('struct SyncedLyricsView:')[1].split('struct LyricSettingsPanel:')[0]
+assert '@ObservedObject' not in render and 'player.$position.removeDuplicates()' in render
+print('Expanded player: exclusive tree, minimal 15 Hz title waves, scoped lyrics, Mac-only graph removal.')
 assert '.overlayPreferenceValue(ActivityCloudAnchor.self)' in main
 settings=(sources/'SettingsView.swift').read_text()
 assert 'ActivityCloudButton(' in settings and '.overlayPreferenceValue(ActivityCloudAnchor.self)' in settings

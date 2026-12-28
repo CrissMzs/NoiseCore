@@ -9,7 +9,8 @@ final class PCMAudioMeter:@unchecked Sendable{
     private var enabled=false
     private var visual:(rms:Double,peak:Double)?
     func latestAmplitude()->Double {
-        lock.lock();defer{lock.unlock()}
+        guard lock.try() else{return 0}
+        defer{lock.unlock()}
         return visual?.rms ?? 0
     }
     private var sample:(rms:Double,peak:Double)?

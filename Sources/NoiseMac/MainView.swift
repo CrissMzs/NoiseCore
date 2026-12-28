@@ -7,7 +7,11 @@ struct MainView: View,Equatable {
     let model:AppModel
     nonisolated let identity:ObjectIdentifier
     @State private var layoutRevision=0
-    init(model:AppModel){self.model=model;identity=ObjectIdentifier(model)}
+    @State private var showingExpanded:Bool
+    init(model:AppModel){
+        self.model=model;identity=ObjectIdentifier(model)
+        _showingExpanded=State(initialValue:model.expandedPlayer)
+    }
     nonisolated static func ==(lhs:Self,rhs:Self)->Bool{lhs.identity==rhs.identity}
     @Environment(\.noiseVisualsActive) private var visualsActive
     @Environment(\.colorScheme) private var scheme
@@ -44,7 +48,12 @@ struct MainView: View,Equatable {
 
     var body: some View {
         let _=layoutRevision
-        ZStack {
+        Group {
+            // Mutually exclusive trees: a hidden library still lays out, subscribes
+            // to the model and retains its GPU surfaces. Never mount both players.
+            if showingExpanded {
+                FullPlayer(model:model,player:model.player)
+            } else {
             HStack(spacing: 0) {
                 sidebar
                 Rectangle().fill(colors.line).frame(width: 1)
@@ -58,9 +67,6 @@ struct MainView: View,Equatable {
                         ChatPageView(model: model, peer: peer, name: name).id(peer)
                             .padding(.horizontal, 30).padding(.bottom, 14)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if model.route == .connections {
-                        ConnectionsView(model:model,player:model.player)
-                            .frame(maxWidth:.infinity,maxHeight:.infinity)
                     } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) { page }
@@ -86,24 +92,25 @@ struct MainView: View,Equatable {
                     }
                     }.animation(reduceMotion ? nil:.easeInOut(duration:0.23),value:model.lyricsSidebar)
                 }.background(colors.background)
-            }.environment(\.noiseVisualsActive,visualsActive && !model.expandedPlayer)
-                .opacity(model.expandedPlayer ? 0:1).allowsHitTesting(!model.expandedPlayer)
-                .accessibilityHidden(model.expandedPlayer)
-            if model.expandedPlayer {
-                FullPlayer(model:model,player:model.player)
-                    .transition(.opacity).zIndex(1)
+            }
+            .overlay(alignment:.topTrailing){PreviewToast(preview:model.preview).padding(.top,88).padding(.trailing,18)}
+            .overlayPreferenceValue(ActivityCloudAnchor.self){anchor in
+                if !model.settings { ActivityAttentionOverlay(model:model,telegram:model.telegram,anchor:anchor) }
+            }
+            .overlay(alignment:.bottom){StatusBanner(model:model)}
             }
         }
-        .overlay(alignment:.topTrailing){PreviewToast(preview:model.preview).padding(.top,88).padding(.trailing,18)}
-        .overlayPreferenceValue(ActivityCloudAnchor.self){anchor in
-            if !model.settings { ActivityAttentionOverlay(model:model,telegram:model.telegram,anchor:anchor) }
+        .onReceive(model.$expandedPlayer.removeDuplicates()){expanded in
+            guard showingExpanded != expanded else{return}
+            // No animated transition across two full-window layout trees.
+            var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
+            withTransaction(transaction){showingExpanded=expanded}
         }
-        .animation(reduceMotion ? nil:.easeInOut(duration:0.20),value:model.expandedPlayer)
         .onReceive(model.player.$track.map{$0?.id}.removeDuplicates()){id in
             paletteTrack=id
         }
-        .task(id:[paletteTrack ?? "",model.paletteID,model.account?.id ?? "",String(model.isOffline),String(visualsActive)].joined(separator:"|")){
-            guard visualsActive else{return}
+        .task(id:[paletteTrack ?? "",model.paletteID,model.account?.id ?? "",String(model.isOffline),String(visualsActive),String(showingExpanded)].joined(separator:"|")){
+            guard visualsActive,!showingExpanded else{return}
             await model.updateCoverColors(model.player.track)
         }
         .foregroundStyle(colors.text)
@@ -134,9 +141,8 @@ struct MainView: View,Equatable {
                 if let id = deleteID { model.edit(LibraryOperation(.deletePlaylist, target: id)); model.navigate(.library, topLevel: true) }
             }
         } message: { Text("Se eliminará de tu biblioteca y, si iniciaste sesión, de los demás dispositivos sincronizados.") }
-        .overlay(alignment:.bottom) { StatusBanner(model:model) }
-        .onReceive(model.layoutChanges){_ in layoutRevision+=1}
-        .onReceive(model.navigationChanges){_ in layoutRevision+=1}
+        .onReceive(model.layoutChanges){_ in if !showingExpanded{layoutRevision+=1}}
+        .onReceive(model.navigationChanges){_ in if !showingExpanded{layoutRevision+=1}}
         .onChange(of: model.route) { _, value in if value == .search { searchFocused = true } }
         .onChange(of:model.globalCatalogIdentity){_,value in if directScope != value{directScope=nil};requestedGlobal=nil;globalSearch.clear()}
         .onChange(of:model.globalCatalogScope){_,value in if value==nil{globalSearch.clear()}}
@@ -329,7 +335,6 @@ struct MainView: View,Equatable {
         case .friends: FriendsPage(model: model)
         case .messages: MessagesPage(model:model)
         case .notifications: SocialNotificationPage(model:model,activity:model.friendActivity,share:model.share)
-        case .connections: EmptyView()
         case .dj: DJView(model:model,player:model.player)
         case .store: StoreView(model:model,preview:model.preview)
         case .storeCollection(let item):StoreView(model:model,preview:model.preview,initialSelection:item).id(item.kind.rawValue+item.id)

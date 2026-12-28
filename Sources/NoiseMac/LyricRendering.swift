@@ -45,12 +45,13 @@ struct TimedLyricText:View{
     var muted:Color
     var size:CGFloat=24
     var playing=false
+    var lightweight=false
     @Environment(\.noiseVisualsActive) private var visualsActive
     @State private var sampledAt=Date()
     var body:some View{
         let right=line.vocalRight==true
         if visualsActive,active,wordSync,let words=line.words,!words.isEmpty{
-            TimelineView(.animation(minimumInterval:1.0/30,paused:!playing || !visualsActive)){clock in
+            TimelineView(.animation(minimumInterval:lightweight ? 1.0/15:1.0/30,paused:!playing || !visualsActive)){clock in
                 let time=position+(playing ? min(0.25,max(0,clock.date.timeIntervalSince(sampledAt))):0)
                 LyricWordWrap(right:right){
                 ForEach(Array(words.enumerated()),id:\.offset){_,word in
@@ -76,45 +77,94 @@ struct TimedLyricText:View{
 }
 @MainActor
 struct SyncedLyricsView:View{
-    @ObservedObject var model:AppModel
-    @ObservedObject var player:NativePlayer
-    var colors:NoiseColors
+    let model:AppModel
+    let player:NativePlayer
+    let colors:NoiseColors
+    let lightweight:Bool
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("noiseDisableMotion") private var disableMotion=false
-    @State private var voiceTimeline=LyricVoiceTimeline([])
+    @State private var rows:[LyricLine]
+    @State private var voiceTimeline:LyricVoiceTimeline
+    @State private var activeID:Int?
+    @State private var voices:[LyricLine]
+    @State private var wordSync:Bool
+    init(model:AppModel,player:NativePlayer,colors:NoiseColors,lightweight:Bool=false){
+        self.model=model;self.player=player;self.colors=colors;self.lightweight=lightweight
+        let rows=model.lyricsDisplay,timeline=model.lyricsVoices
+        let current=LyricPresentation.active(rows,position:player.position).map{rows[$0]}
+        _rows=State(initialValue:rows);_voiceTimeline=State(initialValue:timeline)
+        _activeID=State(initialValue:current?.id)
+        _voices=State(initialValue:timeline.active(at:player.position,excluding:current))
+        _wordSync=State(initialValue:model.lyricPrefs.wordSync)
+    }
     var body:some View{
-        let rows=model.lyricsDisplay
-        let activeIndex=LyricPresentation.active(rows,position:player.position)
-        let primary=activeIndex.flatMap{rows.indices.contains($0) ? rows[$0]:nil}
-        let active=primary?.id
-        let voices=voiceTimeline.active(at:player.position,excluding:primary)
         ScrollViewReader{proxy in
             ScrollView{
                 LazyVStack(alignment:.leading,spacing:20){
                     ForEach(rows){line in
-                        VStack(alignment:.leading,spacing:8){
+                        if line.id==activeID{
+                            ActiveLyricRow(player:player,line:line,voices:voices,colors:colors,wordSync:wordSync,lightweight:lightweight).id(line.id)
+                        }else{
                             Button{player.seek(line.time)}label:{
-                                TimedLyricText(line:line,position:line.id==active ? player.position:0,active:line.id==active,wordSync:model.lyricPrefs.wordSync,foreground:colors.text,muted:colors.muted.opacity(line.id==active ? 0.65:0.5),size:line.role == .background ? 18:25,playing:line.id==active && player.playing && !player.loading)
-                            }.buttonStyle(.plain).help("Ir a "+durationLabel(line.time))
-                            if line.id==active{
-                                ForEach(voices){voice in
-                                    TimedLyricText(line:voice,position:player.position,active:true,wordSync:model.lyricPrefs.wordSync,foreground:colors.text.opacity(0.88),muted:colors.muted.opacity(0.6),size:voice.role == .background ? 15:20,playing:player.playing && !player.loading)
-                                        .padding(.horizontal,voice.role == .background ? 10:0)
-                                }
-                            }
-                        }.id(line.id)
+                                TimedLyricText(line:line,position:0,active:false,wordSync:false,foreground:colors.text,muted:colors.muted.opacity(0.5),size:line.role == .background ? 18:25)
+                            }.buttonStyle(.plain).help("Ir a "+durationLabel(line.time)).id(line.id)
+                        }
                     }
                 }.padding(.vertical,55).padding(.horizontal,5)
             }
-            .mask{VStack(spacing:0){
-                LinearGradient(colors:[.clear,.black],startPoint:.top,endPoint:.bottom).frame(height:28)
-                Rectangle().fill(.black)
-                LinearGradient(colors:[.black,.clear],startPoint:.top,endPoint:.bottom).frame(height:28)
-            }}
-            .onChange(of:active){_,new in if let new{withAnimation(systemReduceMotion || disableMotion ? nil:.easeInOut(duration:0.35)){proxy.scrollTo(new,anchor:.center)}}}
-            .onChange(of:model.lyricsDisplay){_,new in voiceTimeline=LyricVoiceTimeline(new);if let active{proxy.scrollTo(active,anchor:.center)}}
-            .onAppear{voiceTimeline=LyricVoiceTimeline(rows);if let active{proxy.scrollTo(active,anchor:.center)}}
+            .task(id:activeID){
+                // Defer scroll until the new lazy layout has its row IDs.
+                guard let activeID else{return}
+                await Task.yield()
+                guard !Task.isCancelled else{return}
+                withAnimation(lightweight || systemReduceMotion || disableMotion ? nil:.easeInOut(duration:0.35)){
+                    proxy.scrollTo(activeID,anchor:.center)
+                }
+            }
         }
+        // The list changes only when the lead or active secondary vocal
+        // changes, not at every playback-position notification.
+        .onReceive(player.$position.removeDuplicates()){position in update(position:position,rows:rows,timeline:voiceTimeline)}
+        .onReceive(model.$lyricsDisplay){new in
+            rows=new;voiceTimeline=model.lyricsVoices
+            update(position:player.position,rows:new,timeline:model.lyricsVoices)
+        }
+        .onReceive(model.$lyricPrefs.map{$0.wordSync}.removeDuplicates()){wordSync=$0}
+    }
+    private func update(position:Double,rows:[LyricLine],timeline:LyricVoiceTimeline){
+        let primary=LyricPresentation.active(rows,position:position).map{rows[$0]}
+        let next=timeline.active(at:position,excluding:primary)
+        if activeID != primary?.id{activeID=primary?.id}
+        if voices != next{voices=next}
+    }
+}
+@MainActor
+private struct ActiveLyricRow:View{
+    let player:NativePlayer
+    let line:LyricLine
+    let voices:[LyricLine]
+    let colors:NoiseColors
+    let wordSync:Bool
+    let lightweight:Bool
+    @State private var position:Double
+    @State private var playing:Bool
+    init(player:NativePlayer,line:LyricLine,voices:[LyricLine],colors:NoiseColors,wordSync:Bool,lightweight:Bool){
+        self.player=player;self.line=line;self.voices=voices;self.colors=colors;self.wordSync=wordSync;self.lightweight=lightweight
+        _position=State(initialValue:player.position)
+        _playing=State(initialValue:player.playing && !player.loading)
+    }
+    var body:some View{
+        VStack(alignment:.leading,spacing:8){
+            Button{player.seek(line.time)}label:{
+                TimedLyricText(line:line,position:position,active:true,wordSync:wordSync,foreground:colors.text,muted:colors.muted.opacity(0.65),size:line.role == .background ? 18:25,playing:playing,lightweight:lightweight)
+            }.buttonStyle(.plain).help("Ir a "+durationLabel(line.time))
+            ForEach(voices){voice in
+                TimedLyricText(line:voice,position:position,active:true,wordSync:wordSync,foreground:colors.text.opacity(0.88),muted:colors.muted.opacity(0.6),size:voice.role == .background ? 15:20,playing:playing,lightweight:lightweight)
+                    .padding(.horizontal,voice.role == .background ? 10:0)
+            }
+        }
+        .onReceive(player.$position.removeDuplicates()){position=$0}
+        .onReceive(player.$playing.combineLatest(player.$loading).map{$0.0 && !$0.1}.removeDuplicates()){playing=$0}
     }
 }
 @MainActor

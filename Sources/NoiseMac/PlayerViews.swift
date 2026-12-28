@@ -135,7 +135,6 @@ struct DesktopPlayerBar: View {
                     IconButton(symbol:muted ? "speaker.slash":"speaker.wave.2",label:"Volumen",color:colors.muted){volumePopover.toggle()}
                         .popover(isPresented:$volumePopover){DesktopVolumePanel(player:player,accent:colors.accent)}
                     Menu{
-                        Button{model.navigate(.connections)}label:{Label("Nøise Connections",systemImage:"globe.americas")}.disabled(song==nil)
                         if model.remoteDeviceLabel != nil{Button("Transferir a este Mac"){model.transferDeviceHere()}}
                         Button("Ajustes"){model.settings=true}
                     }label:{Image(systemName:"ellipsis.circle").font(.system(size:18)).frame(width:28,height:32)}
@@ -207,187 +206,225 @@ struct DesktopLyricsSidebar:View{
     }
 }
 
+/// The expanded player is a small independent presentation. Its title and
+/// controls subscribe only to the fields they display, not to library updates.
 @MainActor
 struct FullPlayer: View {
     let model:AppModel
     let player:NativePlayer
-    @State private var revision=0
     @Environment(\.noiseVisualsActive) private var visualsActive
     @Environment(\.colorScheme) private var scheme
-    @State private var backgroundArt:NSImage?
-    @State private var extracted:Color?
-    @State private var artTones:[UInt32]=[]
-    @AppStorage("noiseDisableMotion") private var disableMotion=false
-    @AppStorage("noiseDisableWaves") private var disableWaves=false
-    @AppStorage("dynamicPlayerColor") private var dynamic=false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var colors:NoiseColors{
-        var value=NoiseColors(model:model,scheme:scheme,forceDark:true)
-        if let p=model.appearance(dark:true){value.accent=Color(hex:p.accent)}
-        if !value.monochrome,dynamic,let extracted{value.accent=extracted}
-        return value
+    @State private var song:Track?
+    @State private var themeRevision=0
+    init(model:AppModel,player:NativePlayer){
+        self.model=model;self.player=player
+        _song=State(initialValue:player.track)
     }
+    private var colors:NoiseColors{NoiseColors(model:model,scheme:scheme,forceDark:true)}
     var body:some View{
-        let _=revision
+        let _=themeRevision
         GeometryReader{g in
             let left=max(150,min(430,g.size.width*0.43-40))
-            let cover=max(82,min(left,g.size.height-240))
-            ZStack(alignment:.bottom){
-                // One continuous ribbon canvas, behind both columns.
-                if visualMeterActive,player.track != nil{
-                    LyricRibbons(active:player.playing,color:colors.monochrome ? .white : colors.accent,amplitude:{player.visualAmplitude})
-                        .frame(width:g.size.width,height:max(120,g.size.height*0.36))
-                        .opacity(0.42).allowsHitTesting(false)
-                }
-                VStack(spacing:0){
-                    HStack{
-                        IconButton(symbol:"arrow.down.right.and.arrow.up.left",label:"Cerrar pantalla completa",color:.white,size:20){model.closeExpandedPlayer()}
-                            .keyboardShortcut(.cancelAction).accessibilityIdentifier("noise.closeExpandedPlayer")
-                        Spacer()
-                        ActivityCloudButton(model:model,color:.white)
-                    }.padding(.horizontal,18).padding(.top,9)
-                    HStack(alignment:.center,spacing:36){
-                        VStack(alignment:.leading,spacing:14){
-                            TransportCover(model:model,player:player,radius:18,motion:true)
-                                .frame(width:cover,height:cover).frame(maxWidth:.infinity)
-                                .shadow(color:.black.opacity(0.25),radius:22,y:12)
-                            if let song=player.track{
-                                HStack{
-                                    VStack(alignment:.leading,spacing:4){
-                                        Button{model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}label:{
-                                            Text(song.title).font(.system(size:22,weight:.bold)).lineLimit(1)
-                                        }.buttonStyle(.plain)
-                                        ArtistLinks(model:model,song:song,closeExpanded:true).font(.system(size:14,weight:.medium)).foregroundStyle(.white.opacity(0.70))
-                                    }
-                                    Spacer()
-                                    IconButton(symbol:model.isLiked(song) ? "heart.fill":"heart",label:"Favorito",color:model.isLiked(song) ? colors.accent:.white,size:21){model.toggleFavorite(song)}
-                                }
-                            }
-                            ExpandedTimeline(model:model,player:player,accent:colors.accent)
-                            HStack(spacing:24){
-                                IconButton(symbol:"backward.end.fill",label:"Anterior",color:.white,size:24){player.previous()}
-                                Button{player.toggle()}label:{
-                                    ZStack{Circle().fill(colors.accent).frame(width:54,height:54)
-                                        if player.loading{ProgressView().controlSize(.small)}
-                                        else{Image(systemName:player.playing ? "pause.fill":"play.fill").font(.title2.bold()).foregroundStyle(accentInk(colors.accent))}
-                                    }
-                                }.buttonStyle(.plain)
-                                IconButton(symbol:"forward.end.fill",label:"Siguiente",color:.white,size:24){player.next()}
-                            }.frame(maxWidth:.infinity)
-                            if let error=player.error{Text(error).font(.caption2).foregroundStyle(.red).lineLimit(2)}
-                        }.frame(width:left)
-                        if visualsActive{LyricsPanel(model:model,player:player,colors:colors,minimal:true)
-                            .frame(maxWidth:.infinity,maxHeight:.infinity)}
-                    }.padding(.horizontal,32).padding(.vertical,18).frame(maxWidth:.infinity,maxHeight:.infinity)
-                }
+            let cover=max(60,min(left,g.size.height-260))
+            VStack(spacing:0){
+                HStack{
+                    IconButton(symbol:"arrow.down.right.and.arrow.up.left",label:"Cerrar pantalla completa",color:.white,size:20){model.closeExpandedPlayer()}
+                        .keyboardShortcut(.cancelAction).accessibilityIdentifier("noise.closeExpandedPlayer")
+                    Spacer()
+                }.padding(.horizontal,18).padding(.top,9)
+                HStack(alignment:.center,spacing:36){
+                    VStack(alignment:.leading,spacing:12){
+                        // Keep the already-supported song-change/mix transition,
+                        // but never start a second video decoder in this view.
+                        TransportCover(model:model,player:player,radius:18)
+                            .frame(width:cover,height:cover).frame(maxWidth:.infinity)
+                        if let song{
+                            ExpandedSongHeading(model:model,player:player,song:song,colors:colors)
+                        }
+                        ExpandedTimeline(player:player,accent:colors.accent)
+                        ExpandedPlaybackControls(player:player,accent:colors.accent)
+                    }.frame(width:left)
+                    if visualsActive{
+                        LyricsPanel(model:model,player:player,colors:colors,minimal:true)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    }else{Color.clear}
+                }.padding(.horizontal,32).padding(.vertical,18).frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
             .foregroundStyle(.white).environment(\.colorScheme,.dark)
-            .background{
-                GeometryReader{g in
-                    ZStack{
-                        colors.background
-                        if player.momentsMode{
-                            TimelineView(.periodic(from:Date(),by:60)){context in
-                                let c=Calendar.current.dateComponents([.hour,.minute],from:context.date)
-                                let minute=(c.hour ?? 0)*60+(c.minute ?? 0)
-                                MomentBackdrop(minute:minute,date:context.date)
-                                if !disableWaves && !disableMotion && !reduceMotion {
-                                    MomentAudioGlow(player:player,sky:MomentAtmosphere(minute:minute,date:context.date))
-                                }
-                            }
-                        }else if !colors.monochrome,let backgroundArt{
-                            Image(nsImage:backgroundArt).resizable().scaledToFill()
-                                .frame(width:g.size.width,height:g.size.height).clipped()
-                                .blur(radius:90).scaleEffect(1.36).opacity(colors.oled ? 0.40:0.82)
-                        }
-                        if !player.momentsMode,!colors.monochrome{
-                            LinearGradient(colors:[colors.accent.opacity(0.14),.black.opacity(0.72)],startPoint:.topLeading,endPoint:.bottomTrailing)
-                            if player.flowMode || player.djMode {
-                                RadialGradient(colors:[artTones.first.map{Color(hex:$0).opacity(0.26)} ?? colors.accent.opacity(0.20),.clear],center:.leading,startRadius:0,endRadius:g.size.width*0.57)
-                                RadialGradient(colors:[artTones.dropFirst().first.map{Color(hex:$0).opacity(0.21)} ?? colors.accent.opacity(0.12),.clear],center:.trailing,startRadius:0,endRadius:g.size.width*0.47)
-                            }
-                        }
-                    }.clipped()
-                }.allowsHitTesting(false)
+            .background(colors.background)
+            .onReceive(player.$track.removeDuplicates()){song=$0}
+            .onReceive(model.artworkChanges){_ in themeRevision+=1}
+            .task(id:[song?.id ?? "",model.account?.id ?? "",String(model.isOffline),String(visualsActive)].joined(separator:"|")){
+                guard visualsActive,!Task.isCancelled else{return}
+                // Let the first layout finish before requesting optional content.
+                await Task.yield()
+                guard !Task.isCancelled else{return}
+                if model.lyricsTrackID != song?.id || (model.lyrics == nil && !model.lyricsLoading){model.loadLyrics(for:song)}
             }
-            .task(id:[player.track?.id ?? "",model.account?.id ?? "",String(model.isOffline),String(dynamic),String(visualsActive)].joined(separator:"|")){
-                guard visualsActive else{backgroundArt=nil;artTones=[];extracted=nil;return}
-                if model.lyricsTrackID != player.track?.id || (model.lyrics == nil && !model.lyricsLoading){model.loadLyrics(for:player.track)}
-                if let song=player.track{
-                    let art=await model.artwork(song,maxPixel:512)
-                    guard !Task.isCancelled else{return}
-                    withAnimation(reduceMotion || disableMotion ? nil:.easeInOut(duration:0.35)){backgroundArt=art;extracted=nil;artTones=[]}
-                    if let cg=art?.cgImage(forProposedRect:nil,context:nil,hints:nil){
-                        let tones=await CoverColors.dominant(cg)
-                        guard !Task.isCancelled else{return}
-                        withAnimation(reduceMotion || disableMotion ? nil:.easeOut(duration:0.25)){artTones=tones}
-                        if dynamic {
-                            let color=await ArtworkAccent.extract(cg)
-                            if !Task.isCancelled{withAnimation(reduceMotion || disableMotion ? nil:.easeOut(duration:0.25)){extracted=color}}
-                        }
-                    }
-                }else{backgroundArt=nil;artTones=[]}
-            }
-            .onReceive(player.$track.removeDuplicates()){_ in revision+=1}
-            .onReceive(player.$playing.removeDuplicates()){_ in revision+=1}
-            .onReceive(player.$loading.removeDuplicates()){_ in revision+=1}
-            .onReceive(player.$error.removeDuplicates()){_ in revision+=1}
-            .onReceive(player.$flowMode.combineLatest(player.$djMode,player.$momentsMode)){_ in revision+=1}
-            .onReceive(model.layoutChanges){_ in revision+=1}
-            .onAppear {player.useVisualMeter(visualMeterActive,owner:"expanded")}
-            .onDisappear {player.useVisualMeter(false,owner:"expanded")}
-            .onChange(of:visualMeterActive){_,value in player.useVisualMeter(value,owner:"expanded")}
     }
-    private var visualMeterActive:Bool{visualsActive && !disableWaves && !disableMotion && !reduceMotion && player.track != nil}
+}
+
+@MainActor
+private struct ExpandedSongHeading:View{
+    let model:AppModel
+    let player:NativePlayer
+    let song:Track
+    let colors:NoiseColors
+    @Environment(\.noiseVisualsActive) private var visualsActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("noiseDisableWaves") private var disableWaves=false
+    @AppStorage("noiseDisableMotion") private var disableMotion=false
+    @State private var playing=false
+    @State private var liked=false
+    var body:some View{
+        HStack(spacing:12){
+            VStack(alignment:.leading,spacing:3){
+                Button{model.closeExpandedPlayer();model.navigate(.album(song.albumKey))}label:{
+                    Text(song.title).font(.system(size:22,weight:.bold)).lineLimit(1)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .background(alignment:.center){
+                            if visualsActive,playing,!disableWaves,!disableMotion,!reduceMotion{
+                                ExpandedTitleRibbons(color:colors.accent,amplitude:{player.visualAmplitude})
+                                    .frame(height:34).clipped().allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
+                }.buttonStyle(.plain)
+                ArtistLinks(model:model,song:song,closeExpanded:true)
+                    .font(.system(size:14,weight:.medium)).foregroundStyle(.white.opacity(0.70))
+            }
+            IconButton(symbol:liked ? "heart.fill":"heart",label:"Favorito",color:liked ? colors.accent:.white,size:21){model.toggleFavorite(song)}
+        }
+        .onAppear{playing=player.playing;liked=model.isLiked(song)}
+        .onChange(of:song.id){_,_ in liked=model.isLiked(song)}
+        .onReceive(player.$playing.removeDuplicates()){playing=$0}
+        .onReceive(model.$libraryRevision.receive(on:RunLoop.main).map{_ in model.isLiked(song)}.removeDuplicates()){liked=$0}
+    }
+}
+
+/// A small, stateless, two-ribbon canvas at 15 Hz. No feedback through @State,
+/// no offscreen window-size surface and no installation of audio taps.
+@MainActor
+private struct ExpandedTitleRibbons:View{
+    let color:Color
+    let amplitude:()->Double
+    var body:some View{
+        TimelineView(.animation(minimumInterval:1.0/15)){clock in
+            let phase=clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:120)*2
+            let raw=amplitude()
+            let energy=raw.isFinite ? min(1,max(0,raw*5)):0
+            Canvas{context,size in
+                for layer in 0..<2{
+                    var path=Path()
+                    for step in 0...28{
+                        let t=Double(step)/28
+                        let height=size.height*CGFloat(0.50+sin(t*Double.pi*3+phase+Double(layer)*1.5)*(0.13+energy*0.13))
+                        let point=CGPoint(x:size.width*CGFloat(t),y:height)
+                        if step==0{path.move(to:point)}else{path.addLine(to:point)}
+                    }
+                    context.stroke(path,with:.color(color.opacity(layer==0 ? 0.22:0.10)),lineWidth:layer==0 ? 2:4)
+                }
+            }
+        }
+    }
 }
 @MainActor
 private struct ExpandedTimeline:View{
-    let model:AppModel
     @ObservedObject var player:NativePlayer
     let accent:Color
+    @State private var scrubbed=0.0
+    @State private var dragging=false
+    @State private var dragTrack:String?
     var body:some View{
         HStack(spacing:8){
-            Text(durationLabel(player.timelinePosition))
-            PlayerTimeline(model:model,player:player,accent:accent,compact:true)
+            Text(durationLabel(dragging ? scrubbed:player.timelinePosition))
+            Slider(value:Binding(get:{dragging ? min(scrubbed,max(0.001,player.timelineDuration)):player.timelinePosition},set:{value in
+                scrubbed=value
+                if !dragging{player.seekTimeline(value)}
+            }),in:0...max(0.001,player.timelineDuration),onEditingChanged:{editing in
+                if editing{dragTrack=player.track?.id;scrubbed=player.timelinePosition;dragging=true}
+                else{if dragging,dragTrack==player.track?.id{player.seekTimeline(scrubbed)};dragging=false;dragTrack=nil}
+            }).tint(accent).disabled(player.track==nil || player.timelineDuration<=0)
             Text(durationLabel(player.timelineDuration))
         }.font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.70))
+            .onChange(of:player.track?.id){_,_ in dragging=false;dragTrack=nil}
+    }
+}
+@MainActor
+private struct ExpandedPlaybackControls:View{
+    let player:NativePlayer
+    let accent:Color
+    @State private var playing=false
+    @State private var loading=false
+    @State private var error:String?
+    var body:some View{
+        VStack(spacing:6){
+            HStack(spacing:24){
+                IconButton(symbol:"backward.end.fill",label:"Anterior",color:.white,size:24){player.previous()}
+                Button{player.toggle()}label:{
+                    ZStack{Circle().fill(accent).frame(width:54,height:54)
+                        if loading{ProgressView().controlSize(.small)}
+                        else{Image(systemName:playing ? "pause.fill":"play.fill").font(.title2.bold()).foregroundStyle(accentInk(accent))}
+                    }
+                }.buttonStyle(.plain).help(playing ? "Pausar":"Reproducir")
+                IconButton(symbol:"forward.end.fill",label:"Siguiente",color:.white,size:24){player.next()}
+            }.frame(maxWidth:.infinity)
+            if let error{Text(error).font(.caption2).foregroundStyle(.red).lineLimit(2)}
+        }
+        .onReceive(player.$playing.removeDuplicates()){playing=$0}
+        .onReceive(player.$loading.removeDuplicates()){loading=$0}
+        .onReceive(player.$error.removeDuplicates()){error=$0}
     }
 }
 @MainActor
 struct LyricsPanel: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject var player: NativePlayer
+    let model: AppModel
+    let player: NativePlayer
     var colors: NoiseColors
     var minimal=false
     @State private var confirmDownload=false
     @State private var sharing=false
+    @State private var document:LyricsDocument?
+    @State private var loading:Bool
+    @State private var downloaded:Bool
+    init(model:AppModel,player:NativePlayer,colors:NoiseColors,minimal:Bool=false){
+        self.model=model;self.player=player;self.colors=colors;self.minimal=minimal
+        _document=State(initialValue:model.lyricsTrackID==player.track?.id ? model.lyrics:nil)
+        _loading=State(initialValue:model.lyricsLoading || model.lyricsTrackID != player.track?.id)
+        _downloaded=State(initialValue:model.lyricsDownloaded)
+    }
     var body:some View{
         VStack(alignment:.leading,spacing:8){
-            if let doc=model.lyrics{
+            if let doc=document{
                 if !minimal{HStack{
                     if let source=doc.source{Text(source.label).font(.caption2).foregroundStyle(colors.muted)}
                     Spacer()
                     IconButton(symbol:"square.and.arrow.up",label:"Compartir fragmento",color:colors.muted){sharing=true}.disabled(!doc.hasText)
-                    IconButton(symbol:model.lyricsDownloaded ? "checkmark.circle.fill":"arrow.down.circle",label:model.lyricsDownloaded ? "Eliminar letra descargada":"Descargar letra",color:model.lyricsDownloaded ? colors.accent:colors.muted){
+                    IconButton(symbol:downloaded ? "checkmark.circle.fill":"arrow.down.circle",label:downloaded ? "Eliminar letra descargada":"Descargar letra",color:downloaded ? colors.accent:colors.muted){
                         confirmDownload=true
-                    }.disabled(!model.lyricsDownloaded && !doc.hasText)
+                    }.disabled(!downloaded && !doc.hasText)
                 }}
                 if doc.instrumental{EmptyMessage(icon:"music.note",title:"Instrumental",detail:"")}
-                else if !doc.lines.isEmpty{SyncedLyricsView(model:model,player:player,colors:colors)}
+                else if !doc.lines.isEmpty{SyncedLyricsView(model:model,player:player,colors:colors,lightweight:minimal)}
                 else{ScrollView{Text(doc.plain).font(.title3).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)}}
-            }else if model.lyricsLoading{
+            }else if loading{
                 ProgressView("Buscando letra…").frame(maxWidth:.infinity,maxHeight:.infinity)
             }else{EmptyMessage(icon:"quote.bubble",title:"Sin letra disponible",detail:"")}
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
             .sheet(isPresented:$sharing){
                 if let song=player.track,let doc=model.lyrics{LyricExcerpt(track:song,document:doc)}
             }
-            .onChange(of:player.track?.id){_,_ in sharing=false;confirmDownload=false}
-            .confirmationDialog(model.lyricsDownloaded ? "¿Eliminar letra descargada?":"¿Descargar letra?",isPresented:$confirmDownload,titleVisibility:.visible){
-                Button(model.lyricsDownloaded ? "Eliminar":"Descargar",role:model.lyricsDownloaded ? .destructive:nil){model.toggleDownloadedLyrics()}
+            .onReceive(model.$lyrics.removeDuplicates()){document=$0}
+            .onReceive(model.$lyricsLoading.removeDuplicates()){loading=$0}
+            .onReceive(model.$lyricsDownloaded.removeDuplicates()){downloaded=$0}
+            .onReceive(player.$track.map{$0?.id}.removeDuplicates()){id in
+                sharing=false;confirmDownload=false
+                if model.lyricsTrackID != id{document=nil;loading=id != nil}
+            }
+            .confirmationDialog(downloaded ? "¿Eliminar letra descargada?":"¿Descargar letra?",isPresented:$confirmDownload,titleVisibility:.visible){
+                Button(downloaded ? "Eliminar":"Descargar",role:downloaded ? .destructive:nil){model.toggleDownloadedLyrics()}
                 Button("Cancelar",role:.cancel){}
-            }message:{Text(model.lyricsDownloaded ? "Se eliminará la copia guardada en este dispositivo.":"Podrás consultar esta letra sin conexión.")}
+            }message:{Text(downloaded ? "Se eliminará la copia guardada en este dispositivo.":"Podrás consultar esta letra sin conexión.")}
     }
 }
 @MainActor

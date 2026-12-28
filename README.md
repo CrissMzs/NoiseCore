@@ -1,4 +1,4 @@
-# NøiseCore · 0.83.0
+# NøiseCore · 0.83.1
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,13 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.83.1 · Reproductor expandido ligero (solo macOS)
+
+- La biblioteca y el reproductor expandido se montan de forma excluyente, sin transición de ventana completa; el audio y la ruta de navegación se conservan.
+- Portada estática con transición entre canciones, título, favorito, controles mínimos, progreso y letras sincronizadas; sin módulos Data, Connections, Universe, Moments, fondos de gran tamaño ni vídeo en esta vista. Las ondas se recortan al título a un máximo de 15 Hz, sin instalar un medidor de audio.
+- Lectura y preparación de letras fuera del hilo principal; solo las voces activas actualizan su progreso, con sincronización de palabras conservada.
+- Connections y Universe retirados del cliente Mac, conservados en iOS. Nøise Data permanece disponible fuera del reproductor. Pendiente comprobar la apertura y consumo real en hardware Mac.
 
 ## 0.83.0 · Perfil, actividad y colecciones (macOS)
 - Perfil propio con racha global, identidad, acciones rápidas, artistas recientes y playlists públicas; perfiles de amigos con actividad autorizada de Nøise Social.
