@@ -11,8 +11,8 @@
   <key>CFBundleDisplayName</key><string>Nøise</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleShortVersionString</key><string>0.83.7</string>
-  <key>CFBundleVersion</key><string>104</string>
+  <key>CFBundleShortVersionString</key><string>0.83.8</string>
+  <key>CFBundleVersion</key><string>105</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>

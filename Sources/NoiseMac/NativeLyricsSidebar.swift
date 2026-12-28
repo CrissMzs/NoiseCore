@@ -30,13 +30,14 @@ private struct NativeLyricsRail:NSViewRepresentable{
     let colors:NoiseColors
     let onShare:(SidebarLyricExcerpt)->Void
     @Environment(\.noiseVisualsActive) private var visualsActive
+    @Environment(\.noiseWindowContentActive) private var contentActive
     func makeNSView(context:Context)->NativeLyricsSidebarView{
         let view=NativeLyricsSidebarView(model:model,player:player)
-        view.onShare=onShare;view.apply(colors:colors);view.setVisible(visualsActive)
+        view.onShare=onShare;view.apply(colors:colors);view.setAnimationsActive(visualsActive);view.setVisible(contentActive)
         return view
     }
     func updateNSView(_ view:NativeLyricsSidebarView,context:Context){
-        view.onShare=onShare;view.apply(colors:colors);view.setVisible(visualsActive)
+        view.onShare=onShare;view.apply(colors:colors);view.setAnimationsActive(visualsActive);view.setVisible(contentActive)
     }
     static func dismantleNSView(_ view:NativeLyricsSidebarView,coordinator:()){view.stop()}
 }
@@ -62,7 +63,7 @@ final class NativeLyricsSidebarView:NSView{
     private var downloaded=false
     private var saving=false
     private var deadline:TimeInterval?
-    private var visible=true,stopped=false
+    private var visible=true,stopped=false,animationsActive=true
     private var lastControlClock:TimeInterval=0,lastSampleClock:TimeInterval=0
     private var lastPosition:Double = -1
     private var ink=NSColor.labelColor,muted=NSColor.secondaryLabelColor
@@ -70,6 +71,7 @@ final class NativeLyricsSidebarView:NSView{
     var onShare:((SidebarLyricExcerpt)->Void)?
     /// Exposed internally to exercise the actual native lifecycle in XCTest.
     var hasLyricPage:Bool{canvas.hasPage}
+    var displayedTrackTitle:String{title.stringValue}
     var running:Bool{timer != nil}
     override var isFlipped:Bool{true}
 
@@ -131,18 +133,31 @@ final class NativeLyricsSidebarView:NSView{
         if window==nil{pause()}else{start()}
     }
     func setVisible(_ active:Bool){
-        guard active != visible,!stopped else{return}
-        visible=active;if active{start()}else{pause()}
+        guard !stopped else{return}
+        let changed=visible != active
+        visible=active
+        if active{start()}else if changed{pause()}
+    }
+    func setAnimationsActive(_ active:Bool){
+        guard active != animationsActive,!stopped else{return}
+        animationsActive=active
+        // Change the sampling rate without discarding the current page or
+        // cancelling a lyric request on a transient occlusion notification.
+        timer?.invalidate();timer=nil
+        start()
     }
     private func start(){
         guard !stopped,visible,window != nil,timer==nil else{return}
-        canvas.reduceMotion=UserDefaults.standard.bool(forKey:"noiseDisableMotion") || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        canvas.reduceMotion = !animationsActive || UserDefaults.standard.bool(forKey:"noiseDisableMotion") || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         // Wait until the next native run-loop tick so the page can first lay
         // out at its new width, independently of disk/network work.
-        let clock=Timer(timeInterval:1.0/24,repeats:true){[weak self] _ in
+        let clock=Timer(timeInterval:animationsActive ? 1.0/24:0.25,repeats:true){[weak self] _ in
             MainActor.assumeIsolated{self?.tick()}
         }
-        timer=clock;RunLoop.main.add(clock,forMode:.default)
+        timer=clock;RunLoop.main.add(clock,forMode:.common)
+        // Plain window attachment can race with make/updateNSView. Always
+        // sample the real track on the next run-loop pass after restoration.
+        DispatchQueue.main.async{[weak self] in self?.tick()}
     }
     private func cancelLookup(){
         task?.cancel();task=nil;model?.endSidebarLyrics(token,clear:true);token=UUID();deadline=nil
@@ -150,7 +165,8 @@ final class NativeLyricsSidebarView:NSView{
     private func pause(){
         timer?.invalidate();timer=nil;cancelLookup();key=nil;request=nil;page=nil;saving=false
         lastControlClock=0;lastSampleClock=0;lastPosition = -1
-        canvas.reset(message:"Reproduce una canción")
+        title.stringValue="";artist.stringValue="";status.stringValue="";downloaded=false;retry.isHidden=true;updateButtons()
+        canvas.reset(message:player.track == nil ? "Reproduce una canción":"Buscando letra…")
     }
     func stop(){
         guard !stopped else{return};stopped=true;pause();canvas.seek=nil;onShare=nil
@@ -214,7 +230,7 @@ final class NativeLyricsSidebarView:NSView{
         configure(download,downloaded ? "checkmark.circle.fill":"arrow.down.circle",downloaded ? "Eliminar letra descargada":"Descargar letra",#selector(downloadPressed))
         download.isEnabled = !saving && (downloaded || page?.hasText==true)
     }
-    @objc private func closePressed(){stop();model?.setLyricsSidebar(false)}
+    @objc private func closePressed(){setVisible(false);model?.setLyricsSidebar(false)}
     @objc private func retryPressed(){key=nil;lastControlClock=0}
     @objc private func sharePressed(){if let request,let page,page.hasText{onShare?(SidebarLyricExcerpt(track:request.track,document:page.document))}}
     @objc private func downloadPressed(){

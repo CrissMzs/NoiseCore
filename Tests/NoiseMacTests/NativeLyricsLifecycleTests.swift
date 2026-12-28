@@ -41,6 +41,39 @@ final class NativeLyricsLifecycleTests:XCTestCase{
             XCTAssertEqual(player.track?.id,track.id);XCTAssertEqual(player.position,33)
         }
     }
+    @MainActor
+    func testSidebarResumesWithNewTrackWhileOccluded()async throws{
+        _=NSApplication.shared
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        let model=AppModel(rootOverride:root),player=model.player
+        let window=NSWindow(contentRect:NSRect(x:0,y:0,width:294,height:650),styleMask:[.titled],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false
+        defer{window.orderOut(nil);window.close();player.stop();model.finishPendingStateWrites();try? FileManager.default.removeItem(at:root)}
+        var prefs=OfflinePreferences();prefs.offlineOnly=true;model.setOfflinePreferences(prefs)
+        let a=Track(id:UUID().uuidString,title:"Fixture A",artist:"Fixture",duration:240)
+        let b=Track(id:UUID().uuidString,title:"Fixture B",artist:"Fixture",duration:240)
+        for track in [a,b]{
+            try model.store.write(LyricsDocument(lines:[LyricLine(id:0,time:0,text:track.title)]),name:"lyric-download-"+OfflineStore.digest(track.id))
+        }
+        func restore(_ track:Track){
+            player.restore(PlaybackSnapshot(trackIDs:[track.id],index:0,position:17,shuffle:false,repeatMode:"off",volume:0.5),tracks:[track.id:track])
+        }
+        restore(a);model.setLyricsSidebar(true)
+        let rail=NativeLyricsSidebarView(model:model,player:player)
+        window.contentView=rail;rail.frame=NSRect(x:0,y:0,width:294,height:650)
+        for _ in 0..<80 where !rail.hasLyricPage{try await Task.sleep(for:.milliseconds(25))}
+        XCTAssertEqual(rail.displayedTrackTitle,a.title);XCTAssertTrue(rail.hasLyricPage)
+        rail.setVisible(false);XCTAssertFalse(rail.running)
+        restore(b)
+        // Simulates a reopened window before AppKit reports visual occlusion
+        // as visible. Content must recover independently of animations.
+        rail.setAnimationsActive(false);rail.setVisible(true)
+        for _ in 0..<100 where !rail.hasLyricPage{try await Task.sleep(for:.milliseconds(25))}
+        XCTAssertEqual(rail.displayedTrackTitle,b.title);XCTAssertTrue(rail.hasLyricPage)
+        XCTAssertFalse(model.scrubLyricRows(trackID:b.id).isEmpty)
+        XCTAssertTrue(model.scrubLyricRows(trackID:a.id).isEmpty)
+        rail.stop()
+    }
     /// Mount the real SwiftUI desktop host, not only the native canvas. The
     /// UI must be able to reflow, change routes and return without recreating
     /// the playback queue or opening the expanded player.

@@ -1,4 +1,4 @@
-# NøiseCore · 0.83.7
+# NøiseCore · 0.83.8
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,12 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.83.8 · Estadísticas, actividad y recuperación de portadas (macOS)
+- Una instantánea de estadísticas/racha/mapa calculada fuera de UI, con una sola tarea y actualizaciones pendientes agrupadas. Los cambios de periodo no reinician el cálculo ni dependen de la visibilidad/oclusiones.
+- Nube con símbolo de fase, progreso real, espera, procesamiento, envío y error; detalle de importación con etapa, intento y hora de reintento. No cambia la autorización ni automatiza solicitudes externas.
+- Carga estática de portadas independiente de la oclusión decorativa; reactivación al mostrar, tamaño inicial seguro y rechazo de trabajos de imagen cancelados. El panel de letra también reanuda la pista actual al recuperar la ventana, sin esperar a la animación.
+- Pruebas de coalescencia/cambio de cuenta y reanudación de imágenes. Pendiente validar compilación y reproducción de los fallos en macOS físico.
 
 ## 0.83.7 · Estabilidad de letras y navegación (macOS)
 - Panel lateral nativo de CoreText con búsqueda independiente, límite de espera, cancelación al cerrar/ocultar, sincronización y voces de fondo; no anima la jerarquía de navegación ni observa todo el reproductor.

@@ -72,6 +72,7 @@ private struct MacWindowHost:View{
             .sheet(item:$presentation.mix){context in MixEditorView(model:model,context:context)}
             .onReceive(model.artworkChanges){_ in themeRevision+=1}
             .environment(\.noiseVisualsActive,presentation.visualsActive)
+            .environment(\.noiseWindowContentActive,!presentation.windowParked)
     }
 }
 

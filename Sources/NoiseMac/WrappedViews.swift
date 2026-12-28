@@ -5,31 +5,15 @@ import NoiseCore
 @MainActor
 struct WrappedEntry:View{
     let model:AppModel
-    @Environment(\.noiseVisualsActive) private var visualsActive
+    let summary:WrappedSummary
+    let weeks:[[WrappedSummary.Day?]]
     @State private var shown:WrappedSummary?
-    @State private var current:WrappedSummary?
-    @State private var weeks:[[WrappedSummary.Day?]]=[]
-    @State private var revision=0
-    @State private var loadedAccount:String?
-    private var accountKey:String{model.account?.id ?? "local"}
     var body:some View{
         VStack(alignment:.leading,spacing:11){
-            if loadedAccount==accountKey,let current{
-                header(current)
-                SectionTitle(title:"Mapa de actividad")
-                HeatmapGrid(weeks:weeks,accent:model.color)
-            }else{ProgressView("Calculando racha…")}
+            header(summary)
+            SectionTitle(title:"Mapa de actividad")
+            HeatmapGrid(weeks:weeks,accent:model.color)
         }.padding(15).background(.secondary.opacity(0.06),in:RoundedRectangle(cornerRadius:14))
-            .onReceive(model.$listening.dropFirst().throttle(for:.seconds(3),scheduler:RunLoop.main,latest:true)){_ in revision+=1}
-            .onReceive(model.$account.map{$0?.id}.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
-            .task(id:accountKey+"|"+String(revision)+"|"+String(visualsActive)){
-                guard visualsActive else{return}
-                let rows=model.listening.rows,account=accountKey
-                let job=Task.detached(priority:.utility){(WrappedSummary(rows:rows),WrappedSummary.heatmapCalendar(rows:rows))}
-                let result=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
-                guard !Task.isCancelled,account==accountKey else{return}
-                current=result.0;weeks=result.1;loadedAccount=account
-            }
             .sheet(item:$shown){summary in
                 WrappedStoryView(model:model,summary:summary,close:{shown=nil},capsule:{shown=nil;model.openCapsule(summary)})
             }

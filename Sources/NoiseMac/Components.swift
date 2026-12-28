@@ -69,7 +69,7 @@ struct PlayingNoiseMark: View {
 struct ArtistPortrait:View{
     let model:AppModel
     @State private var appearanceRevision=0
-    @Environment(\.noiseVisualsActive) private var visualsActive
+    @Environment(\.noiseWindowContentActive) private var artworkActive
     let name:String
     var fallback:Track?
     var radius:CGFloat=10
@@ -83,9 +83,10 @@ struct ArtistPortrait:View{
             }else{SongArt(model:model,track:fallback,radius:radius)}
         }.clipShape(RoundedRectangle(cornerRadius:radius))
         .aspectRatio(1,contentMode:.fit)
-        .task(id:(model.account?.id ?? "local")+"|"+name+"|"+String(profile)+"|"+model.artistPhotoRevision.uuidString+"|"+String(visualsActive)){
+        .task(id:(model.account?.id ?? "local")+"|"+name+"|"+String(profile)+"|"+model.artistPhotoRevision.uuidString+"|"+String(artworkActive)){
+            guard !Task.isCancelled else{return}
             image=nil
-            guard visualsActive else{return}
+            guard artworkActive else{return}
             let cached=await model.cachedArtistPhoto(name)
             if !Task.isCancelled{image=cached}
             guard !Task.isCancelled else{return}
@@ -104,9 +105,9 @@ struct SongArt: View {
     var personalCover:String?=nil
     @State private var image: NSImage?
     @State private var loadedKey: String?
-    @State private var pixelSize=0
+    @State private var pixelSize=128
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.noiseVisualsActive) private var visualsActive
+    @Environment(\.noiseWindowContentActive) private var artworkActive
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("noiseDisableMotion") private var disableMotion=false
     private var reduceMotion:Bool{systemReduceMotion || disableMotion}
@@ -117,7 +118,7 @@ struct SongArt: View {
         let cover=personalCover ?? ""
         return [account,trackID,key,cover].joined(separator:"|")
     }
-    private var taskKey:String{artworkKey+"|"+String(model.isOffline)+"|"+String(pixelSize)+"|"+String(visualsActive)}
+    private var taskKey:String{artworkKey+"|"+String(model.isOffline)+"|"+String(pixelSize)+"|"+String(artworkActive)}
     private func measure(_ size:CGSize){
         let pixels=max(size.width,size.height)*displayScale
         guard pixels.isFinite,pixels>0 else{return}
@@ -125,13 +126,14 @@ struct SongArt: View {
         if pixelSize != tier{pixelSize=tier}
     }
     private func loadImage()async{
-        guard visualsActive,pixelSize>0 else{image=nil;loadedKey=nil;return}
+        guard !Task.isCancelled else{return}
+        guard artworkActive else{image=nil;loadedKey=nil;return}
         let key=artworkKey+"|"+String(pixelSize),size=pixelSize
         if loadedKey != key { image=nil;loadedKey=nil }
         var result:NSImage?
         if let personalCover{result=await model.personalArtwork(personalCover,maxPixel:size)}
         if result == nil,let track{result=await model.artwork(track,maxPixel:size)}
-        guard !Task.isCancelled,visualsActive,artworkKey+"|"+String(pixelSize)==key else{return}
+        guard !Task.isCancelled,artworkActive,artworkKey+"|"+String(pixelSize)==key else{return}
         if let result{
             withAnimation(reduceMotion ? nil:.easeOut(duration:0.20)){image=result;loadedKey=key}
         }

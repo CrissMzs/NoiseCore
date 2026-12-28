@@ -2,17 +2,78 @@ import SwiftUI
 import Combine
 import NoiseCore
 
+// A single worker owns each calculation, even while the journal receives
+// fresh playback ticks. New input replaces only the pending snapshot, not
+// the calculation already in flight.
+@MainActor
+final class ListeningStatsPresentation:ObservableObject {
+    struct Snapshot:Sendable {
+        let account:String
+        let summaries:[ListeningSummary.Period:ListeningSummary]
+        let wrapped:WrappedSummary
+        let weeks:[[WrappedSummary.Day?]]
+
+        nonisolated init(account:String,rows:[ListeningStat],now:Date=Date()){
+            self.account=account
+            var summaries:[ListeningSummary.Period:ListeningSummary]=[:]
+            for period in ListeningSummary.Period.allCases{
+                summaries[period]=ListeningSummary(rows:rows,period:period,now:now)
+            }
+            self.summaries=summaries
+            wrapped=WrappedSummary(rows:rows,now:now)
+            weeks=WrappedSummary.heatmapCalendar(rows:rows,now:now)
+        }
+    }
+    @Published private(set) var snapshot:Snapshot?
+    private var account:String?
+    private var pending:(account:String,rows:[ListeningStat])?
+    private var worker:Task<Void,Never>?
+    private var generation=0
+
+    func request(account:String,rows:[ListeningStat]){
+        if self.account != account{
+            self.account=account
+            generation &+= 1
+            snapshot=nil
+        }
+        pending=(account,rows)
+        start()
+    }
+    func stop(){
+        account=nil;pending=nil;generation &+= 1
+        snapshot=nil
+        // Let an existing calculation finish; never create a second worker
+        // just because SwiftUI temporarily remounts this view.
+    }
+    private func start(){
+        guard worker==nil,let input=pending else{return}
+        pending=nil
+        let token=generation
+        worker=Task.detached(priority:.utility){[weak self] in
+            let result=Snapshot(account:input.account,rows:input.rows)
+            await self?.complete(result,generation:token)
+        }
+    }
+    private func complete(_ result:Snapshot,generation token:Int){
+        worker=nil
+        if generation==token,account==result.account{snapshot=result}
+        start()
+    }
+}
+
 @MainActor
 struct ListeningStatsView:View {
     let model:AppModel
-    @Environment(\.noiseVisualsActive) private var visualsActive
-    @State private var inputRevision=0
+    @StateObject private var presentation=ListeningStatsPresentation()
+    @State private var visible=false
     @State private var displayRevision=0
-    @State private var data:ListeningSummary?
-    @State private var loadedKey:String?
     @State private var period:ListeningSummary.Period = .week
     @State private var tab="Actividad"
-    private var contextKey:String{(model.account?.id ?? "local")+"|"+period.rawValue+"|"+String(visualsActive)}
+    private var accountKey:String{model.account?.id ?? "local"}
+    private func requestCurrent(){
+        guard visible else{return}
+        presentation.request(account:accountKey,rows:model.listening.rows)
+    }
     var body:some View {
         let _=displayRevision
         VStack(alignment:.leading,spacing:20){
@@ -22,9 +83,9 @@ struct ListeningStatsView:View {
             }
             Picker("Periodo",selection:$period){ForEach(ListeningSummary.Period.allCases){Text($0.label).tag($0)}}.pickerStyle(.segmented)
             Picker("Estadísticas",selection:$tab){ForEach(["Actividad","Artistas","Canciones","Géneros"],id:\.self){Text($0).tag($0)}}.pickerStyle(.segmented)
-            if let data,loadedKey==contextKey{
+            if let snapshot=presentation.snapshot,snapshot.account==accountKey,let data=snapshot.summaries[period]{
             if tab=="Actividad"{
-                WrappedEntry(model:model)
+                WrappedEntry(model:model,summary:snapshot.wrapped,weeks:snapshot.weeks)
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:160))],spacing:10){
                     metric("Tiempo escuchado",value:time(data.seconds),icon:"clock")
                     metric("Reproducciones",value:String(data.plays),icon:"play.fill")
@@ -48,20 +109,15 @@ struct ListeningStatsView:View {
             else if tab=="Canciones"{ranks(data.topSongs,title:"Canciones más escuchadas",song:true)}
             else{ranks(data.topGenres,title:"Géneros más escuchados")}
             }else{ProgressView("Calculando estadísticas…").frame(maxWidth:.infinity,minHeight:150)}
-        }.task{model.syncStats()}
-            .onReceive(model.$listening.dropFirst().throttle(for:.seconds(2),scheduler:RunLoop.main,latest:true)){_ in inputRevision+=1}
-            .onReceive(model.$account.map{$0?.id}.removeDuplicates().receive(on:RunLoop.main)){_ in displayRevision+=1}
+        }
+            .onAppear{visible=true;presentation.request(account:accountKey,rows:model.listening.rows);model.syncStats()}
+            .onDisappear{visible=false;presentation.stop()}
+            .onReceive(model.$listening.dropFirst().throttle(for:.seconds(3),scheduler:RunLoop.main,latest:true)){_ in requestCurrent()}
+            .onReceive(model.$account.map{$0?.id}.removeDuplicates().receive(on:RunLoop.main)){_ in requestCurrent()}
             .onReceive(model.$statsStatus.removeDuplicates().receive(on:RunLoop.main)){_ in displayRevision+=1}
             .onReceive(model.artworkChanges){_ in displayRevision+=1}
-            .task(id:contextKey+"|"+String(inputRevision)){
-                guard visualsActive else{return}
-                let key=contextKey,rows=model.listening.rows,period=self.period
-                let job=Task.detached(priority:.utility){ListeningSummary(rows:rows,period:period)}
-                let result=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
-                guard !Task.isCancelled,key==contextKey else{return}
-                data=result;loadedKey=key
-            }
     }
+
     private func metric(_ label:String,value:String,icon:String)->some View {
         VStack(alignment:.leading,spacing:9){
             Image(systemName:icon).font(.title3).foregroundStyle(model.color)

@@ -43,6 +43,19 @@ private struct ActivityEntry: Identifiable {
     }
 }
 
+// A lightweight summary for the toolbar. It reflects existing transfers;
+// it never starts a request or changes the authorization/queue state.
+private struct CloudIndicator {
+    let symbol:String
+    let detail:String
+    let tint:Color
+    var progress:Double?=nil
+    var fraction:Double?{
+        guard let progress,progress.isFinite else{return nil}
+        return min(1,max(0,progress))
+    }
+}
+
 @MainActor
 struct ActivityCloudButton: View {
     let model: AppModel
@@ -84,16 +97,17 @@ struct ActivityCloudButton: View {
             case .failed: phase = .failed
             case .published: continue
             }
-            let detail = job.phase == .review ? "Pendiente de aprobación" : job.phase == .active && !importer.stage.isEmpty ? importer.stage : "Importación de archivo"
-            rows.append(.init(id:"import:"+job.id,title:job.title,detail:detail,symbol:"arrow.up.to.line",phase:phase,progress:phase == .running ? importer.progress : nil,route:.imports))
+            let detail=importer.activityDetail(job)
+            let symbol=job.phase == .active ? importer.stageSymbol : job.phase == .pending && job.retryAt != nil ? "arrow.clockwise" : "arrow.up.to.line"
+            rows.append(.init(id:"import:"+job.id,title:job.title,detail:detail,symbol:symbol,phase:phase,progress:phase == .running ? importer.progress : nil,route:.imports))
         }
         if importer.adding { rows.append(.init(id:"import-add",title:"Importación",detail:"Preparando archivos",symbol:"doc.badge.plus",phase:.running,route:.imports)) }
         if telegram.owner {
             if telegram.active || telegram.busy || !telegram.callbacks.isEmpty {
                 let needsReply = telegram.prompt.needsAttention
-                let phase: ActivityPhase = needsReply ? .attention : telegram.busy ? .running : model.isOffline ? .paused : .pending
-                let detail = needsReply ? "Respuesta del usuario pendiente" : telegram.busy ? "Comunicación con Telegram" : telegram.prompt.trackMenu ? "Menú de pistas recibido" : "Esperando respuesta del servicio"
-                rows.append(.init(id:"telegram-current",title:"Telegram",detail:detail,symbol:"paperplane",phase:phase,progress:phase == .running ? telegram.progress : nil,route:.telegram))
+                let phase: ActivityPhase = needsReply ? .attention : telegram.progress != nil || telegram.busy ? .running : model.isOffline ? .paused : .pending
+                let detail = needsReply ? "Respuesta del usuario pendiente" : telegram.progress != nil ? "Recibiendo archivo · "+telegram.fileTitle : telegram.status.isEmpty ? "Esperando respuesta del servicio" : telegram.status
+                rows.append(.init(id:"telegram-current",title:"Telegram",detail:detail,symbol:needsReply ? "exclamationmark.bubble" : telegram.progress != nil ? "arrow.down.to.line" : "bubble.left.and.bubble.right",phase:phase,progress:phase == .running ? telegram.progress : nil,route:.telegram))
             }
             let waiting = max(0,telegram.links.count-(telegram.active ? 1 : 0))
             if waiting > 0 {
@@ -159,6 +173,32 @@ struct ActivityCloudButton: View {
         || karaoke.queue.jobs.contains{$0.failed} || genres.jobs.contains{$0.failedAttempts>=4}
     }
 
+    private func indicator(count:Int,failed:Bool,attention:Bool)->CloudIndicator? {
+        if attention{return .init(symbol:"exclamationmark",detail:"Respuesta pendiente",tint:.orange)}
+        if let job=importer.queue.jobs.first(where:{$0.phase == .active}){
+            return .init(symbol:importer.stageSymbol,detail:importer.activityDetail(job)+" · "+job.title,tint:color,progress:importer.progress)
+        }
+        if importer.adding{return .init(symbol:"gearshape",detail:"Preparando archivos",tint:color)}
+        if telegram.owner,let progress=telegram.progress{
+            return .init(symbol:"arrow.down",detail:"Recibiendo archivo · "+telegram.fileTitle,tint:color,progress:progress)
+        }
+        if let job=model.downloadQueue.jobs.first(where:{$0.phase == .active}){
+            return .init(symbol:"arrow.down",detail:"Descargando localmente · "+job.track.title,tint:color,progress:model.downloadProgress[job.id])
+        }
+        if let job=importer.queue.jobs.first(where:{$0.phase == .pending && $0.retryAt != nil}){
+            return .init(symbol:"arrow.clockwise",detail:importer.activityDetail(job),tint:.orange)
+        }
+        if telegram.owner && (telegram.active || telegram.busy || !telegram.callbacks.isEmpty){
+            return .init(symbol:"bubble.left.and.bubble.right",detail:telegram.status.isEmpty ? "Esperando respuesta de Telegram":telegram.status,tint:color)
+        }
+        if failed{return .init(symbol:"exclamationmark",detail:"Hay procesos con error",tint:.red)}
+        if count>0{
+            let paused=model.isOffline || importer.queue.paused && importer.queue.jobs.contains{$0.phase == .pending}
+            return .init(symbol:paused ? "pause.fill":"clock",detail:paused ? "Procesos en pausa":"Procesos pendientes",tint:color)
+        }
+        return nil
+    }
+
     var body: some View {
         let _=modelRevision
         // Avoid allocating/sorting a full activity list for every player
@@ -167,17 +207,31 @@ struct ActivityCloudButton: View {
         let attention = telegram.owner && telegram.prompt.needsAttention
         let count = showing ? rows.filter{$0.phase != .failed}.count : pendingCount
         let failed = showing ? rows.contains{$0.phase == .failed} : hasFailed
+        let current=indicator(count:count,failed:failed,attention:attention)
         Button { showing.toggle() } label: {
             ZStack(alignment:.topTrailing) {
-                Image(systemName:"icloud").font(.system(size:18,weight:.medium))
-                    .foregroundStyle(attention ? .orange : color)
-                    .frame(width:34,height:32)
+                ZStack{
+                    if let current{
+                        Circle().stroke(current.tint.opacity(0.17),lineWidth:1.5)
+                        if let value=current.fraction{
+                            Circle().trim(from:0,to:value)
+                                .stroke(current.tint,style:StrokeStyle(lineWidth:1.8,lineCap:.round))
+                                .rotationEffect(.degrees(-90))
+                        }
+                        Image(systemName:"icloud").font(.system(size:20,weight:.medium))
+                            .foregroundStyle(current.tint.opacity(0.90))
+                        Image(systemName:current.symbol).font(.system(size:8,weight:.semibold))
+                            .foregroundStyle(current.tint).padding(.top,3)
+                    }else{
+                        Image(systemName:"icloud").font(.system(size:18,weight:.medium)).foregroundStyle(color)
+                    }
+                }.frame(width:30,height:30).padding(.horizontal,2).padding(.vertical,1)
                 if count > 0 || failed {
                     Text(attention ? "!" : count == 0 ? "!" : count > 99 ? "99+" : String(count))
                         .font(.system(size:8,weight:.bold,design:.rounded))
                         .foregroundStyle(.white)
                         .padding(.horizontal,3).padding(.vertical,2)
-                        .background(attention ? Color.orange : count == 0 ? Color.red : Color.gray,in:Capsule())
+                        .background(attention ? Color.orange : failed ? Color.red : Color.gray,in:Capsule())
                         .offset(x:2,y:-1)
                 }
             }
@@ -186,8 +240,8 @@ struct ActivityCloudButton: View {
         .onReceive(model.cloudChanges){_ in modelRevision+=1}
         .accessibilityIdentifier("noise.activityCloud")
         .accessibilityLabel("Centro de actividad")
-        .accessibilityValue(attention ? "Requiere atención" : "\(count) procesos y colas")
-        .help("Actividad y procesos")
+        .accessibilityValue(current?.detail ?? "Sin procesos pendientes")
+        .help(current?.detail ?? "Actividad y procesos")
         .anchorPreference(key:ActivityCloudAnchor.self,value:.bounds){ anchorActive ? $0 : nil }
         .popover(isPresented:$showing,arrowEdge:.bottom) {
             VStack(alignment:.leading,spacing:12) {
@@ -208,7 +262,7 @@ struct ActivityCloudButton: View {
                                     Image(systemName:item.symbol).foregroundStyle(item.phase.color).frame(width:21)
                                     VStack(alignment:.leading,spacing:4) {
                                         Text(item.title).font(.callout.weight(.semibold)).lineLimit(2)
-                                        Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                        Text(item.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                                         Text(item.phase.label).font(.caption2.weight(.medium)).foregroundStyle(item.phase.color)
                                         if item.phase == .running {
                                             if let value = item.fraction {

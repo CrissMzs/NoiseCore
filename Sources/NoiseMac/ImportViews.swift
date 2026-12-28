@@ -196,6 +196,49 @@ final class NativeImporter:ObservableObject {
         }
         return false
     }
+    var stageSymbol:String{
+        switch stage{
+        case "Comprimiendo":return "gearshape"
+        case "Subiendo":return "arrow.up"
+        default:return "doc"
+        }
+    }
+    func activityDetail(_ job:ImportJob)->String{
+        switch job.phase{
+        case .active:return stage=="Subiendo" && (progress ?? 0)>=0.999 ? "Esperando confirmación del servidor" : stage.isEmpty ? "Preparando archivo":stage
+        case .pending:
+            if let retry=job.retryAt{
+                let attempt=min(3,job.attempts ?? 1)
+                return "Reintento \(attempt)/3 · \(retry.formatted(date:.omitted,time:.shortened)) · "+(job.error ?? "Error de conexión")
+            }
+            return job.valid ? "En cola":"Metadatos inválidos: edita el título, artista o álbum."
+        case .failed:return job.error ?? "No se pudo completar"
+        case .review:return "Pendiente de aprobación"
+        case .published:return "Publicada"
+        }
+    }
+    // Show the stage that actually failed. Keep server/transport diagnostics
+    // while avoiding request URLs or credentials in the activity UI.
+    private static func failureDescription(_ error:Error,stage:String)->String{
+        let message:String
+        if let network=error as? URLError{
+            let reason:String
+            switch network.code{
+            case .timedOut:reason="tiempo de espera agotado"
+            case .networkConnectionLost:reason="se perdió la conexión"
+            case .notConnectedToInternet:reason="sin conexión"
+            case .cannotConnectToHost,.cannotFindHost,.dnsLookupFailed:reason="no se alcanzó el servidor"
+            default:reason="falló la comunicación"
+            }
+            message="Error de red (\(network.code.rawValue)): "+reason
+        }else if let known=error as? NoiseError{
+            message=known.localizedDescription
+        }else{
+            let ns=error as NSError
+            message="Error \(ns.domain) (\(ns.code))"
+        }
+        return stage+": "+message
+    }
     func pump() {
         wake?.cancel();wake=nil
         guard task==nil,!queue.paused,permission,let model,!model.isOffline,!model.catalogMutation,
@@ -243,7 +286,7 @@ final class NativeImporter:ObservableObject {
                 if visible { model.receiveCatalogApproval([job.id]) }
             } catch {
                 if Task.isCancelled { outcome = .pending }
-                else { failure=error.localizedDescription;retryable=Self.transient(error) }
+                else { failure=Self.failureDescription(error,stage:stage);retryable=Self.transient(error) }
             }
             guard epoch==generation else { return }
             if let index=queue.jobs.firstIndex(where:{$0.id==job.id}) {
@@ -303,7 +346,7 @@ struct NativeImportView:View {
                         VStack(alignment:.leading,spacing:4) {
                             Text(job.title).font(.headline).lineLimit(1)
                             Text(job.artist+" · "+job.album).foregroundStyle(.secondary).font(.caption).lineLimit(1)
-                            Text(job.phase == .pending && job.retryAt != nil ? "Reintento programado · "+(job.error ?? ""):job.error ?? label(job.phase)).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                            Text(service.activityDetail(job)).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
                         }
                         Spacer()
                         if job.phase == .failed { Button("Reintentar") { service.retry(job) } }
@@ -320,15 +363,6 @@ struct NativeImportView:View {
         }
         .sheet(item:$editing) { row in
             ImportMetadataEditor(job:row) { entry in service.edit(entry);editing=nil }
-        }
-    }
-    private func label(_ phase:ImportJob.Phase)->String {
-        switch phase {
-        case .pending:return "En cola"
-        case .active:return service.stage
-        case .failed:return "No se pudo completar"
-        case .review:return "Pendiente de aprobación"
-        case .published:return "Publicada"
         }
     }
 }

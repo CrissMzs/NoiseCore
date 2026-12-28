@@ -6,7 +6,16 @@ import AppKit
 private struct NoiseVisualsActiveKey:EnvironmentKey{
     static let defaultValue=true
 }
+// Static artwork should load as soon as the native window is shown,
+// independently of occlusion notifications (which control animations).
+private struct NoiseWindowContentActiveKey:EnvironmentKey{
+    static let defaultValue=true
+}
 extension EnvironmentValues{
+    var noiseWindowContentActive:Bool{
+        get{self[NoiseWindowContentActiveKey.self]}
+        set{self[NoiseWindowContentActiveKey.self]=newValue}
+    }
     var noiseVisualsActive:Bool{
         get{self[NoiseVisualsActiveKey.self]}
         set{self[NoiseVisualsActiveKey.self]=newValue}
@@ -65,7 +74,7 @@ final class ArtworkWorkPool{
     func load(_ key:String,operation:@escaping @MainActor ()async->NSImage?)async->NSImage?{
         guard !Task.isCancelled else{return nil}
         let user=UUID(),job:Job
-        if var existing=jobs[key]{existing.users.insert(user);jobs[key]=existing;job=existing}
+        if var existing=jobs[key],!existing.task.isCancelled{existing.users.insert(user);jobs[key]=existing;job=existing}
         else{
             let id=UUID()
             let task=Task<NSImage?,Never>(priority:.utility){[weak self] in await self?.run(operation)}

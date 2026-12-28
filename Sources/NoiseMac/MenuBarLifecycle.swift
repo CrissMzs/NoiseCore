@@ -107,7 +107,7 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
     }
     private func refreshVisibility(){
         guard let model else{return}
-        let visible=mainWindow.map{!NSApp.isHidden && !$0.isMiniaturized && $0.isVisible && ($0.occlusionState.contains(.visible) || $0.attachedSheet?.occlusionState.contains(.visible)==true)} ?? false
+        let visible=mainWindow.map{!NSApp.isHidden && !$0.isMiniaturized && $0.isVisible && ($0.isKeyWindow || $0.occlusionState.contains(.visible) || $0.attachedSheet?.occlusionState.contains(.visible)==true)} ?? false
         if restoreToken != nil{
             if !visible{return}
             restoreToken=nil
