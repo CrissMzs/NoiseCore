@@ -77,6 +77,7 @@ public final class QueueReplica{
     public func reset(preferRemote:Bool=false){epoch=UUID();remote=nil;remoteUpdatedMS=0;revision=nil;lastLocal=nil;lastWritable=preferRemote ? false:nil;pendingRecovery=false;lastRoom=nil;nextPoll = .distantPast}
     public func didRestore(_ state:QueueState){lastLocal=state;pendingRecovery=false}
     public func wake(){nextPoll = .distantPast}
+    public func isPollDue(room:String?)->Bool{room != lastRoom || Date()>=nextPoll}
     public func poll(client:CloudClient,uid:String,device:String,room:String?,local:QueueState?,writable:Bool,playing:Bool,localUpdatedMS:Double?=nil)async->QueueState?{
         if room != lastRoom{reset();lastRoom=room}
         guard Date()>=nextPoll else{return nil}

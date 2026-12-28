@@ -55,7 +55,10 @@ final class ShareCoordinator:ObservableObject{
             while !Task.isCancelled{
                 guard let self,self.epoch==epoch,self.model?.account?.id==uid else{return}
                 self.tick()
-                do{try await Task.sleep(for:.milliseconds(200))}catch{return}
+                // Keep the synchronization barrier at 200 ms; no room means
+                // the realtime channel can wake the otherwise idle coordinator.
+                let delay=self.active || self.abandon != nil || self.waitingCommand ? 200:1000
+                do{try await Task.sleep(for:.milliseconds(delay),tolerance:.milliseconds(30))}catch{return}
             }
         }
         realtime=Task{[weak self] in

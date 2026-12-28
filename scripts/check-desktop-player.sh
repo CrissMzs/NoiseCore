@@ -80,5 +80,16 @@ assert 'stageTask=Task(priority:.background)' in model
 assert 'root.lastPathComponent=="playback-cache"' in cache
 assert 'cacheProtectedURLs' in pcm and 'player.playbackCacheProtectedURLs' in model
 print('Playback cache: queue-aware rolling window, background staging and isolated eviction.')
+window=(sources/'MenuBarLifecycle.swift').read_text()
+pool=(sources/'WindowPerformance.swift').read_text()
+assert 'didChangeOcclusionStateNotification' in window and 'setWindowVisibility(false,parked:true)' in window
+assert 'presentation.windowParked' in (sources/'NoiseMacApp.swift').read_text()
+assert 'releaseIdleResources' in native and '!wantsPlay,!playing,!loading' in native
+assert 'active<limit' in pool and 'job.users.isEmpty' in pool and 'cancelWaiting' in pool
+assert 'noiseVisualsActive' in (sources/'MotionCover.swift').read_text()
+assert 'ThumbnailMaxPixelSize:maxPixel' in model and 'physicalMemory<=8*1024*1024*1024' in model
+assert 'if !windowVisible{return 1}' in model and 'suspendIdleClock()' in pcm
+assert 'let rows=model.visibleQueue()' in player and 'private struct ExpandedTimeline' in player
+print('Resource management: parked window, idle audio teardown, bounded/cancellable artwork, scoped queue updates.')
 print('Desktop player: explicit-only expansion, fixed top transport and in-window immersive view.')
 PY

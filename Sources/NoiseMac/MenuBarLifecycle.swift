@@ -20,6 +20,7 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
 
     func start(_ model: AppModel) {
         self.model = model
+        refreshVisibility()
         guard !started else { return }
         started = true
         NSApp.setActivationPolicy(.regular)
@@ -31,17 +32,21 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
     func trackWindow(_ window: NSWindow) {
         guard mainWindow !== window else { return }
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+        for name in Self.visibilityNotifications{NotificationCenter.default.removeObserver(self,name:name,object:nil)}
         mainWindow = window
         closingToTray = false
         window.isRestorable=false
         NSApp.setActivationPolicy(.regular)
         NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
                                                name: NSWindow.willCloseNotification, object: window)
+        for name in Self.visibilityNotifications{NotificationCenter.default.addObserver(self,selector:#selector(windowVisibilityChanged(_:)),name:name,object:window)}
+        DispatchQueue.main.async{[weak self] in self?.refreshVisibility()}
     }
 
     @objc private func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === mainWindow else { return }
         mainWindow = nil
+        model?.setWindowVisibility(false,parked:true)
         guard !terminating else { return }
         closingToTray = true
         // Let SwiftUI finish closing this window before removing the Dock icon.
@@ -61,7 +66,19 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
             openWindow()
         }
         NSApp.activate(ignoringOtherApps: true)
+        refreshVisibility()
     }
+
+    private static let visibilityNotifications:[Notification.Name]=[NSWindow.didChangeOcclusionStateNotification,NSWindow.didMiniaturizeNotification,NSWindow.didDeminiaturizeNotification]
+    @objc private func windowVisibilityChanged(_ notification:Notification){DispatchQueue.main.async{[weak self] in self?.refreshVisibility()}}
+    private func refreshVisibility(){
+        guard let model else{return}
+        let visible=mainWindow.map{!NSApp.isHidden && !$0.isMiniaturized && $0.isVisible && ($0.occlusionState.contains(.visible) || $0.attachedSheet?.occlusionState.contains(.visible)==true)} ?? false
+        let parked=mainWindow.map{NSApp.isHidden || $0.isMiniaturized} ?? true
+        model.setWindowVisibility(visible,parked:parked)
+    }
+    func applicationDidHide(_ notification:Notification){model?.setWindowVisibility(false,parked:true)}
+    func applicationDidUnhide(_ notification:Notification){refreshVisibility()}
 
     func quit() {
         // Same termination path as Cmd-Q, including the existing offline

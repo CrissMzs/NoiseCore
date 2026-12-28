@@ -118,8 +118,7 @@ final class LocalPCMTransport {
         }
         source=Source(index:index,segment:UUID(),url:url,reader:reader,position:max(0,min(reader.duration,start)))
         audibleSegment=source?.segment;wantsPlay=play
-        let t=Timer(timeInterval:0.08,repeats:true){[weak self] _ in Task{@MainActor in self?.tick()}}
-        RunLoop.main.add(t,forMode:.common);timer=t
+        startClock()
         routeObserver=NotificationCenter.default.addObserver(forName:.AVAudioEngineConfigurationChange,object:graph,queue:.main){[weak self] _ in
             Task{@MainActor in
                 guard let self,self.epoch==generation,self.active else{return}
@@ -166,10 +165,24 @@ final class LocalPCMTransport {
         }
         eq.bypass = !eqState.enabled
     }
+    private func startClock(){
+        guard timer==nil,active else{return}
+        let t=Timer(timeInterval:0.08,repeats:true){[weak self] _ in Task{@MainActor in self?.tick()}}
+        #if os(macOS)
+        t.tolerance=0.008
+        #endif
+        RunLoop.main.add(t,forMode:.common);timer=t
+    }
+    private func suspendIdleClock(){
+        #if os(macOS)
+        if ready && !wantsPlay{timer?.invalidate();timer=nil}
+        #endif
+    }
     func setPlaying(_ play:Bool){
         wantsPlay=play
+        if play{startClock()}
         if play && ready{node?.play()}else{node?.pause()}
-        tick()
+        tick();suspendIdleClock()
     }
     func stop(){
         epoch=UUID();lookaheadEpoch=UUID()
@@ -304,7 +317,11 @@ final class LocalPCMTransport {
                     current.position=min(current.duration,oldPosition+Double(block.frames)/self.rate);self.source=current
                 }
                 if self.epoch==generation,!self.ready,self.scheduled>0 {
-                    self.ready=true;if self.wantsPlay{self.node?.play()}
+                    self.ready=true;if self.wantsPlay{self.node?.play()}else{
+                        #if os(macOS)
+                        self.tick();self.suspendIdleClock()
+                        #endif
+                    }
                 }
             }catch {
                 if self.epoch==generation,!Task.isCancelled{self.fail(error)}

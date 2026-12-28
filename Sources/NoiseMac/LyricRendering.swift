@@ -45,11 +45,12 @@ struct TimedLyricText:View{
     var muted:Color
     var size:CGFloat=24
     var playing=false
+    @Environment(\.noiseVisualsActive) private var visualsActive
     @State private var sampledAt=Date()
     var body:some View{
         let right=line.vocalRight==true
-        if active,wordSync,let words=line.words,!words.isEmpty{
-            TimelineView(.animation(minimumInterval:1.0/30,paused:!playing)){clock in
+        if visualsActive,active,wordSync,let words=line.words,!words.isEmpty{
+            TimelineView(.animation(minimumInterval:1.0/30,paused:!playing || !visualsActive)){clock in
                 let time=position+(playing ? min(0.25,max(0,clock.date.timeIntervalSince(sampledAt))):0)
                 LyricWordWrap(right:right){
                 ForEach(Array(words.enumerated()),id:\.offset){_,word in
@@ -93,7 +94,7 @@ struct SyncedLyricsView:View{
                     ForEach(rows){line in
                         VStack(alignment:.leading,spacing:8){
                             Button{player.seek(line.time)}label:{
-                                TimedLyricText(line:line,position:player.position,active:line.id==active,wordSync:model.lyricPrefs.wordSync,foreground:colors.text,muted:colors.muted.opacity(line.id==active ? 0.65:0.5),size:line.role == .background ? 18:25,playing:player.playing && !player.loading)
+                                TimedLyricText(line:line,position:line.id==active ? player.position:0,active:line.id==active,wordSync:model.lyricPrefs.wordSync,foreground:colors.text,muted:colors.muted.opacity(line.id==active ? 0.65:0.5),size:line.role == .background ? 18:25,playing:line.id==active && player.playing && !player.loading)
                             }.buttonStyle(.plain).help("Ir a "+durationLabel(line.time))
                             if line.id==active{
                                 ForEach(voices){voice in

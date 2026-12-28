@@ -9,6 +9,7 @@ struct MainView: View,Equatable {
     @State private var layoutRevision=0
     init(model:AppModel){self.model=model;identity=ObjectIdentifier(model)}
     nonisolated static func ==(lhs:Self,rhs:Self)->Bool{lhs.identity==rhs.identity}
+    @Environment(\.noiseVisualsActive) private var visualsActive
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("noiseDisableMotion") private var disableMotion=false
@@ -80,7 +81,8 @@ struct MainView: View,Equatable {
                     }
                     }.animation(reduceMotion ? nil:.easeInOut(duration:0.23),value:model.lyricsSidebar)
                 }.background(colors.background)
-            }.opacity(model.expandedPlayer ? 0:1).allowsHitTesting(!model.expandedPlayer)
+            }.environment(\.noiseVisualsActive,visualsActive && !model.expandedPlayer)
+                .opacity(model.expandedPlayer ? 0:1).allowsHitTesting(!model.expandedPlayer)
                 .accessibilityHidden(model.expandedPlayer)
             if model.expandedPlayer {
                 FullPlayer(model:model,player:model.player)
@@ -95,7 +97,8 @@ struct MainView: View,Equatable {
         .onReceive(model.player.$track.map{$0?.id}.removeDuplicates()){id in
             paletteTrack=id
         }
-        .task(id:[paletteTrack ?? "",model.paletteID,model.account?.id ?? "",String(model.isOffline)].joined(separator:"|")){
+        .task(id:[paletteTrack ?? "",model.paletteID,model.account?.id ?? "",String(model.isOffline),String(visualsActive)].joined(separator:"|")){
+            guard visualsActive else{return}
             await model.updateCoverColors(model.player.track)
         }
         .foregroundStyle(colors.text)

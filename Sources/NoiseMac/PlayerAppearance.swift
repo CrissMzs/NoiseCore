@@ -105,6 +105,7 @@ struct TransportCover:View {
     let player:NativePlayer
     let radius:CGFloat
     var motion=false
+    @Environment(\.noiseVisualsActive) private var visualsActive
     @AppStorage("coverDuration") private var duration=820.0
     @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage("noiseDisableMotion") private var disableMotion=false
@@ -139,6 +140,7 @@ struct TransportCover:View {
         }
         .aspectRatio(1,contentMode:.fit)
         .onAppear{current=player.track;previousIndex=player.index;blend=player.coverBlend}
+        .onChange(of:visualsActive){_,active in if !active{flip=nil}}
         .onReceive(player.$coverBlend.removeDuplicates()){value in
             blend=value
             if let value,player.queue.indices.contains(value.index){blendedTarget=player.queue[value.index].id;flip=nil}
@@ -146,7 +148,7 @@ struct TransportCover:View {
         .onReceive(player.$track.removeDuplicates()){next in
             let back=player.index<previousIndex;previousIndex=player.index
             guard current?.id != next?.id else{current=next;return}
-            if let old=current,let next,!reduce,!disableMotion,blendedTarget != next.id{
+            if let old=current,let next,visualsActive,!reduce,!disableMotion,blendedTarget != next.id{
                 flip=Flip(old:old,new:next,start:Date(),seconds:min(2,max(0.48,duration/1000)),back:back)
             }else{flip=nil}
             blendedTarget=nil;current=next

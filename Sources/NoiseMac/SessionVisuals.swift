@@ -9,10 +9,11 @@ struct ModeCoverAura:View {
     var player:NativePlayer
     let first:Color,second:Color
     let active:Bool
+    @Environment(\.noiseVisualsActive) private var visualsActive
     var body:some View {
         ZStack {
             RoundedRectangle(cornerRadius:30).fill(LinearGradient(colors:[first.opacity(0.42),second.opacity(0.38)],startPoint:.topLeading,endPoint:.bottomTrailing)).blur(radius:20).padding(19)
-            TimelineView(.animation(minimumInterval:1.0/24,paused:!active || !player.playing || !player.usingPCM)){clock in
+            TimelineView(.animation(minimumInterval:1.0/24,paused:!visualsActive || !active || !player.playing || !player.usingPCM)){clock in
                 let energy=active ? min(1,max(0,player.visualAmplitude*2.4)):0
                 Canvas{context,size in
                     let center=CGPoint(x:size.width/2,y:size.height/2)
@@ -45,8 +46,9 @@ struct ModeCoverAura:View {
 struct MomentAudioGlow:View {
     var player:NativePlayer
     let sky:MomentAtmosphere
+    @Environment(\.noiseVisualsActive) private var visualsActive
     var body:some View {
-        TimelineView(.animation(minimumInterval:1.0/24,paused:!player.playing || !player.usingPCM)){_ in
+        TimelineView(.animation(minimumInterval:1.0/24,paused:!visualsActive || !player.playing || !player.usingPCM)){_ in
             let energy=min(1,max(0,player.visualAmplitude*2.2))
             Canvas{context,size in
                 let radius=max(8,min(23,size.height*0.044))

@@ -183,9 +183,15 @@ final class NativePlayer: ObservableObject {
     private let player = AVPlayer()
     private let pcm=LocalPCMTransport()
     private var visualOwners=Set<String>()
+    private var visualsActive=true
+    private var meterNeeded:Bool{visualsActive && !visualOwners.isEmpty}
+    func setVisualsActive(_ active:Bool){
+        guard visualsActive != active else{return}
+        visualsActive=active;pcm.setVisualMeter(meterNeeded);updateStreamEffects()
+    }
     func useVisualMeter(_ active:Bool,owner:String="connections") {
         if active{visualOwners.insert(owner)}else{visualOwners.remove(owner)}
-        pcm.setVisualMeter(!visualOwners.isEmpty)
+        pcm.setVisualMeter(meterNeeded)
         updateStreamEffects()
     }
     var visualAmplitude:Double { playing ? (usingPCM ? pcm.visualAmplitude:streamEffects?.amplitude ?? 0) : 0 }
@@ -203,6 +209,7 @@ final class NativePlayer: ObservableObject {
     private var promotionAttempt:UUID?
     private var generation = UUID()
     private var wantsPlay = false
+    private var idleReleased=false
     private var started = false
     private var recoveryTask:Task<Void,Never>?
     private var recoveryAttempts=0
@@ -309,7 +316,7 @@ final class NativePlayer: ObservableObject {
         flight?.cancel()
         let epoch = UUID(); generation = epoch
         clearItem()
-        lastNowPlaying=nil
+        lastNowPlaying=nil;idleReleased=false
         track = song; position = max(0, offset); duration = song.duration
         let heldForShare=shareBarrier && play && !continuation
         wantsPlay = play && !heldForShare; loading = true; error = nil; started = false
@@ -420,13 +427,13 @@ final class NativePlayer: ObservableObject {
         var prefs=audioPreferences;prefs.equalizer.enabled=false;return prefs
     }
     private func updateStreamEffects(){
-        if let streamEffects{streamEffects.configure(macAudioPreferences,visual:!visualOwners.isEmpty)}
+        if let streamEffects{streamEffects.configure(macAudioPreferences,visual:meterNeeded)}
         else if !usingPCM,let item=player.currentItem,item.status == .readyToPlay{
             prepareStreamEffects(item,epoch:generation)
         }
     }
     private func prepareStreamEffects(_ item:AVPlayerItem,epoch:UUID){
-        guard audioPreferences.normalization || !visualOwners.isEmpty else{return}
+        guard audioPreferences.normalization || meterNeeded else{return}
         guard streamEffectTask==nil,streamEffects==nil else{return}
         streamEffectTask=Task{[weak self,weak item] in
             guard let self,let item else{return}
@@ -437,8 +444,8 @@ final class NativePlayer: ObservableObject {
                 let tracks=try await item.asset.loadTracks(withMediaType:.audio)
                 guard !Task.isCancelled,generation==epoch,player.currentItem===item,!usingPCM,
                       let track=tracks.first,let effect=StreamAudioEffects() else{return}
-                guard audioPreferences.normalization || !visualOwners.isEmpty else{return}
-                effect.configure(macAudioPreferences,visual:!visualOwners.isEmpty)
+                guard audioPreferences.normalization || meterNeeded else{return}
+                effect.configure(macAudioPreferences,visual:meterNeeded)
                 guard let mix=effect.mix(track:track)else{return}
                 streamEffects=effect;item.audioMix=mix
             }catch{ /* keep the original AVPlayer audio, never interrupt playback */ }
@@ -452,6 +459,15 @@ final class NativePlayer: ObservableObject {
         player.pause(); playing = false; itemObservation?.invalidate(); itemObservation = nil
         if let finished { NotificationCenter.default.removeObserver(finished) }; finished = nil
         player.replaceCurrentItem(with: nil)
+    }
+    /// A paused, hidden player needs no retained decoder or audio graph. The
+    /// next explicit play/seek resolves from disk first using the saved position.
+    func releaseIdleResources(){
+        guard !visualsActive,!wantsPlay,!playing,!loading,!seeking,!remoteDisplay,!shareSession,
+              !waitingContinuation,flight==nil,promotionTask==nil,track != nil,
+              usingPCM || player.currentItem != nil else{return}
+        clearItem();idleReleased=true;publishNowPlaying(force:true)
+        checkPlaybackCache(force:true)
     }
     func preferAvailableFile(){
         guard !remoteDisplay,!shareSession,!usingPCM,!currentLocal,let track,
@@ -476,7 +492,7 @@ final class NativePlayer: ObservableObject {
         } else if flight != nil,player.currentItem==nil {
             wantsPlay=true;loading=true
         } else if player.currentItem == nil || player.currentItem?.status == .failed {
-            load(track, offset: duration>0 && position>=duration-0.1 ? 0:position)
+            load(track, offset: duration>0 && position>=duration-0.1 ? 0:position,continuation:idleReleased)
         } else if !currentLocal,(localURL?(track) != nil || Date().timeIntervalSince(streamOpenedAt)>300){
             load(track,offset:position,play:true,continuation:true)
         } else {
@@ -495,6 +511,7 @@ final class NativePlayer: ObservableObject {
         if usingPCM,let track {
             load(track,offset:value,play:wantsPlay,continuation:true);return
         }
+        if player.currentItem==nil{publishNowPlaying(force:true);saveSnapshot(force:true);return}
         seeking=true
         let epoch=generation
         player.seek(to: CMTime(seconds: value, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero){[weak self] _ in
@@ -718,7 +735,7 @@ final class NativePlayer: ObservableObject {
     func stop() {
         onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
-        activeMix=nil;remoteDisplay=false;partyNext=nil;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
+        idleReleased=false;activeMix=nil;remoteDisplay=false;partyNext=nil;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
         lastNowPlaying=nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         checkPlaybackCache(force:true)
@@ -755,7 +772,7 @@ final class NativePlayer: ObservableObject {
         let now=ProcessInfo.processInfo.systemUptime
         // macOS extrapolates the elapsed time from playback rate. Avoid
         // repeatedly writing system media metadata on the PCM render timer.
-        guard force || stamp != lastNowPlaying || (playing && now-lastNowPlayingTime>=1) else{return}
+        guard force || stamp != lastNowPlaying || (playing && now-lastNowPlayingTime>=(visualsActive ? 1:5)) else{return}
         lastNowPlaying=stamp;lastNowPlayingTime=now
         var info = [String: Any]()
         info[MPMediaItemPropertyTitle] = track.title

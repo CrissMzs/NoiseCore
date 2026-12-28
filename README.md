@@ -1,4 +1,4 @@
-# NøiseCore · 0.81.0
+# NøiseCore · 0.82.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,14 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.82.0 · Rendimiento y reposo de macOS
+
+- Apaga animaciones, vídeos y medición visual cuando la ventana no es visible; libera la jerarquía de navegación al minimizar, ocultar o cerrar a bandeja sin perder el modelo de reproducción. Los editores de ajustes/mezclas abiertos conservan su estado.
+- Tras 12 s oculto, libera cachés transitorias y, si está en pausa y no hay una preparación Share activa, el decodificador y el motor de audio. Una canción en reproducción sigue sin interrupciones; al reanudar se usa el archivo local primero.
+- Portadas ajustadas a píxeles de pantalla, caché de 12–48 MiB de coste estimado, hasta 1–3 trabajos compartidos, cancelación al salir la última vista, menor concurrencia con 8 GB o presión de memoria y una descarga simultánea nueva en segundo plano.
+- Cola y reproductor expandido con suscripciones específicas; intervalos de comprobación más lentos cuando están inactivos, sin cambiar la frecuencia de la barrera Share.
+- Auditoría estática; medir CPU/RAM y fugas de memoria reales con Instruments en macOS. Consulta `docs/PERFORMANCE.md`.
 
 ## 0.81.0 · Caché móvil de reproducción (solo macOS)
 

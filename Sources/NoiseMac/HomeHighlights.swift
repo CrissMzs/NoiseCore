@@ -6,6 +6,7 @@ struct MonthlyHighlight:View {
     @ObservedObject var model:AppModel
     @State private var presented:WrappedSummary?
     @State private var current:WrappedSummary?
+    @Environment(\.noiseVisualsActive) private var visualsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View {
         Group {
@@ -28,7 +29,8 @@ struct MonthlyHighlight:View {
                 }.buttonStyle(.plain).transition(.opacity)
             }
         }
-        .task(id:(model.account?.id ?? "")) {
+        .task(id:(model.account?.id ?? "")+"|"+String(visualsActive)) {
+          guard visualsActive else{return}
           while !Task.isCancelled {
             let rows=model.listening.rows
             let summary=await Task.detached(priority:.utility) { WrappedSummary(rows:rows) }.value

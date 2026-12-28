@@ -231,3 +231,11 @@ Bloqueo de sesión Telegram que no coincida con la identidad previamente vincula
 - Ventana de dos pistas anteriores y dos siguientes alrededor de la actual en el orden efectivo de la cola, con prioridad de precarga por cercanía futura. Respeta bordes, repetición y cambios de cola.
 - Caché de disco exclusiva, evacuación fuera de ventana en segundo plano, protección de audio PCM/AVPlayer en uso y archivos de editor independientes. Descargas permanentes e iOS sin cambios de comportamiento. Pausa precargas ante búfer insuficiente, otras transferencias o falta de conexión; 32 MiB por pista.
 - Pruebas unitarias de ventana, calidad local alternativa y limpieza selectiva; compilación y reproducción real pendientes de Xcode/CI.
+
+
+## 0.82.0 · Rendimiento y bandeja macOS
+- Estado de visibilidad separado del modelo de audio. Suspende animación, carátula de vídeo, solicitudes visuales de letras, medición visual y actualización de destacados cuando no hay ventana visible; retira el árbol de navegación al minimizar/ocultar/cerrar salvo ajustes o el editor de mezclas activos. La ruta sigue en el modelo pero el scroll/estado visual temporal puede reiniciarse.
+- Libera recursos del reproductor pausado tras 12 segundos oculto; conserva posición y orden, no toca una sesión Share ni la reproducción activa. Reloj PCM inactivo en pausa (solo Mac).
+- Presupuesto de imágenes por píxeles y RAM, trabajos compartidos cancelables y acotados; elimina cachés de búsqueda, grafo inactivo, imágenes y letras prescindibles bajo presión o en reposo. No elimina datos persistentes ni la ventana temporal de audio.
+- Reduce notificaciones de alta frecuencia a la cola y vista expandida, evita validar miles de IDs de cola entre consultas RPC, reduce sondeos inactivos y limita nuevas descargas a una cuando la ventana no es visible. Sin cambios en producción, PWA o comportamiento de iOS.
+- Auditoría de código y guardas estructurales; cifras de memoria/CPU, fugas reales y fluidez todavía requieren Instruments y QA en Mac físico.

@@ -51,7 +51,7 @@ struct MusicSharePanel:View{
                     CollectionCover(model:model,tracks:rows,cover:playlist.cover).frame(width:108)
                     Text("\(rows.count) de \(playlist.trackIDs.count) canciones disponibles").font(.caption)
                     if !rows.isEmpty{Button{model.playShared(playlist);dismiss()}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent)}
-                    ScrollView{VStack(alignment:.leading){ForEach(rows){song in HStack{SongArt(model:model,track:song).frame(width:38);Text(song.title);Spacer();Text(song.artistLabel).foregroundStyle(.secondary)}.font(.callout)}}}.frame(maxHeight:250)
+                    ScrollView{LazyVStack(alignment:.leading){ForEach(rows){song in HStack{SongArt(model:model,track:song).frame(width:38);Text(song.title);Spacer();Text(song.artistLabel).foregroundStyle(.secondary)}.font(.callout)}}}.frame(maxHeight:250)
                 }
             }
             if busy{ProgressView().controlSize(.small)}

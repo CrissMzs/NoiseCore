@@ -33,7 +33,9 @@ final class FriendActivityCoordinator:ObservableObject{
             while !Task.isCancelled{
                 guard let self,self.model?.account?.id==uid else{return}
                 self.tick()
-                do{try await Task.sleep(for:.milliseconds(450))}catch{return}
+                let active=self.sharing && self.model?.player.wantsLocalPlayback==true
+                let delay=active ? 450:(self.model?.windowVisible==true ? 1000:2000)
+                do{try await Task.sleep(for:.milliseconds(delay),tolerance:.milliseconds(75))}catch{return}
             }
         }
     }

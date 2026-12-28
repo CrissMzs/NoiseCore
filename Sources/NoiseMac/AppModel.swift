@@ -325,21 +325,32 @@ final class AppModel: ObservableObject {
         if queueAccountID != uid{accountQueueReplica.reset();roomQueueReplica.reset();displayedRemoteQueue=nil;queueAccountID=uid;queueRoomID=nil}
         let room=share.room?.id,guest=share.guest
         if queueRoomID != room{roomQueueReplica.reset();displayedRemoteQueue=nil;if queueRoomID != nil{accountQueueReplica.reset(preferRemote:true)};queueRoomID=room}
-        let local=player.playbackSnapshot.flatMap(QueueState.init)
+        let roomDue=room != nil && roomQueueReplica.isPollDue(room:room)
+        let accountDue = !guest && accountQueueReplica.isPollDue(room:nil)
+        let snapshot = (roomDue || accountDue) && !queueReadOnly ? player.playbackSnapshot:nil
+        let local=snapshot.flatMap(QueueState.init)
         if let room{
-            _ = await roomQueueReplica.poll(client:client,uid:uid,device:deviceID,room:room,local:guest ? nil:local,writable:share.host,playing:player.wantsLocalPlayback)
+            if roomDue{_ = await roomQueueReplica.poll(client:client,uid:uid,device:deviceID,room:room,local:guest ? nil:local,writable:share.host,playing:player.wantsLocalPlayback)}
             guard generation==epoch,share.room?.id==room,!Task.isCancelled else{return}
             if guest{
-                let shown=roomQueueReplica.remote.flatMap{q in share.room?.trackID.flatMap{q.aligned(to:$0,position:q.position)} ?? q}
+                let shown=roomQueueReplica.remote.map{q in
+                    let song=share.room?.trackID
+                    if q.current==song{return q}
+                    return song.flatMap{q.aligned(to:$0,position:q.position)} ?? q
+                }
                 if (displayedRemoteQueue != nil || shown != nil),shown?.sameOrder(displayedRemoteQueue) != true{displayedRemoteQueue=shown}
             }
             // Hosts also preserve their independent account queue.
             if guest{return}
         }
-        let recovered=await accountQueueReplica.poll(client:client,uid:uid,device:deviceID,room:nil,local:queueReadOnly ? nil:local,writable:!queueReadOnly,playing:player.wantsLocalPlayback,localUpdatedMS:player.playbackSnapshot?.queueUpdatedMS)
+        let recovered=accountDue ? await accountQueueReplica.poll(client:client,uid:uid,device:deviceID,room:nil,local:local,writable:!queueReadOnly,playing:player.wantsLocalPlayback,localUpdatedMS:snapshot?.queueUpdatedMS):nil
         guard generation==epoch,share.room?.id==room,!Task.isCancelled else{return}
         if remoteDeviceLabel != nil{
-            let shown=accountQueueReplica.remote.flatMap{state in deviceSnapshot?.session?.transport.track.flatMap{state.aligned(to:$0,position:deviceSnapshot?.position() ?? 0)} ?? state}
+            let shown=accountQueueReplica.remote.map{state in
+                let song=deviceSnapshot?.session?.transport.track
+                if state.current==song{return state}
+                return song.flatMap{state.aligned(to:$0,position:deviceSnapshot?.position() ?? 0)} ?? state
+            }
             if (displayedRemoteQueue != nil || shown != nil),shown?.sameOrder(displayedRemoteQueue) != true{displayedRemoteQueue=shown}
         }else if room==nil,let recovered,!player.wantsLocalPlayback,!player.loading,
                  (player.playbackSnapshot.flatMap(QueueState.init)?.sameOrder(local)==true || player.track==nil){
@@ -374,9 +385,10 @@ final class AppModel: ObservableObject {
     @Published private var constrainedMemory=false
     var downloadLimit:Int {
         let process=ProcessInfo.processInfo
+        if !windowVisible{return 1}
         return offlinePrefs.capacity(memoryPressure:constrainedMemory,
             thermalPressure:process.thermalState == .serious || process.thermalState == .critical,
-            lowPower:process.isLowPowerModeEnabled)
+            lowPower:process.isLowPowerModeEnabled || !windowVisible)
     }
     @Published private var missingNetwork=false
     var isOffline:Bool{offlinePrefs.offlineOnly || missingNetwork}
@@ -526,7 +538,9 @@ final class AppModel: ObservableObject {
     private var downloadManifest: [Track] = []
     private var manifestByID:[String:Track]=[:]
     private let imageMemory = NSCache<NSString, NSImage>()
-    private var imageJobs: [String: Task<NSImage?, Never>] = [:]
+    private let imageWork=ArtworkWorkPool()
+    private(set) var windowVisible=true
+    private var idleTrimTask:Task<Void,Never>?
     private var generation = UUID()
     @Published private(set) var librarySyncWorking=false
     @Published var spotifyImportActivity: (id:UUID,detail:String)?
@@ -561,9 +575,10 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             self.constrainedMemory = !self.pressure.data.contains(.normal)
             if self.constrainedMemory {
-                self.imageMemory.removeAllObjects()
+                self.trimTransientMemory()
                 self.cancelStage()
             }
+            self.adjustArtworkBudget()
             self.pumpDownloads()
         }
         pressure.resume()
@@ -572,6 +587,7 @@ final class AppModel: ObservableObject {
             .receive(on:DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
+                self?.adjustArtworkBudget()
                 self?.pumpDownloads()
             }
         networkMonitor.pathUpdateHandler={ [weak self] path in
@@ -579,8 +595,7 @@ final class AppModel: ObservableObject {
             Task { @MainActor in self?.updateNetwork(missing) }
         }
         networkMonitor.start(queue:DispatchQueue(label:"noise.connectivity",qos:.utility))
-        imageMemory.countLimit = 120
-        imageMemory.totalCostLimit = 64 * 1024 * 1024
+        adjustArtworkBudget()
         karaoke.resolve = { [weak self] id in
             guard let self, let song=self.track(id) else { return nil }
             return self.karaokeSource(song)
@@ -630,7 +645,48 @@ final class AppModel: ObservableObject {
         player.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
             self.enqueueState(snapshot,name:"playback")
+            if !self.player.wantsLocalPlayback{self.scheduleIdleTrim()}
         }
+    }
+    func setWindowVisibility(_ visible:Bool,parked:Bool){
+        if presentation.windowParked != parked{presentation.windowParked=parked}
+        guard windowVisible != visible else{return}
+        windowVisible=visible;presentation.visualsActive=visible
+        player.setVisualsActive(visible)
+        idleTrimTask?.cancel();idleTrimTask=nil
+        adjustArtworkBudget()
+        if visible{
+            // Bring remote state up to date promptly after an idle interval.
+            wakeDeviceSnapshot();accountQueueReplica.wake();roomQueueReplica.wake();share.signal()
+        }else{
+            // The lyrics are a visual request, not part of the audio stream.
+            if lyricsLoading || lyricsTask != nil{lyricsTask?.cancel();lyricsTask=nil;lyricEpoch=UUID();lyricsLoading=false;lyricsTrackID=nil}
+            scheduleIdleTrim()
+        }
+        pumpDownloads()
+    }
+    private func scheduleIdleTrim(){
+        guard !windowVisible,idleTrimTask==nil else{return}
+        idleTrimTask=Task{[weak self] in
+            do{try await Task.sleep(for:.seconds(12))}catch{return}
+            guard let self,!self.windowVisible else{return}
+            self.trimTransientMemory();self.player.releaseIdleResources();self.idleTrimTask=nil
+        }
+    }
+    private func adjustArtworkBudget(){
+        let process=ProcessInfo.processInfo
+        let reduced=constrainedMemory || !windowVisible || process.isLowPowerModeEnabled
+        let smallMemory=process.physicalMemory<=8*1024*1024*1024
+        imageMemory.countLimit=reduced ? 24:(smallMemory ? 80:120)
+        imageMemory.totalCostLimit=(reduced ? 12:(smallMemory ? 32:48))*1024*1024
+        imageWork.setLimit(reduced ? 1:(smallMemory ? 2:3))
+    }
+    private func trimTransientMemory(){
+        imageMemory.removeAllObjects()
+        paletteCache.removeAll();albumCache.removeAll();artistCache.removeAll()
+        rankedSearchCache.removeAll();groupedSearchCache.removeAll();featuredSearchCache.removeAll()
+        automaticWantedCache=nil;playlistMixIndexes.removeAll();lyricsSession.removeAll()
+        if !recommendationWorking && !djWorking{graphCache=nil;graphCacheOffline=nil}
     }
     @Published private(set) var socialDirectory:SocialDirectory?
     @Published private(set) var socialBusy=false
@@ -759,7 +815,7 @@ final class AppModel: ObservableObject {
     func playlist(_ id: String) -> Playlist? { playlistByID[id] }
     func mixIndex(_ playlist:Playlist)->PlaylistMixPairIndex{
         if let cached=playlistMixIndexes[playlist.id]{return cached}
-        let value=playlist.mixIndex;playlistMixIndexes[playlist.id]=value;return value
+        let value=playlist.mixIndex;if playlistMixIndexes.count>=32{playlistMixIndexes.removeAll(keepingCapacity:true)};playlistMixIndexes[playlist.id]=value;return value
     }
     func items(_ playlist: Playlist) -> [Track] { playlist.trackIDs.compactMap { byID[$0] } }
     func playlistTiles(_ playlist:Playlist)->[Track]{
@@ -852,7 +908,7 @@ final class AppModel: ObservableObject {
     func closeExpandedPlayer(){expandedPlayer=false}
     func navigate(_ next: Route, topLevel: Bool = false) {
         if route == next { return }
-        if topLevel { history = [] } else { history.append(route) }
+        if topLevel { history = [] } else { history.append(route);if history.count>64{history.removeFirst(history.count-64)} }
         route = next
     }
     func back() { if let previous = history.popLast() { route = previous } }
@@ -935,7 +991,7 @@ final class AppModel: ObservableObject {
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
         loadTask?.cancel(); loadTask = nil; syncTask?.cancel(); syncTask = nil;librarySyncWorking=false;spotifyImportActivity=nil;statsTask?.cancel();statsTask=nil;momentsTask?.cancel();momentsTask=nil;moments=MomentJournal();momentLastSync = .distantPast; lyricsTask?.cancel(); folderTask?.cancel()
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];downloadProgressUpdate=[:];offlinePrefs=OfflinePreferences();lyrics=nil;lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
-        coverColors=[];playlistCoverBusy=[];imageJobs.values.forEach { $0.cancel() }; imageJobs = [:]; imageMemory.removeAllObjects()
+        coverColors=[];playlistCoverBusy=[];imageWork.cancelAll(); imageMemory.removeAllObjects()
         tracks=[];stagedIDs=[];byID=[:];albumCache=[:];artistCache=[:];downloadManifest = [];manifestByID=[:]
         player.stop();closeExpandedPlayer();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
     }
@@ -1699,14 +1755,16 @@ final class AppModel: ObservableObject {
             while !Task.isCancelled{
                 guard let self,generation==epoch,account != nil,!isOffline else{return}
                 await deviceStep(epoch:epoch)
-                do{try await Task.sleep(for:.seconds(1))}catch{return}
+                let idle = !windowVisible && !player.wantsLocalPlayback && remoteDeviceLabel==nil && !share.active && deviceCommands.isEmpty
+                do{try await Task.sleep(for:.seconds(idle ? 3:1),tolerance:.milliseconds(100))}catch{return}
             }
         }
         playbackQueueLoop=Task{[weak self] in
             while !Task.isCancelled{
                 guard let self,generation==epoch,account != nil,!isOffline else{return}
                 await syncPlaybackQueue(epoch:epoch)
-                do{try await Task.sleep(for:.seconds(1))}catch{return}
+                let idle = !windowVisible && !player.wantsLocalPlayback && remoteDeviceLabel==nil && !share.active
+                do{try await Task.sleep(for:.seconds(idle ? 3:1),tolerance:.milliseconds(100))}catch{return}
             }
         }
     }
@@ -2429,7 +2487,7 @@ final class AppModel: ObservableObject {
             momentsTask?.cancel();momentsTask=nil
             if isOffline {
                 loadTask?.cancel();deltaTask?.cancel();syncTask?.cancel();statsTask?.cancel()
-                imageJobs.values.forEach{$0.cancel()}
+                imageWork.cancelAll()
                 online=false;syncStatus=journal.pending.isEmpty ? "Modo sin conexión":"Cambios pendientes · sin conexión"
                 statsStatus="Estadísticas locales"
                 share.stop(markHost:true);friendActivity.stop();inbox.stop();importer.suspend();importGenres.suspend();telegram.suspend();karaokeRelay.stop();stopDeviceLoop();preview.stop(resume:false)
@@ -2617,7 +2675,7 @@ final class AppModel: ObservableObject {
                 else{player.refreshPreparedAudio()}
                 karaoke.pump()
                 // Cover caching is independent, never holds a queue slot.
-                Task{[weak self] in if let self,self.generation==epoch{_ = await self.artwork(job.track)}}
+                Task{[weak self] in if let self,self.generation==epoch{_ = await self.artwork(job.track,maxPixel:128)}}
             }catch{
                 guard generation==epoch else{return}
                 if Task.isCancelled{
@@ -2652,15 +2710,24 @@ final class AppModel: ObservableObject {
         rows.lazy.flatMap{[$0.artist]+($0.artists ?? [])}.first{$0.folded==key} ?? key
     }
     func cachedArtistPhoto(_ name:String)async->NSImage?{
-        let epoch=generation,data=await artistPhotos.cached(name)
-        guard generation==epoch,let data else{return nil}
-        return NSImage(data:data)
+        let epoch=generation,photos=artistPhotos,key="artist-thumb|"+name.folded+"|"+artistPhotoRevision.uuidString
+        if let image=imageMemory.object(forKey:key as NSString){return image}
+        return await imageWork.load(key){[weak self] in
+            guard let data=await photos.cached(name),!Task.isCancelled else{return nil}
+            let decoded=await Task.detached(priority:.utility){Self.decodeCover(data,maxPixel:512)}.value
+            guard let self,self.generation==epoch,!Task.isCancelled,let decoded else{return nil}
+            return self.coverImage(decoded,key:key)
+        }
     }
     func refreshArtistPhoto(_ name:String,profile:Bool)async->NSImage?{
         guard account != nil,!isOffline,let client else{return nil}
-        let epoch=generation,data=await artistPhotos.refresh(name,client:client,profile:profile)
-        guard generation==epoch,!Task.isCancelled,let data else{return nil}
-        return NSImage(data:data)
+        let epoch=generation,photos=artistPhotos,key="artist-thumb|"+name.folded+"|"+artistPhotoRevision.uuidString
+        return await imageWork.load(key+"|refresh|"+String(profile)){[weak self] in
+            guard let data=await photos.refresh(name,client:client,profile:profile),!Task.isCancelled else{return nil}
+            let decoded=await Task.detached(priority:.utility){Self.decodeCover(data,maxPixel:512)}.value
+            guard let self,self.generation==epoch,!Task.isCancelled,let decoded else{return nil}
+            return self.coverImage(decoded,key:key)
+        }
     }
     func choosePlaylistCover(_ playlist:Playlist){
         guard !playlistCoverBusy.contains(playlist.id)else{return}
@@ -2680,12 +2747,12 @@ final class AppModel: ObservableObject {
         }
     }
     private struct DecodedCover:@unchecked Sendable{let cg:CGImage}
-    nonisolated private static func decodeCover(_ data:Data)->DecodedCover?{
+    nonisolated private static func decodeCover(_ data:Data,maxPixel:Int=1024)->DecodedCover?{
         guard let source=CGImageSourceCreateWithData(data as CFData,nil),
               let cg=CGImageSourceCreateThumbnailAtIndex(source,0,[
                 kCGImageSourceCreateThumbnailFromImageAlways:true,
                 kCGImageSourceCreateThumbnailWithTransform:true,
-                kCGImageSourceThumbnailMaxPixelSize:1024,
+                kCGImageSourceThumbnailMaxPixelSize:maxPixel,
                 kCGImageSourceShouldCacheImmediately:true
               ] as CFDictionary) else{return nil}
         return DecodedCover(cg:cg)
@@ -2696,78 +2763,66 @@ final class AppModel: ObservableObject {
         if let key{imageMemory.setObject(image,forKey:key as NSString,cost:cg.width*cg.height*4)}
         return image
     }
-    func personalArtwork(_ value:String)async->NSImage?{
+    func personalArtwork(_ value:String,maxPixel:Int=1024)async->NSImage?{
         let epoch=generation
         if !PersonalCover.validReference(value){
-            let decoded=await Task.detached(priority:.utility){PersonalCover.bytes(value).flatMap{Self.decodeCover($0)}}.value
+            let decoded=await Task.detached(priority:.utility){PersonalCover.bytes(value).flatMap{Self.decodeCover($0,maxPixel:maxPixel)}}.value
             guard generation==epoch,!Task.isCancelled,let decoded else{return nil}
             return coverImage(decoded)
         }
-        let key="personal:"+value,currentStore=store
-        if let image=imageMemory.object(forKey:key as NSString){return image}
-        if let job=imageJobs[key]{let image=await job.value;return generation==epoch ? image:nil}
-        let job=Task<NSImage?,Never>{[weak self] in
+        let key="personal:"+value,currentStore=store, memoryKey=key+"|"+String(maxPixel)
+        if let image=imageMemory.object(forKey:memoryKey as NSString){return image}
+        return await imageWork.load(memoryKey){[weak self] in
             let cached=await Task.detached(priority:.utility){()->DecodedCover? in
                 guard let url=currentStore.artwork(key),let data=try? Data(contentsOf:url),
                       PersonalCover.validJPEG(data),PersonalCover.reference(data)==value else{return nil}
-                return Self.decodeCover(data)
+                return Self.decodeCover(data,maxPixel:maxPixel)
             }.value
             guard let self,self.generation==epoch,!Task.isCancelled else{return nil}
-            if let cached{return self.coverImage(cached,key:key)}
+            if let cached{return self.coverImage(cached,key:memoryKey)}
             guard !self.isOffline,let client=self.client,let uid=self.account?.id else{return nil}
             do{
                 let data=try await client.personalCover(value,expectedUID:uid)
                 let decoded=await Task.detached(priority:.utility){()->DecodedCover? in
-                    guard let image=Self.decodeCover(data)else{return nil}
+                    guard let image=Self.decodeCover(data,maxPixel:maxPixel)else{return nil}
                     _=try? currentStore.cacheArtwork(data,key:key);return image
                 }.value
                 guard self.generation==epoch,!Task.isCancelled,let decoded else{return nil}
-                return self.coverImage(decoded,key:key)
+                return self.coverImage(decoded,key:memoryKey)
             }catch{return nil}
         }
-        imageJobs[key]=job
-        let image=await job.value
-        guard generation==epoch else{return nil}
-        imageJobs[key]=nil
-        return image
     }
-    func artwork(_ track:Track)async->NSImage?{
+    func artwork(_ track:Track,maxPixel:Int=1024)async->NSImage?{
         let epoch=generation
         if let cover=track.cover,cover.hasPrefix("data:"){
             let decoded=await Task.detached(priority:.utility){()->DecodedCover? in
                 guard let comma=cover.firstIndex(of:","),let data=Data(base64Encoded:String(cover[cover.index(after:comma)...]))else{return nil}
-                return Self.decodeCover(data)
+                return Self.decodeCover(data,maxPixel:maxPixel)
             }.value
             guard generation==epoch,!Task.isCancelled,let decoded else{return nil}
             return coverImage(decoded)
         }
         guard let key=track.coverKey else{return nil}
-        let currentStore=store
-        if let image=imageMemory.object(forKey:key as NSString){return image}
-        if let job=imageJobs[key]{let image=await job.value;return generation==epoch ? image:nil}
-        let job=Task<NSImage?,Never>{[weak self] in
+        let currentStore=store,memoryKey=key+"|"+String(maxPixel)
+        if let image=imageMemory.object(forKey:memoryKey as NSString){return image}
+        return await imageWork.load(memoryKey){[weak self] in
             let cached=await Task.detached(priority:.utility){()->DecodedCover? in
                 guard let url=currentStore.artwork(key),let data=try? Data(contentsOf:url)else{return nil}
-                return Self.decodeCover(data)
+                return Self.decodeCover(data,maxPixel:maxPixel)
             }.value
             guard let self,self.generation==epoch,!Task.isCancelled else{return nil}
-            if let cached{return self.coverImage(cached,key:key)}
+            if let cached{return self.coverImage(cached,key:memoryKey)}
             guard !track.isLocal,!self.isOffline,let client=self.client else{return nil}
             do{
                 let data=try await client.artwork(key)
                 let decoded=await Task.detached(priority:.utility){()->DecodedCover? in
-                    guard let image=Self.decodeCover(data)else{return nil}
+                    guard let image=Self.decodeCover(data,maxPixel:maxPixel)else{return nil}
                     _=try? currentStore.cacheArtwork(data,key:key);return image
                 }.value
                 guard self.generation==epoch,!Task.isCancelled,let decoded else{return nil}
-                return self.coverImage(decoded,key:key)
+                return self.coverImage(decoded,key:memoryKey)
             }catch{return nil}
         }
-        imageJobs[key]=job
-        let image=await job.value
-        guard generation==epoch else{return nil}
-        imageJobs[key]=nil
-        return image
     }
     func setLyricsPreferences(_ prefs:LyricPreferences){
         guard prefs != lyricPrefs else{return}
@@ -2804,7 +2859,7 @@ final class AppModel: ObservableObject {
             lyricsTask=Task { [weak self] in
                 let result=await Task.detached(priority:.utility){LocalLyrics.read(beside:url)}.value
                 guard let self,self.generation==epoch,self.lyricEpoch==request,!Task.isCancelled else{return}
-                self.lyricsLoading=false
+                self.lyricsLoading=false;self.lyricsTask=nil
                 if let result { self.lyrics=result }
                 else if !self.isOffline { self.loadLyrics(for:track,checkLocal:false) }
             }
@@ -2842,7 +2897,7 @@ final class AppModel: ObservableObject {
                 }
                 guard generation==epoch,lyricEpoch==request,!Task.isCancelled else{return}
                 if let doc=lyrics{
-                    if lyricsSession.count>=40{lyricsSession.removeAll()}
+                    if lyricsSession.count>=12{lyricsSession.removeAll(keepingCapacity:true)}
                     lyricsSession[cacheKey]=doc
                     if doc.rank(preferences:prefs)>0 {
                         try? await LyricDiskCache.shared.write(doc,disk:currentStore,trackID:track.id,variant:cacheKey)

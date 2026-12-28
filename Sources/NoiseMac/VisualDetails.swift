@@ -30,6 +30,7 @@ struct HeroAtmosphere:View {
     @ObservedObject var model:AppModel
     let track:Track
     @State private var artwork:NSImage?
+    @Environment(\.noiseVisualsActive) private var visualsActive
     @State private var tones:[UInt32]=[]
     @Environment(\.accessibilityReduceMotion) private var systemReduce
     @AppStorage("noiseDisableMotion") private var disableMotion=false
@@ -50,8 +51,9 @@ struct HeroAtmosphere:View {
                     center:.topTrailing,startRadius:0,endRadius:max(proxy.size.width*0.7,200))
             }.frame(width:proxy.size.width,height:proxy.size.height).clipped()
         }.allowsHitTesting(false).accessibilityHidden(true)
-            .task(id:track.id+"|"+(model.account?.id ?? "")+"|"+String(model.isOffline)) {
-                let image=await model.artwork(track)
+            .task(id:track.id+"|"+(model.account?.id ?? "")+"|"+String(model.isOffline)+"|"+String(visualsActive)) {
+                guard visualsActive else{artwork=nil;tones=[];return}
+                let image=await model.artwork(track,maxPixel:512)
                 guard !Task.isCancelled else { return }
                 let palette:[UInt32]
                 if let image,let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil) {
@@ -105,8 +107,9 @@ struct FocusedNavSurface:ViewModifier {
 struct AudioOrbit:View {
     var player:NativePlayer
     var animate:Bool
+    @Environment(\.noiseVisualsActive) private var visualsActive
     var body:some View {
-        TimelineView(.animation(minimumInterval:1.0/24,paused:!animate || !player.playing || !player.usingPCM)) { clock in
+        TimelineView(.animation(minimumInterval:1.0/24,paused:!visualsActive || !animate || !player.playing || !player.usingPCM)) { clock in
             let amplitude=animate ? min(1,max(0,player.visualAmplitude*2.2)):0
             Canvas { context,size in
                 let center=CGPoint(x:size.width/2,y:size.height/2)

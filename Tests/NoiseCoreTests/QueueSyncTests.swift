@@ -4,6 +4,15 @@ import XCTest
 final class QueueSyncTests:XCTestCase{
     private let a="10000000-0000-0000-0000-000000000001"
     private let b="10000000-0000-0000-0000-000000000002"
+    func testReplicaPollStartsDueAndWakeIsSafe()async{
+        await MainActor.run{
+            let replica=QueueReplica()
+            XCTAssertTrue(replica.isPollDue(room:nil))
+            XCTAssertTrue(replica.isPollDue(room:"room"))
+            replica.reset();replica.wake()
+            XCTAssertTrue(replica.isPollDue(room:nil))
+        }
+    }
     func testCatalogQueuePreservesDuplicatesAndIndex(){
         let source=PlaybackSnapshot(trackIDs:["local:one",a,b,a,"local:two"],index:3,position:17,shuffle:true,repeatMode:"all",volume:0.5,originPlaylist:"playlist")
         guard let state=QueueState(source)else{return XCTFail("missing queue")}

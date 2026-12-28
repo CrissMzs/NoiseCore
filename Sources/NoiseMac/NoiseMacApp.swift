@@ -47,6 +47,8 @@ struct NoiseMacApp: App {
 /// AppModel's high-frequency notifications do not recreate the scene or sheet.
 @MainActor
 final class MacPresentationState:ObservableObject {
+    @Published var visualsActive=true
+    @Published var windowParked=false
     @Published var settings=false
     @Published var mix:MixEditorContext?
 }
@@ -57,12 +59,16 @@ private struct MacWindowHost:View{
     @State private var themeRevision=0
     var body:some View{
         let _=themeRevision
-        MainView(model:model).equatable()
+        Group{
+            if presentation.windowParked && !presentation.settings && presentation.mix==nil{Color.clear}
+            else{MainView(model:model).equatable()}
+        }
             .preferredColorScheme(model.theme == .light ? .light : model.theme == .system ? nil:.dark)
             .tint(model.color)
             .sheet(isPresented:$presentation.settings){SettingsView(model:model)}
             .sheet(item:$presentation.mix){context in MixEditorView(model:model,context:context)}
             .onReceive(model.artworkChanges){_ in themeRevision+=1}
+            .environment(\.noiseVisualsActive,presentation.visualsActive)
     }
 }
 

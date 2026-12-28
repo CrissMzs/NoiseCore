@@ -180,6 +180,7 @@ private struct DesktopVolumePanel:View{
 
 @MainActor
 struct DesktopLyricsSidebar:View{
+    @Environment(\.noiseVisualsActive) private var visualsActive
     @ObservedObject var model:AppModel
     @ObservedObject var player:NativePlayer
     let colors:NoiseColors
@@ -196,10 +197,11 @@ struct DesktopLyricsSidebar:View{
                     Text(song.artistLabel).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
                 }
                 Divider()
-                LyricsPanel(model:model,player:player,colors:colors)
+                if visualsActive{LyricsPanel(model:model,player:player,colors:colors)}
             }else{EmptyMessage(icon:"quote.bubble",title:"Letras",detail:"Reproduce una canción.")}
         }.padding(14).frame(maxHeight:.infinity,alignment:.topLeading).background(colors.panel).clipped()
-            .task(id:[player.track?.id ?? "",model.account?.id ?? "",String(model.isOffline)].joined(separator:"|")){
+            .task(id:[player.track?.id ?? "",model.account?.id ?? "",String(model.isOffline),String(visualsActive)].joined(separator:"|")){
+                guard visualsActive else{return}
                 if model.lyricsTrackID != player.track?.id || (model.lyrics == nil && !model.lyricsLoading){model.loadLyrics(for:player.track)}
             }
     }
@@ -207,8 +209,10 @@ struct DesktopLyricsSidebar:View{
 
 @MainActor
 struct FullPlayer: View {
-    @ObservedObject var model:AppModel
-    @ObservedObject var player:NativePlayer
+    let model:AppModel
+    let player:NativePlayer
+    @State private var revision=0
+    @Environment(\.noiseVisualsActive) private var visualsActive
     @Environment(\.colorScheme) private var scheme
     @State private var backgroundArt:NSImage?
     @State private var extracted:Color?
@@ -224,6 +228,7 @@ struct FullPlayer: View {
         return value
     }
     var body:some View{
+        let _=revision
         GeometryReader{g in
             let left=max(150,min(430,g.size.width*0.43-40))
             let cover=max(82,min(left,g.size.height-240))
@@ -258,11 +263,7 @@ struct FullPlayer: View {
                                     IconButton(symbol:model.isLiked(song) ? "heart.fill":"heart",label:"Favorito",color:model.isLiked(song) ? colors.accent:.white,size:21){model.toggleFavorite(song)}
                                 }
                             }
-                            HStack(spacing:8){
-                                Text(durationLabel(player.timelinePosition))
-                                PlayerTimeline(model:model,player:player,accent:colors.accent,compact:true)
-                                Text(durationLabel(player.timelineDuration))
-                            }.font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.70))
+                            ExpandedTimeline(model:model,player:player,accent:colors.accent)
                             HStack(spacing:24){
                                 IconButton(symbol:"backward.end.fill",label:"Anterior",color:.white,size:24){player.previous()}
                                 Button{player.toggle()}label:{
@@ -275,8 +276,8 @@ struct FullPlayer: View {
                             }.frame(maxWidth:.infinity)
                             if let error=player.error{Text(error).font(.caption2).foregroundStyle(.red).lineLimit(2)}
                         }.frame(width:left)
-                        LyricsPanel(model:model,player:player,colors:colors,minimal:true)
-                            .frame(maxWidth:.infinity,maxHeight:.infinity)
+                        if visualsActive{LyricsPanel(model:model,player:player,colors:colors,minimal:true)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity)}
                     }.padding(.horizontal,32).padding(.vertical,18).frame(maxWidth:.infinity,maxHeight:.infinity)
                 }
             }
@@ -310,10 +311,11 @@ struct FullPlayer: View {
                     }.clipped()
                 }.allowsHitTesting(false)
             }
-            .task(id:[player.track?.id ?? "",model.account?.id ?? "",String(model.isOffline),String(dynamic)].joined(separator:"|")){
+            .task(id:[player.track?.id ?? "",model.account?.id ?? "",String(model.isOffline),String(dynamic),String(visualsActive)].joined(separator:"|")){
+                guard visualsActive else{backgroundArt=nil;artTones=[];extracted=nil;return}
                 if model.lyricsTrackID != player.track?.id || (model.lyrics == nil && !model.lyricsLoading){model.loadLyrics(for:player.track)}
                 if let song=player.track{
-                    let art=await model.artwork(song)
+                    let art=await model.artwork(song,maxPixel:512)
                     guard !Task.isCancelled else{return}
                     withAnimation(reduceMotion || disableMotion ? nil:.easeInOut(duration:0.35)){backgroundArt=art;extracted=nil;artTones=[]}
                     if let cg=art?.cgImage(forProposedRect:nil,context:nil,hints:nil){
@@ -327,11 +329,30 @@ struct FullPlayer: View {
                     }
                 }else{backgroundArt=nil;artTones=[]}
             }
+            .onReceive(player.$track.removeDuplicates()){_ in revision+=1}
+            .onReceive(player.$playing.removeDuplicates()){_ in revision+=1}
+            .onReceive(player.$loading.removeDuplicates()){_ in revision+=1}
+            .onReceive(player.$error.removeDuplicates()){_ in revision+=1}
+            .onReceive(player.$flowMode.combineLatest(player.$djMode,player.$momentsMode)){_ in revision+=1}
+            .onReceive(model.layoutChanges){_ in revision+=1}
             .onAppear {player.useVisualMeter(visualMeterActive,owner:"expanded")}
             .onDisappear {player.useVisualMeter(false,owner:"expanded")}
             .onChange(of:visualMeterActive){_,value in player.useVisualMeter(value,owner:"expanded")}
     }
-    private var visualMeterActive:Bool{!disableWaves && !disableMotion && !reduceMotion && player.track != nil}
+    private var visualMeterActive:Bool{visualsActive && !disableWaves && !disableMotion && !reduceMotion && player.track != nil}
+}
+@MainActor
+private struct ExpandedTimeline:View{
+    let model:AppModel
+    @ObservedObject var player:NativePlayer
+    let accent:Color
+    var body:some View{
+        HStack(spacing:8){
+            Text(durationLabel(player.timelinePosition))
+            PlayerTimeline(model:model,player:player,accent:accent,compact:true)
+            Text(durationLabel(player.timelineDuration))
+        }.font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.70))
+    }
 }
 @MainActor
 struct LyricsPanel: View {
@@ -371,9 +392,12 @@ struct LyricsPanel: View {
 }
 @MainActor
 struct QueueView: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject var player: NativePlayer
+    let model: AppModel
+    let player: NativePlayer
+    @State private var revision=0
     var body: some View {
+        let _=revision
+        let rows=model.visibleQueue()
         VStack(alignment: .leading, spacing: 15) {
             SectionTitle(title:player.flowMode ? "Nøise Flow":"Cola de reproducción")
             if player.track != nil,!model.queueReadOnly{
@@ -382,10 +406,10 @@ struct QueueView: View {
                 else if !model.recommendationStatus.isEmpty{Text(model.recommendationStatus).font(.caption).foregroundStyle(.secondary)}
             }
             if model.queueReadOnly{Text("Cola del dispositivo o anfitrión · solo lectura").font(.caption).foregroundStyle(.secondary)}
-            if model.visibleQueue().isEmpty { EmptyMessage(icon: "list.bullet", title: "Tu cola está vacía", detail: "Añade canciones para reproducirlas a continuación.") }
+            if rows.isEmpty { EmptyMessage(icon: "list.bullet", title: "Tu cola está vacía", detail: "Añade canciones para reproducirlas a continuación.") }
             else {
                 LazyVStack(spacing:6){
-                ForEach(model.visibleQueue()) { row in
+                ForEach(rows) { row in
                     let index=row.id, song=row.track
                     HStack(spacing: 12) {
                         Button { if !model.queueReadOnly{player.jump(to: index)} } label: {
@@ -408,5 +432,14 @@ struct QueueView: View {
                 }
             }
         }
+        .onReceive(player.$queue.removeDuplicates()){_ in revision+=1}
+        .onReceive(player.$index.removeDuplicates()){_ in revision+=1}
+        .onReceive(player.$automaticIDs.removeDuplicates()){_ in revision+=1}
+        .onReceive(player.$flowMode.removeDuplicates()){_ in revision+=1}
+        .onReceive(model.$displayedRemoteQueue.removeDuplicates()){_ in revision+=1}
+        .onReceive(model.$recommendationWorking.removeDuplicates()){_ in revision+=1}
+        .onReceive(model.$recommendationStatus.removeDuplicates()){_ in revision+=1}
+        .onReceive(model.transportChanges){_ in revision+=1}
+        .onReceive(model.artworkChanges){_ in revision+=1}
     }
 }

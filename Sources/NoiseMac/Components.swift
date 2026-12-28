@@ -42,11 +42,12 @@ struct NoiseMark: View {
 @MainActor
 struct PlayingNoiseMark: View {
     let playing: Bool
+    @Environment(\.noiseVisualsActive) private var visualsActive
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("noiseDisableMotion") private var disableMotion=false
     private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     var body: some View {
-        if playing && !reduceMotion {
+        if visualsActive && playing && !reduceMotion {
             TimelineView(.animation(minimumInterval: 1.0/24.0)) { context in
                 GeometryReader { g in
                     let time=context.date.timeIntervalSinceReferenceDate
@@ -67,6 +68,7 @@ struct PlayingNoiseMark: View {
 @MainActor
 struct ArtistPortrait:View{
     @ObservedObject var model:AppModel
+    @Environment(\.noiseVisualsActive) private var visualsActive
     let name:String
     var fallback:Track?
     var radius:CGFloat=10
@@ -79,8 +81,9 @@ struct ArtistPortrait:View{
             }else{SongArt(model:model,track:fallback,radius:radius)}
         }.clipShape(RoundedRectangle(cornerRadius:radius))
         .aspectRatio(1,contentMode:.fit)
-        .task(id:(model.account?.id ?? "local")+"|"+name+"|"+String(profile)+"|"+model.artistPhotoRevision.uuidString){
+        .task(id:(model.account?.id ?? "local")+"|"+name+"|"+String(profile)+"|"+model.artistPhotoRevision.uuidString+"|"+String(visualsActive)){
             image=nil
+            guard visualsActive else{return}
             let cached=await model.cachedArtistPhoto(name)
             if !Task.isCancelled{image=cached}
             guard !Task.isCancelled else{return}
@@ -97,6 +100,9 @@ struct SongArt: View {
     var personalCover:String?=nil
     @State private var image: NSImage?
     @State private var loadedKey: String?
+    @State private var pixelSize=0
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.noiseVisualsActive) private var visualsActive
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("noiseDisableMotion") private var disableMotion=false
     private var reduceMotion:Bool{systemReduceMotion || disableMotion}
@@ -107,14 +113,21 @@ struct SongArt: View {
         let cover=personalCover ?? ""
         return [account,trackID,key,cover].joined(separator:"|")
     }
-    private var taskKey:String{artworkKey+"|"+String(model.isOffline)}
+    private var taskKey:String{artworkKey+"|"+String(model.isOffline)+"|"+String(pixelSize)+"|"+String(visualsActive)}
+    private func measure(_ size:CGSize){
+        let pixels=max(size.width,size.height)*displayScale
+        guard pixels.isFinite,pixels>0 else{return}
+        let tier=[128,256,512,1024].first{CGFloat($0)>=pixels} ?? 1024
+        if pixelSize != tier{pixelSize=tier}
+    }
     private func loadImage()async{
-        let key=artworkKey
+        guard visualsActive,pixelSize>0 else{image=nil;loadedKey=nil;return}
+        let key=artworkKey+"|"+String(pixelSize),size=pixelSize
         if loadedKey != key { image=nil;loadedKey=nil }
         var result:NSImage?
-        if let personalCover{result=await model.personalArtwork(personalCover)}
-        if result == nil,let track{result=await model.artwork(track)}
-        guard !Task.isCancelled,artworkKey==key else{return}
+        if let personalCover{result=await model.personalArtwork(personalCover,maxPixel:size)}
+        if result == nil,let track{result=await model.artwork(track,maxPixel:size)}
+        guard !Task.isCancelled,visualsActive,artworkKey+"|"+String(pixelSize)==key else{return}
         if let result{
             withAnimation(reduceMotion ? nil:.easeOut(duration:0.20)){image=result;loadedKey=key}
         }
@@ -123,11 +136,12 @@ struct SongArt: View {
         let _=appearanceRevision
         ZStack {
             RoundedRectangle(cornerRadius: radius).fill(LinearGradient(colors: [model.color.opacity(0.38), model.color.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            if loadedKey == artworkKey, let image { GeometryReader { g in Image(nsImage: image).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped() }.transition(.opacity) }
+            if loadedKey == artworkKey+"|"+String(pixelSize), let image { GeometryReader { g in Image(nsImage: image).resizable().scaledToFill().frame(width: g.size.width, height: g.size.height).clipped() }.transition(.opacity) }
             else { GeometryReader{g in NoiseMark().padding(min(15,g.size.width*0.18)).foregroundStyle(model.color.opacity(0.62))} }
         }
         .clipShape(RoundedRectangle(cornerRadius: radius))
         .aspectRatio(1, contentMode: .fit)
+        .background{GeometryReader{g in Color.clear.onAppear{measure(g.size)}.onChange(of:g.size){_,size in measure(size)}}}
         .task(id:taskKey){await loadImage()}
         .onReceive(model.artworkChanges){_ in appearanceRevision+=1}
     }
@@ -276,7 +290,7 @@ struct TrackList: View {
 }
 @MainActor
 struct CoverCard: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     var song: Track?
     var title: String
     var subtitle: String
