@@ -67,7 +67,8 @@ struct PlayingNoiseMark: View {
 }
 @MainActor
 struct ArtistPortrait:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var appearanceRevision=0
     @Environment(\.noiseVisualsActive) private var visualsActive
     let name:String
     var fallback:Track?
@@ -75,6 +76,7 @@ struct ArtistPortrait:View{
     var profile=false
     @State private var image:NSImage?
     var body:some View{
+        let _=appearanceRevision
         ZStack{
             if let image{
                 GeometryReader{g in Image(nsImage:image).resizable().scaledToFill().frame(width:g.size.width,height:g.size.height).clipped()}
@@ -89,6 +91,8 @@ struct ArtistPortrait:View{
             guard !Task.isCancelled else{return}
             if let updated=await model.refreshArtistPhoto(name,profile:profile),!Task.isCancelled{image=updated}
         }
+        .onReceive(model.artworkChanges){_ in appearanceRevision+=1}
+        .onReceive(model.$artistPhotoRevision.removeDuplicates().receive(on:RunLoop.main)){_ in appearanceRevision+=1}
     }
 }
 @MainActor
@@ -279,11 +283,16 @@ struct TrackList: View {
     var numbered: Bool = false
     var playlistID: String? = nil
     var playbackContext:[Track]?=nil
+    @State private var visibleLimit=80
     var body: some View {
         if tracks.isEmpty { EmptyMessage(icon: "music.note", title: "No hay canciones", detail: "Las canciones disponibles aparecerán aquí.") }
         else {
             LazyVStack(spacing: 1) {
-                ForEach(tracks) { song in TrackRow(model: model, player: model.player, song: song, context: playbackContext ?? tracks, showNumber: numbered, removableFrom: playlistID) }
+                ForEach(Array(tracks.prefix(visibleLimit))) { song in TrackRow(model: model, player: model.player, song: song, context: playbackContext ?? tracks, showNumber: numbered, removableFrom: playlistID) }
+                if tracks.count>visibleLimit{
+                    Button("Mostrar más · \(tracks.count-visibleLimit) restantes"){visibleLimit+=80}.buttonStyle(.bordered)
+                        .padding(.vertical,8)
+                }
             }
         }
     }

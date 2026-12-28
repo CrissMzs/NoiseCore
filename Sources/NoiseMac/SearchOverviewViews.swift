@@ -128,12 +128,13 @@ struct SearchResultsPage:View{
 }
 @MainActor
 struct SearchCollectionGrid:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
     let rows:[SearchCollection]
     var libraryStyle=false
+    @State private var visibleLimit=80
     var body:some View{
         LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:14)],alignment:.leading,spacing:18){
-            ForEach(rows){group in
+            ForEach(Array(rows.prefix(visibleLimit))){group in
                 if group.kind == .artist{
                     Button{model.navigate(.artist(group.key))}label:{
                         VStack(alignment:.leading,spacing:7){
@@ -148,6 +149,9 @@ struct SearchCollectionGrid:View{
                     CoverCard(model:model,song:group.tracks.first,title:group.label,subtitle:subtitle){model.navigate(group.kind == .album ? .album(group.key):.genre(group.key))}
                 }
             }
+        }
+        if rows.count>visibleLimit{
+            Button("Mostrar más · \(rows.count-visibleLimit) restantes"){visibleLimit+=80}.buttonStyle(.bordered)
         }
     }
 }

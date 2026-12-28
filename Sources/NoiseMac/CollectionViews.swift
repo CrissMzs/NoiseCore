@@ -143,10 +143,10 @@ struct MusicLibraryPage:View{
             }
             HStack{
                 Button{
-                    if let first=rows.first{model.player.shuffle=false;model.play(first,in:rows)}
+                    if let first=rows.first{model.player.shuffle=false;model.play(first,in:rows,wholeCollection:true)}
                 }label:{Label("Reproducir todo",systemImage:"play.fill")}.buttonStyle(.borderedProminent).disabled(rows.isEmpty)
                 Button{
-                    if let first=rows.randomElement(){model.player.shuffle=true;model.play(first,in:rows)}
+                    if let first=rows.randomElement(){model.player.shuffle=true;model.play(first,in:rows,wholeCollection:true)}
                 }label:{Label("Aleatorio",systemImage:"shuffle")}.disabled(rows.isEmpty)
                 Spacer()
                 if !appliedQuery.isEmpty{Text("\(rows.count) coincidencias").font(.caption).foregroundStyle(.secondary)}

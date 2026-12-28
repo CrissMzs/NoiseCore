@@ -15,6 +15,7 @@ let package = Package(
         .target(name: "NoiseStreamDSP", linkerSettings:[.linkedFramework("MediaToolbox"),.linkedFramework("AudioToolbox"),.linkedFramework("CoreMedia")]),
         .target(name: "NoiseCore",dependencies:["NoiseORT","NoiseMP3"]),
         .executableTarget(name: "NoiseMac", dependencies: ["NoiseCore","NoiseStreamDSP"]),
-        .testTarget(name: "NoiseCoreTests", dependencies: ["NoiseCore"])
+        .testTarget(name: "NoiseCoreTests", dependencies: ["NoiseCore"]),
+        .testTarget(name: "NoiseMacTests", dependencies: ["NoiseMac","NoiseCore"])
     ]
 )

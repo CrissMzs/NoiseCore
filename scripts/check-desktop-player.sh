@@ -89,7 +89,7 @@ moments=(sources/'MomentsViews.swift').read_text().split('private extension Colo
 assert 'model.momentPreview(' in moments and 'model.currentMoment(' not in moments
 assert '@ObservedObject var player' not in moments
 assert 'Task.detached(priority:.utility)' in model.split('func momentPreview(')[1].split('func startMoment')[0]
-assert 'stateWriteQueue.async' in model and 'finishPendingStateWrites()' in model
+assert 'stateWriteQueue.enqueue(key:' in model and 'finishPendingStateWrites()' in model
 mix=(sources/'MixEditorView.swift').read_text()
 native=(sources/'NativePlayer.swift').read_text()
 pcm=(sources/'LocalPCMTransport.swift').read_text()
@@ -131,7 +131,18 @@ assert 'active<limit' in pool and 'job.users.isEmpty' in pool and 'cancelWaiting
 assert 'noiseVisualsActive' in (sources/'MotionCover.swift').read_text()
 assert 'ThumbnailMaxPixelSize:maxPixel' in model and 'physicalMemory<=8*1024*1024*1024' in model
 assert 'if !windowVisible{return 1}' in model and 'suspendIdleClock()' in pcm
-assert 'let rows=model.visibleQueue()' in player and 'player.seekTimeline(slider.doubleValue)' in full
+queue=(sources/'NativeQueueView.swift').read_text()
+assert 'NativeQueueList(model:model)' in player and 'rows=model.visibleQueue()' in queue
+assert 'NSTableViewDataSource,NSTableViewDelegate' in queue and 'tableView.makeView(withIdentifier:cellID' in queue
+assert '.throttle(for:.milliseconds(100)' in queue and 'changes?.cancel()' in queue
+assert 'model.closeQueue()' in player and 'model.toggleQueue()' in player and 'func closeQueue()' in model
+assert 'if model.route == .queue{' in main and '.animation(reduceMotion ? nil:.easeOut(duration:0.16),value:model.route)' not in main
+assert 'case .home,.search,.songs,.recent,.library:individual=true' in model and 'AutoplayQueuePolicy.needed' in model
+assert 'playableUpcomingCount(upTo limit:' in native and 'guard playbackSessionID==session,repeatMode == .off,track != nil' in native
+assert 'let local=await Task.detached(priority:.utility){snapshot.flatMap(QueueState.init)}.value' in model
+assert 'validateLocal:validate' in model and 'savedQueueKey' in native and 'QueueState(snapshot)' not in native
+assert 'player.seekTimeline(slider.doubleValue)' in full
+print('Native queue: virtualized AppKit cells, coalesced state, explicit close, off-main CAS snapshot, single-track ADN radio.')
 print('Resource management: parked window, idle audio teardown, bounded/cancellable artwork, scoped queue updates.')
 system=(Path('Sources/NoiseCore')/'SystemNowPlaying.swift').read_text()
 ios=(Path('Apps/NoiseiOS/Sources')/'MobilePlayer.swift').read_text()

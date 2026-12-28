@@ -1,4 +1,4 @@
-# NøiseCore · 0.83.4
+# NøiseCore · 0.83.5
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,13 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.83.5 · Auditoría de cola, radio y carga de interfaz (macOS)
+
+- Cola en NSTableView con reutilización de celdas, portadas de 128 px cancelables, actualizaciones agrupadas y salida inmediata sin transición de toda la biblioteca. El botón superior alterna la cola y la X vuelve a la ruta anterior.
+- Selección individual en Inicio, Música, Recientes y búsqueda: solo la pista elegida; radio hasta 16 próximas pistas mediante Nøise ADN. Respeta reproducir todo, playlists y álbumes, repetición, modo offline y el aleatorio. La afinidad conservadora permite recomendaciones cuando faltan metadatos sin mezclar géneros/idiomas contradictorios. La cola sincronizada rechaza publicaciones de instantáneas obsoletas; no depende de que esté abierta la vista.
+- Identificadores de cola reutilizados al guardar, filtrado de catálogo y construcción/ranking del grafo cancelables fuera de la UI, coalescencia de escritura local, combinación de estadísticas fuera del actor principal, observación limitada de controles y ventanas de 80 elementos en listas extensas. No altera las tablas del servidor.
+- Pruebas de política de radio, preservación de metadata, escrituras coalescentes y montaje/cierre de tabla macOS con 4096 entradas sintéticas. Las pruebas no sustituyen una sesión real con reproducción, servidor, dispositivos y perfil del usuario.
 
 ## 0.83.4 · Atmósfera en movimiento y reapertura (macOS)
 

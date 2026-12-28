@@ -4,11 +4,14 @@ import NoiseCore
 
 @MainActor
 struct FlowLaunchCard:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
     let player:NativePlayer
+    @State private var working=false
+    @State private var appearanceRevision=0
     @State private var flow=false
     @State private var playing=false
     var body:some View{
+        let _=appearanceRevision
         Button{model.startFlow()}label:{
             HStack(spacing:16){
                 ZStack {
@@ -21,12 +24,14 @@ struct FlowLaunchCard:View{
                     Text(flow ? "Tu sesión está activa":"Una sesión basada en tus gustos y afinidad musical").font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength:4)
-                if model.recommendationWorking{ProgressView().controlSize(.small)}
+                if working{ProgressView().controlSize(.small)}
                 else{Image(systemName:flow ? "arrow.clockwise":"play.circle.fill").font(.system(size:30)).foregroundStyle(model.color)}
             }.padding(18).background(LinearGradient(colors:[model.color.opacity(0.20),model.color.opacity(0.05)],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:15))
-        }.buttonStyle(NoiseCardSurface()).disabled(model.recommendationWorking)
+        }.buttonStyle(NoiseCardSurface()).disabled(working)
         .onReceive(player.$flowMode.removeDuplicates()){flow=$0}
         .onReceive(player.$playing.removeDuplicates()){playing=$0}
+        .onReceive(model.$recommendationWorking.removeDuplicates().receive(on:RunLoop.main)){working=$0}
+        .onReceive(model.artworkChanges){_ in appearanceRevision+=1}
     }
 }
 @MainActor
@@ -44,7 +49,7 @@ struct AutoplaySettingsPanel:View{
             tuning("Variedad",key:\.variety)
             tuning("Descubrimiento",key:\.discovery)
             Button("Restablecer ajustes"){var t=AutoplayTuning();t.enabled=model.autoplayTuning.enabled;model.setAutoplayTuning(t)}.buttonStyle(.bordered)
-        }.onReceive(model.$autoplayTuning.removeDuplicates()){prefs=$0}
+        }.onReceive(model.$autoplayTuning.removeDuplicates().receive(on:RunLoop.main)){prefs=$0}
     }
     private func tuning(_ label:String,key:WritableKeyPath<AutoplayTuning,Double>)->some View{
         TuningSlider(label:label,value:prefs[keyPath:key]){value in

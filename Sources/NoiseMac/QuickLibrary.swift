@@ -1,9 +1,11 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
 struct QuickLibraryButton:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var revision=0
     let song:Track
     let accent:Color
     let inactive:Color
@@ -12,6 +14,7 @@ struct QuickLibraryButton:View{
     @State private var all=false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View{
+        let _=revision
         let liked=model.isLiked(song)
         IconButton(symbol:liked ? "heart.fill":"heart",label:"Favoritas y playlists",color:liked ? accent:inactive,size:size){
             if !liked{model.toggleFavorite(song)}
@@ -55,6 +58,8 @@ struct QuickLibraryButton:View{
                 if model.isOffline,model.account != nil{Text("Los cambios se sincronizarán al reconectar.").font(.caption).foregroundStyle(.secondary)}
             }.padding(16).frame(width:290)
         }
+        .onReceive(model.$libraryRevision.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(model.artworkChanges){_ in revision+=1}
         .onChange(of:song.id){_,_ in expanded=false;all=false}
         .onChange(of:expanded){_,value in if !value{all=false}}
     }

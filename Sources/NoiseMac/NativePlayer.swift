@@ -12,7 +12,21 @@ final class NativePlayer: ObservableObject {
         let progress:Double
     }
     @Published private(set) var coverBlend: CoverBlend?
-    @Published private(set) var queue: [Track] = []
+    @Published private(set) var queue: [Track] = [] {
+        didSet{
+            let ids=queue.map(\.id)
+            if ids != queueTrackIDs{queueTrackIDs=ids;queueRevision &+= 1}
+        }
+    }
+    private var queueTrackIDs:[String]=[]
+    private(set) var queueRevision:UInt=0
+    struct QueueOrderKey:Equatable{
+        let revision:UInt,index:Int,shuffle:Bool,repeatMode:RepeatMode
+        let playlist:String?,album:String?,session:UUID
+    }
+    var queueOrderKey:QueueOrderKey{
+        .init(revision:queueRevision,index:index,shuffle:shuffle,repeatMode:repeatMode,playlist:originPlaylist,album:originAlbum,session:playbackSessionID)
+    }
     @Published private(set) var index: Int = 0
     @Published private(set) var automaticIDs:Set<String>=[]
     @Published private(set) var flowMode=false
@@ -22,6 +36,8 @@ final class NativePlayer: ObservableObject {
     private(set) var playbackSessionID=UUID()
     private(set) var blockedAutomaticIDs:Set<String>=[]
     private var waitingContinuation=false
+    private var radioResetNeeded=false
+    var waitingForRecommendations:Bool{waitingContinuation}
     var onNeedRecommendations:(()->Void)?
     var onPlaybackIntent:(()->Void)?
     var remoteGate:((String,Track?,Double)->Bool)?
@@ -108,14 +124,19 @@ final class NativePlayer: ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var loading = false
     @Published var error: String?
-    @Published var repeatMode: RepeatMode = .off {didSet{if repeatMode != oldValue,!restoringOrder {updateLookahead(resetCommitted:true);saveSnapshot(force:true)}}}
+    @Published var repeatMode: RepeatMode = .off {didSet{
+        if repeatMode != oldValue,!restoringOrder{
+            updateLookahead(resetCommitted:true);saveSnapshot(force:true)
+            if repeatMode == .off{onNeedRecommendations?()}
+        }
+    }}
     private var restoringOrder=false
     @Published var shuffle = false {didSet{
         if shuffle != oldValue,!restoringOrder{
             if shuffle,!pcm.hasCommittedNext,queue.indices.contains(index){
                 queue=Array(queue.prefix(index+1))+queue.dropFirst(index+1).shuffled()
             }
-            updateLookahead(resetCommitted:true);saveSnapshot(force:true)
+            updateLookahead(resetCommitted:true);saveSnapshot(force:true);onNeedRecommendations?()
         }
     }}
     @Published var volume: Double = 0.9 { didSet { player.volume = Float(max(0, min(1, volume)));pcm.setVolume(volume) } }
@@ -178,7 +199,7 @@ final class NativePlayer: ObservableObject {
     private var currentLocal=false
     var onSnapshot: ((PlaybackSnapshot) -> Void)?
     private var lastSnapshot = Date.distantPast
-    private var savedQueueState:QueueState?
+    private var savedQueueKey:QueueOrderKey?
     private var queueUpdatedMS:Double?
     private let player = AVPlayer()
     private let pcm=LocalPCMTransport()
@@ -262,14 +283,15 @@ final class NativePlayer: ObservableObject {
         generation = UUID(); clearItem()
         let prefix = saved.trackIDs.prefix(saved.index).compactMap { tracks[$0] }
         let suffix = saved.trackIDs.dropFirst(saved.index + 1).compactMap { tracks[$0] }
-        playbackSessionID=UUID();waitingContinuation=false;blockedAutomaticIDs=[]
+        playbackSessionID=UUID();waitingContinuation=false;radioResetNeeded=false;blockedAutomaticIDs=[]
         queue = prefix + [song] + suffix; index = prefix.count; track = song; originPlaylist=saved.originPlaylist;originAlbum=saved.originAlbum
         automaticIDs=(saved.automaticIDs ?? []).intersection(queue.map(\.id));flowMode=saved.flowMode ?? false;djMode=saved.djMode ?? false;momentsMode=saved.momentsMode ?? false
         autoplayAnchorID=saved.autoplayAnchorID ?? song.id
-        queueUpdatedMS=saved.queueUpdatedMS;savedQueueState=QueueState(saved)
+        queueUpdatedMS=saved.queueUpdatedMS
         position = max(0, min(song.duration, saved.position.isFinite ? saved.position : 0))
         duration = song.duration; volume = saved.volume.isFinite ? max(0,min(1,saved.volume)) : 0.9
         restoringOrder=true;shuffle = djMode ? false:saved.shuffle; repeatMode = djMode ? .off:(RepeatMode(rawValue: saved.repeatMode) ?? .off);restoringOrder=false
+        savedQueueKey=queueOrderKey
         loading = false; wantsPlay = false; started = false; error = nil
         updateLookahead(resetCommitted:false)
         publishNowPlaying(force:true)
@@ -277,15 +299,14 @@ final class NativePlayer: ObservableObject {
     }
     var playbackSnapshot:PlaybackSnapshot?{
         guard track != nil,queue.indices.contains(index),position.isFinite else{return nil}
-        return PlaybackSnapshot(trackIDs:queue.map(\.id),index:index,position:position,shuffle:shuffle,repeatMode:repeatMode.rawValue,volume:volume,originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode,momentsMode:momentsMode,originAlbum:originAlbum,queueUpdatedMS:queueUpdatedMS)
+        return PlaybackSnapshot(trackIDs:queueTrackIDs,index:index,position:position,shuffle:shuffle,repeatMode:repeatMode.rawValue,volume:volume,originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode,momentsMode:momentsMode,originAlbum:originAlbum,queueUpdatedMS:queueUpdatedMS)
     }
     func saveSnapshot(force: Bool = false) {
         checkPlaybackCache(force:force)
         guard !remoteDisplay,!shareGuest,var snapshot=playbackSnapshot, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
-        if let state=QueueState(snapshot){
-            if !state.sameOrder(savedQueueState){queueUpdatedMS=Date().timeIntervalSince1970*1000}
-            savedQueueState=state;snapshot.queueUpdatedMS=queueUpdatedMS
-        }
+        let key=queueOrderKey
+        if key != savedQueueKey{queueUpdatedMS=Date().timeIntervalSince1970*1000;savedQueueKey=key}
+        snapshot.queueUpdatedMS=queueUpdatedMS
         lastSnapshot = Date()
         onSnapshot?(snapshot)
     }
@@ -293,9 +314,12 @@ final class NativePlayer: ObservableObject {
         guard let initial = tracks.firstIndex(where: { $0.id == id }) else { return }
         if remoteGate?("select",tracks[initial],0)==true{return}
         leaveRemoteDisplay()
-        if flowMode || djMode || momentsMode{onListenBoundary?(.switchTrack);flight?.cancel();clearItem();shuffle=false;repeatMode = .off}
-        playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false
-        queue=shuffle ? [tracks[initial]]+tracks.indices.filter{$0 != initial}.map{tracks[$0]}.shuffled():tracks;index=shuffle ? 0:initial;self.originPlaylist=originPlaylist;self.originAlbum=originAlbum;self.flowMode=flowMode;self.djMode=djMode;self.momentsMode=momentsMode
+        if flowMode || djMode || momentsMode{
+            onListenBoundary?(.switchTrack);flight?.cancel();clearItem()
+            restoringOrder=true;shuffle=false;repeatMode = .off;restoringOrder=false
+        }
+        playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;radioResetNeeded=false
+        queue=shuffle && tracks.count>1 ? [tracks[initial]]+tracks.indices.filter{$0 != initial}.map{tracks[$0]}.shuffled():tracks;index=shuffle ? 0:initial;self.originPlaylist=originPlaylist;self.originAlbum=originAlbum;self.flowMode=flowMode;self.djMode=djMode;self.momentsMode=momentsMode
         automaticIDs=(flowMode || djMode) ? Set(tracks.map(\.id)):[];autoplayAnchorID=(flowMode || djMode) ? nil:id
         load(tracks[initial],offset:offset,play:play)
         onNeedRecommendations?()
@@ -312,6 +336,10 @@ final class NativePlayer: ObservableObject {
         clearItem()
         idleReleased=false
         track = song; position = max(0, offset); duration = song.duration
+        updateAutoplayAnchor(song)
+        // The old PCM graph is already stopped; changing the pending tail
+        // cannot invalidate scheduled absolute indexes on this load.
+        if radioResetNeeded{radioResetNeeded=false;_ = discardAutomaticTail()}
         let heldForShare=shareBarrier && play && !continuation
         wantsPlay = play && !heldForShare; loading = true; error = nil; started = false
         let initialMix=mixForCurrent;if activeMix != initialMix{activeMix=initialMix}
@@ -544,13 +572,34 @@ final class NativePlayer: ObservableObject {
         loading=false;playing=false;waitingContinuation=true;publishNowPlaying();saveSnapshot(force:true)
         onNeedRecommendations?()
     }
-    var playableUpcomingCount:Int{queue.indices.dropFirst(index+1).filter(available).count}
+    func playableUpcomingCount(upTo limit:Int=6)->Int{
+        var count=0
+        for i in queue.indices.dropFirst(index+1) where available(i){
+            count+=1;if count>=limit{break}
+        }
+        return count
+    }
+    var hasManualUpcoming:Bool{
+        queue.indices.dropFirst(index+1).contains{!automaticIDs.contains(queue[$0].id) && available($0)}
+    }
+    private func updateAutoplayAnchor(_ song:Track){
+        guard !flowMode,!djMode,!momentsMode,!automaticIDs.contains(song.id),autoplayAnchorID != song.id else{return}
+        autoplayAnchorID=song.id;radioResetNeeded=true
+    }
+    func reconcileRadioAnchor()->Bool{
+        guard radioResetNeeded else{return true}
+        // A committed PCM transition must complete under its original indices.
+        guard !usingPCM || !pcm.hasCommittedNext else{return false}
+        radioResetNeeded=false;clearAutomaticUpcoming();return true
+    }
     func appendAutomatic(_ tracks:[Track],session:UUID,allowRecycled:Bool=false){
-        guard playbackSessionID==session,repeatMode == .off,!shuffle,track != nil else{return}
-        let existing=allowRecycled && flowMode ? Array(queue.suffix(from:max(0,index-11))):queue
+        guard playbackSessionID==session,repeatMode == .off,track != nil,!remoteDisplay,!shareGuest else{return}
+        let existing=allowRecycled ? Array(queue.suffix(from:max(0,index-11))):queue
         var seen=Set(existing.map(\.id)).union(blockedAutomaticIDs),counts:[String:Int]=[:],added:[Track]=[]
-        for row in queue.dropFirst(index).filter({automaticIDs.contains($0.id) && (canPlayInQueue?($0) ?? true)}){for artist in DiscoveryGraph.creditedArtists(row){counts[artist,default:0]+=1}}
-        for row in tracks{
+        for row in queue.dropFirst(index+1) where automaticIDs.contains(row.id) && (canPlayInQueue?(row) ?? true){
+            for artist in DiscoveryGraph.creditedArtists(row){counts[artist,default:0]+=1}
+        }
+        for row in tracks where canPlayInQueue?(row) ?? true{
             let credits=DiscoveryGraph.creditedArtists(row)
             guard djMode || credits.allSatisfy({counts[$0,default:0]<4}),seen.insert(row.id).inserted else{continue}
             for artist in credits{counts[artist,default:0]+=1};added.append(row)
@@ -560,11 +609,20 @@ final class NativePlayer: ObservableObject {
         if waitingContinuation,let next=sequentialNext(){waitingContinuation=false;index=next;load(queue[index])}
         else{updateLookahead(resetCommitted:false);saveSnapshot(force:true)}
     }
-    func clearAutomaticUpcoming(){
+    @discardableResult private func discardAutomaticTail()->Bool{
         let removed=queue.dropFirst(index+1).filter{automaticIDs.contains($0.id)}.map(\.id)
-        guard !removed.isEmpty else{return}
+        guard !removed.isEmpty else{return false}
         let previous=Array(queue.prefix(index+1)),remaining=queue.dropFirst(index+1).filter{!automaticIDs.contains($0.id)}
-        queue=previous+remaining;automaticIDs.subtract(removed);updateLookahead(resetCommitted:true);saveSnapshot(force:true)
+        queue=previous+remaining
+        // A repeated recording in history retains its radio classification.
+        let stillPresent=Set(queueTrackIDs)
+        automaticIDs.subtract(removed.filter{!stillPresent.contains($0)})
+        return true
+    }
+    func clearAutomaticUpcoming(){
+        if usingPCM,pcm.hasCommittedNext{radioResetNeeded=true;return}
+        guard discardAutomaticTail() else{return}
+        updateLookahead(resetCommitted:true);saveSnapshot(force:true)
     }
     /// Prepare PCM while AVPlayer is still audible. Switch at a future
     /// source position only if both local files and the graph are ready.
@@ -664,6 +722,7 @@ final class NativePlayer: ObservableObject {
             if audibleSegment != nil || track?.id != queue[value.index].id{started=false}
             audibleSegment=value.segment;index=value.index
             if track?.id != queue[index].id{track=queue[index];resolvedLocal=localURL?(queue[index])}
+            if let track{updateAutoplayAnchor(track)}
             if track?.id==partyNext{partyNext=nil}
         }
         // One position update, not four unconditional ObservableObject sends
@@ -730,7 +789,7 @@ final class NativePlayer: ObservableObject {
     func stop() {
         onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
-        idleReleased=false;activeMix=nil;remoteDisplay=false;partyNext=nil;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
+        idleReleased=false;activeMix=nil;remoteDisplay=false;partyNext=nil;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;radioResetNeeded=false;index = 0; duration = 0; position = 0; loading = false; error = nil
         systemNowPlaying.stop()
         checkPlaybackCache(force:true)
     }

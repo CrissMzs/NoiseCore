@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import NoiseCore
 
 @MainActor
@@ -70,13 +71,14 @@ struct ReleaseStrip:View {
 
 @MainActor
 struct StatusBanner:View {
-    @ObservedObject var model:AppModel
+    let model:AppModel
+    @State private var message:String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var voiceOver:Bool { NSWorkspace.shared.isVoiceOverEnabled }
     @State private var hover=false
     var body:some View {
         VStack {
-            if let text=model.notification {
+            if let text=message {
                 HStack(spacing:12) {
                     NoiseMark().frame(width:26,height:24).foregroundStyle(model.color)
                     Text(text).font(.callout).textSelection(.enabled)
@@ -92,7 +94,8 @@ struct StatusBanner:View {
                         if model.notification==text { model.notification=nil }
                     }.transition(reduceMotion ? .identity : .move(edge:.bottom).combined(with:.opacity))
             }
-        }.padding(.bottom,18).animation(reduceMotion ? nil : .easeOut(duration:0.22),value:model.notification)
+        }.padding(.bottom,18).animation(reduceMotion ? nil : .easeOut(duration:0.22),value:message)
+            .onReceive(model.$notification.removeDuplicates().receive(on:RunLoop.main)){message=$0}
     }
 }
 

@@ -84,6 +84,7 @@ public struct DiscoveryGraph:Sendable{
     public init(catalog:[Track]){
         var pairs:[String:Double]=[:]
         for track in catalog where !track.id.isEmpty && track.visible != false && rows[track.id]==nil{
+            guard !Task.isCancelled else{return}
             let p=Self.info(track);rows[p.id]=p
             peak=max(peak,track.audioMetadata?.rank ?? 0)
             let names=track.artists?.isEmpty==false ? track.artists!:[track.artist]
@@ -108,17 +109,25 @@ public struct DiscoveryGraph:Sendable{
             }
         }
         for key in Array(artists.keys){
+            guard !Task.isCancelled else{return}
             guard var a=artists[key] else{continue}
             for id in a.albums{if let styles=albums[id]?.styles{let peak=max(1,styles.values.max() ?? 1);for (g,n) in styles{a.styles[g,default:0]+=n/peak}}}
             artists[key]=a
         }
         for (key,n) in pairs where n>=2{
+            guard !Task.isCancelled else{return}
             guard let pair=try? JSONDecoder().decode([String].self,from:Data(key.utf8)),pair.count==2 else{continue}
             let value=n/sqrt(max(1,(genreCounts[pair[0]] ?? 1)*(genreCounts[pair[1]] ?? 1)))
             if value>=0.18{learned[key]=min(0.65,0.38+0.28*value)}
         }
-        for p in rows.values{let value=cue(p);cueMemo.updateValue(value,forKey:p.id)}
-        for p in rows.values{let value=scene(p);sceneMemo.updateValue(value,forKey:p.id);subtypeMemo[p.id]=subtype(p)}
+        for p in rows.values{
+            guard !Task.isCancelled else{return}
+            let value=cue(p);cueMemo.updateValue(value,forKey:p.id)
+        }
+        for p in rows.values{
+            guard !Task.isCancelled else{return}
+            let value=scene(p);sceneMemo.updateValue(value,forKey:p.id);subtypeMemo[p.id]=subtype(p)
+        }
     }
     private func profile(_ p:Profile)->[String]{
         if !p.styles.isEmpty{return p.styles}
@@ -297,11 +306,16 @@ public struct DiscoveryGraph:Sendable{
         var heard=fav.union(recent),tracks:[String:Double]=[:],artists:[String:Double]=[:],genres:[String:Double]=[:]
         let fmt=DateFormatter();fmt.dateFormat="yyyy-MM-dd";fmt.locale=Locale(identifier:"en_US_POSIX");fmt.timeZone=TimeZone(secondsFromGMT:0)
         let now=stats.map(\.day).max().flatMap{fmt.date(from:$0)} ?? Date()
+        var dates:[String:Double]=[:]
         for row in stats where row.seconds>0 || row.plays>0{
-            heard.insert(row.id);let age=max(0,now.timeIntervalSince(fmt.date(from:row.day) ?? now)/86400)
+            if Task.isCancelled{break}
+            heard.insert(row.id)
+            let age:Double
+            if let cached=dates[row.day]{age=cached}else{age=max(0,now.timeIntervalSince(fmt.date(from:row.day) ?? now)/86400);dates[row.day]=age}
             tracks[row.id,default:0]+=(row.seconds/60+2*Double(row.plays))/(1+age/90)
         }
         for id in Set(tracks.keys).union(fav).union(rank.keys){
+            if Task.isCancelled{break}
             guard let p=rows[id]else{continue}
             let listeningWeight = log1p(tracks[id] ?? 0)
             let favoriteWeight: Double = fav.contains(id) ? 2.2 : 0
@@ -381,9 +395,11 @@ public struct DiscoveryGraph:Sendable{
     public func flow(stats:[ListeningStat],favorites:[String],recent:[String],playlists:[Playlist],seeds:[Track]=[],blocked:Set<String>=[],queue:[Track]=[],limit:Int=20,random:()->Double={Double.random(in:0...1)})->[Track]{
         guard limit>0 else{return []}
         let taste=self.taste(stats:stats,favorites:favorites,recent:recent),denied=blocked.union(seeds.map(\.id)),co=coPlaylist(playlists,ids:Set(seeds.suffix(5).map(\.id)))
-        var candidates=rows.values.filter{!denied.contains($0.id)}.sorted{$0.id<$1.id}.map{p->Candidate in
+        var candidates:[Candidate]=[]
+        for p in rows.values.sorted(by:{$0.id<$1.id}) where !denied.contains(p.id){
+            guard !Task.isCancelled else{return []}
             let score=2.1*tasteScore(p,taste)+1.4*taste.dna.explain(p.track).total+popularity(p)-(taste.rank[p.id] != nil ? 0.55:0)+random()*0.25
-            return Candidate(p:p,score:score,musical:score,affinity:tasteScore(p,taste),quality:0)
+            candidates.append(Candidate(p:p,score:score,musical:score,affinity:tasteScore(p,taste),quality:0))
         }
         var prior=seeds.last.map{rows[$0.id] ?? Self.info($0)},first:[Track]=[]
         if prior==nil,!candidates.isEmpty{
@@ -391,7 +407,7 @@ public struct DiscoveryGraph:Sendable{
             let index=taste.has ? 0:(candidates.firstIndex{!$0.p.styles.isEmpty} ?? 0),selected=candidates.remove(at:index).p
             prior=selected;first=[selected.track]
         }
-        for i in candidates.indices{let link=flowLink(prior,candidates[i].p);candidates[i].score+=(link ?? 0)*0.75+((link ?? 0)>=0.48 ? (co[candidates[i].p.id] ?? 0)*0.25:0)}
+        for i in candidates.indices{if Task.isCancelled{return []};let link=flowLink(prior,candidates[i].p);candidates[i].score+=(link ?? 0)*0.75+((link ?? 0)>=0.48 ? (co[candidates[i].p.id] ?? 0)*0.25:0)}
         return first+sequence(candidates,limit:limit-first.count,previous:prior,taste:taste,queue:queue+first,radio:false,continuity:0.94,variety:0.65,discovery:0.2,diversity:[])
     }
     public func autoplay(anchor:Track,stats:[ListeningStat],favorites:[String],recent:[String],playlists:[Playlist],seeds:[Track]=[],blocked:Set<String>=[],queue:[Track]=[],tuning:AutoplayTuning=AutoplayTuning(),limit:Int=16,random:()->Double={Double.random(in:0...1)})->[Track]{
@@ -424,6 +440,48 @@ public struct DiscoveryGraph:Sendable{
         let last=queue.last.map{rows[$0.id] ?? Self.info($0)},prior=last.flatMap{p in (radioStyle(root,p)?.score ?? 0)>=floor && (rootScene==nil || scene(p)==rootScene) ? p:nil} ?? root
         return sequence(candidates,limit:limit,previous:prior,taste:taste,queue:queue,radio:true,continuity:c,variety:v,discovery:d,diversity:[anchor]+queue)
     }
+    /// A conservative continuation for catalogs whose recordings lack enough
+    /// metadata for strict radio. Never relax a known language/genre conflict
+    /// or explicit high-similarity tuning. ADN ranks compatible candidates;
+    /// if the root is unclassified, require actual positive personal evidence.
+    public func autoplayFallback(anchor:Track,stats:[ListeningStat],favorites:[String],recent:[String],
+                                 blocked:Set<String>,queue:[Track],tuning:AutoplayTuning,limit:Int)->[Track]{
+        guard limit>0,tuning.enabled,tuning.genreSimilarity<90,tuning.artistSimilarity<90,!Task.isCancelled else{return []}
+        let root=rows[anchor.id] ?? Self.info(anchor),rootStyles=radioProfile(root).0
+        let rootLanguage=Self.language(root),rootScene=scene(root),rootCue=cue(root)
+        let taste=self.taste(stats:stats,favorites:favorites,recent:recent)
+        let denied=blocked.union(queue.map(\.id)).union([anchor.id])
+        var scored:[(profile:Profile,score:Double)]=[]
+        for candidate in rows.values where !denied.contains(candidate.id){
+            guard !Task.isCancelled else{return []}
+            if let rootLanguage,let language=Self.language(candidate),rootLanguage != language{continue}
+            if let rootScene,let scene=scene(candidate),rootScene != scene{continue}
+            if rootScene != nil,let rootCue,let cue=cue(candidate),rootCue != cue{continue}
+            let subtypes=subtype(root),otherSubtypes=subtype(candidate)
+            if !subtypes.isEmpty,!otherSubtypes.isEmpty,subtypes.isDisjoint(with:otherSubtypes){continue}
+            let style=radioStyle(root,candidate),sameCredit=same(root,candidate),candidateStyles=radioProfile(candidate).0
+            if let style,style.best==0{continue}
+            let evidence=tasteScore(candidate,taste)+taste.dna.explain(candidate.track).total
+            let missing=rootStyles.isEmpty || candidateStyles.isEmpty
+            let related=sameCredit && missing || (style?.score ?? 0)>=0.50
+            let personalized=rootStyles.isEmpty && evidence>0 && (sameCredit || candidateStyles.isEmpty)
+            guard related || personalized else{continue}
+            let measured=audio(root,candidate)
+            if measured.strong>=2,(measured.score ?? 0)<0.45{continue}
+            scored.append((candidate,(sameCredit ? 1.5:0)+(style?.score ?? 0)*2+evidence+(measured.score ?? 0)*0.25))
+        }
+        scored.sort{if $0.score != $1.score{return $0.score>$1.score};return $0.profile.id<$1.profile.id}
+        var counts:[String:Int]=[:],result:[Track]=[]
+        for row in queue{for artist in Self.creditedArtists(row){counts[artist,default:0]+=1}}
+        for row in scored where row.profile.names.allSatisfy({counts[$0,default:0]<4}){
+            guard !Task.isCancelled else{return []}
+            result.append(row.profile.track)
+            for artist in row.profile.names{counts[artist,default:0]+=1}
+            if result.count>=limit{break}
+        }
+        return result
+    }
+
     /// Search-generated temporary collection. Select a representative primary
     /// recording, reject contradictory recordings, then reuse native radio
     /// ranking rather than adding unrelated favorites to fill the limit.

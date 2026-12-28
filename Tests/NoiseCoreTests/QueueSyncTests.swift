@@ -25,6 +25,14 @@ final class QueueSyncTests:XCTestCase{
         XCTAssertEqual(state.snapshot(updatedMS:123).queueUpdatedMS,123)
         XCTAssertNil(QueueState(PlaybackSnapshot(trackIDs:["local"],index:0,position:0,shuffle:false,repeatMode:"off",volume:1)))
     }
+    func testRestoreSameOrderPreservesLocalRadioMetadata(){
+        let local=PlaybackSnapshot(trackIDs:[a,b],index:1,position:17,shuffle:false,repeatMode:"off",volume:1,automaticIDs:[b],autoplayAnchorID:a)
+        guard let remote=QueueState(local) else{return XCTFail("missing queue")}
+        let restored=remote.snapshot(preserving:local)
+        XCTAssertEqual(restored.automaticIDs,[b]);XCTAssertEqual(restored.autoplayAnchorID,a)
+        let other=PlaybackSnapshot(trackIDs:[b,a],index:0,position:0,shuffle:false,repeatMode:"off",volume:1)
+        XCTAssertNil(remote.snapshot(preserving:other).automaticIDs)
+    }
     func testReadOnlyWireAndOrderChanges(){
         let state=QueueState(PlaybackSnapshot(trackIDs:[a,b],index:0,position:0,shuffle:false,repeatMode:"off",volume:1))!
         let row:JSONValue = .object(["revision":.number(3),"state":state.raw,"writer":.string(a),"active_device":.string(b),"conflict":.bool(true)])

@@ -279,6 +279,8 @@ final class AppModel: ObservableObject {
     private var orderedPlaylists:[Playlist]=[]
     private var automaticWantedCache:[Track]?
     @Published private(set) var listening=ListeningJournal()
+    private var listeningRevision:UInt=0
+    private var listeningCutoff:String?
     @Published private(set) var moments=MomentJournal()
     private var momentsTask:Task<Void,Never>?
     private var momentLastSync=Date.distantPast
@@ -327,10 +329,18 @@ final class AppModel: ObservableObject {
         if queueRoomID != room{roomQueueReplica.reset();displayedRemoteQueue=nil;if queueRoomID != nil{accountQueueReplica.reset(preferRemote:true)};queueRoomID=room}
         let roomDue=room != nil && roomQueueReplica.isPollDue(room:room)
         let accountDue = !guest && accountQueueReplica.isPollDue(room:nil)
-        let snapshot = (roomDue || accountDue) && !queueReadOnly ? player.playbackSnapshot:nil
-        let local=snapshot.flatMap(QueueState.init)
+        guard roomDue || accountDue else{return}
+        let orderKey=player.queueOrderKey
+        let snapshot = !queueReadOnly ? player.playbackSnapshot:nil
+        let local=await Task.detached(priority:.utility){snapshot.flatMap(QueueState.init)}.value
+        guard generation==epoch,share.room?.id==room,!Task.isCancelled else{return}
+        if snapshot != nil,player.queueOrderKey != orderKey{return}
+        let validate:@MainActor ()->Bool = {[weak self] in
+            guard let self,self.generation==epoch,self.share.room?.id==room,!self.isOffline else{return false}
+            return snapshot==nil || (!self.queueReadOnly && self.player.queueOrderKey==orderKey)
+        }
         if let room{
-            if roomDue{_ = await roomQueueReplica.poll(client:client,uid:uid,device:deviceID,room:room,local:guest ? nil:local,writable:share.host,playing:player.wantsLocalPlayback)}
+            if roomDue{_ = await roomQueueReplica.poll(client:client,uid:uid,device:deviceID,room:room,local:guest ? nil:local,writable:share.host,playing:player.wantsLocalPlayback,validateLocal:validate)}
             guard generation==epoch,share.room?.id==room,!Task.isCancelled else{return}
             if guest{
                 let shown=roomQueueReplica.remote.map{q in
@@ -343,7 +353,8 @@ final class AppModel: ObservableObject {
             // Hosts also preserve their independent account queue.
             if guest{return}
         }
-        let recovered=accountDue ? await accountQueueReplica.poll(client:client,uid:uid,device:deviceID,room:nil,local:local,writable:!queueReadOnly,playing:player.wantsLocalPlayback,localUpdatedMS:snapshot?.queueUpdatedMS):nil
+        guard validate() else{return}
+        let recovered=accountDue ? await accountQueueReplica.poll(client:client,uid:uid,device:deviceID,room:nil,local:local,writable:!queueReadOnly,playing:player.wantsLocalPlayback,localUpdatedMS:snapshot?.queueUpdatedMS,validateLocal:validate):nil
         guard generation==epoch,share.room?.id==room,!Task.isCancelled else{return}
         if remoteDeviceLabel != nil{
             let shown=accountQueueReplica.remote.map{state in
@@ -353,10 +364,10 @@ final class AppModel: ObservableObject {
             }
             if (displayedRemoteQueue != nil || shown != nil),shown?.sameOrder(displayedRemoteQueue) != true{displayedRemoteQueue=shown}
         }else if room==nil,let recovered,!player.wantsLocalPlayback,!player.loading,
-                 (player.playbackSnapshot.flatMap(QueueState.init)?.sameOrder(local)==true || player.track==nil){
+                 (player.queueOrderKey==orderKey || player.track==nil){
             guard recovered.ids.allSatisfy({track($0) != nil}) else{return}
             if recovered.current==player.track?.id,local?.sameOrder(recovered)==true,abs(player.position-recovered.position)<2{accountQueueReplica.didRestore(recovered);return}
-            restorePlayback(recovered.snapshot(volume:player.volume,updatedMS:accountQueueReplica.remoteUpdatedMS));accountQueueReplica.didRestore(recovered);player.saveSnapshot(force:true)
+            restorePlayback(recovered.snapshot(volume:player.volume,updatedMS:accountQueueReplica.remoteUpdatedMS,preserving:snapshot));accountQueueReplica.didRestore(recovered);player.saveSnapshot(force:true)
         }
     }
     private var deviceCommands:[(String,[String:JSONValue])]=[]
@@ -410,6 +421,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var recommendationStatus=""
     private var recommendationTask:Task<Void,Never>?
     private var recommendationEpoch=UUID()
+    private var recommendationAnchor:String?
+    private struct RecommendationAttempt:Equatable{
+        let session:UUID,anchor:String?,revision:UUID,order:NativePlayer.QueueOrderKey,tuning:AutoplayTuning
+    }
+    private var recommendationLastAttempt:RecommendationAttempt?
+    private var recommendationRetryAfter=Date.distantPast
     @Published private var discoveryRevision=UUID()
     private var graphCache:DiscoveryGraph?
     private var graphCacheOffline:Bool?
@@ -511,10 +528,10 @@ final class AppModel: ObservableObject {
     private var artistCache:[String:[Track]]=[:]
     // Only immutable snapshots cross to this queue. One writer preserves
     // order between listening ticks, sync acknowledgements and playback saves.
-    private let stateWriteQueue=DispatchQueue(label:"noise.state-writer",qos:.utility)
+    private let stateWriteQueue=LatestStateWriter()
     private func enqueueState<T:Encodable & Sendable>(_ value:T,name:String,store:OfflineStore?=nil){
         let destination=store ?? self.store,epoch=generation
-        stateWriteQueue.async{[weak self] in
+        stateWriteQueue.enqueue(key:destination.root.path+"|"+name){[weak self] in
             do{try destination.write(value,name:name)}
             catch{Task{@MainActor in
                 guard let self,self.generation==epoch else{return}
@@ -535,7 +552,7 @@ final class AppModel: ObservableObject {
             }
         }
     }
-    func finishPendingStateWrites(){stateWriteQueue.sync{};libraryWriteQueue.sync{}}
+    func finishPendingStateWrites(){stateWriteQueue.finish();libraryWriteQueue.sync{}}
     private var downloadManifest: [Track] = []
     private var manifestByID:[String:Track]=[:]
     private let imageMemory = NSCache<NSString, NSImage>()
@@ -567,8 +584,8 @@ final class AppModel: ObservableObject {
     private var autoSync: Task<Void, Never>?
     private var history: [Route] = []
 
-    init() {
-        root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("NøiseCore", isDirectory: true)
+    init(rootOverride:URL?=nil) {
+        root = rootOverride ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("NøiseCore", isDirectory: true)
         store = OfflineStore(root: root.appendingPathComponent("guest"))
         theme = ThemeMode(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "monochrome") ?? .monochrome
         paletteID = UserDefaults.standard.string(forKey: "palette") ?? "lavender"
@@ -927,6 +944,15 @@ final class AppModel: ObservableObject {
         route = next
     }
     func back() { if let previous = history.popLast() { route = previous } }
+    func toggleQueue(){
+        if route == .queue{closeQueue()}
+        else{navigate(.queue);refillRecommendations(allowPaused:true)}
+    }
+    func closeQueue(){
+        guard route == .queue else{return}
+        var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
+        withTransaction(transaction){if canBack{back()}else{navigate(.home,topLevel:true)}}
+    }
     func startup() async {
         if client != nil || account != nil { return }
         do {
@@ -1008,7 +1034,7 @@ final class AppModel: ObservableObject {
         downloadWakeTask?.cancel();downloadWakeTask=nil;downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]; downloadQueue=DownloadQueue();automaticDownloads=AutomaticDownloads();downloadProgress=[:];downloadProgressUpdate=[:];offlinePrefs=OfflinePreferences();installLyrics(nil);lyricsDownloaded=false;lyricPrefs=LyricPreferences();lyricsSession=[:];lyricEpoch=UUID();lyricsTrackID=nil
         coverColors=[];playlistCoverBusy=[];imageWork.cancelAll(); imageMemory.removeAllObjects()
         tracks=[];stagedIDs=[];byID=[:];albumCache=[:];artistCache=[:];downloadManifest = [];manifestByID=[:]
-        player.stop();closeExpandedPlayer();listening=ListeningJournal();sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
+        player.stop();closeExpandedPlayer();listening=ListeningJournal();listeningRevision &+= 1;listeningCutoff=nil;sessions=ListeningSessions();statsStatus="Local";busy = false; scanningFolder = false
     }
     private func activate(_ member: Member, config: Deployment) {
         account = member
@@ -1074,6 +1100,7 @@ final class AppModel: ObservableObject {
             autoplayTuning=(try store.read(AutoplayTuning.self,name:"autoplay-tuning") ?? AutoplayTuning()).normalized
             installJournal(try store.read(LibraryJournal.self, name:"library") ?? LibraryJournal())
             listening=try store.read(ListeningJournal.self,name:"listening") ?? ListeningJournal()
+            listening.retainCurrentCycles();listeningCutoff=AnnualWindow.cutoff();listeningRevision &+= 1
             moments=try store.read(MomentJournal.self,name:"moments") ?? MomentJournal()
             moments.prune();try store.write(moments,name:"moments")
             sessions=try store.read(ListeningSessions.self,name:"sessions") ?? ListeningSessions()
@@ -1109,7 +1136,7 @@ final class AppModel: ObservableObject {
         downloadIDs=store.downloadedIDs(tracks+downloadManifest)
         karaokeSourceIDs=karaokeSourceStore.downloadedIDs(tracks)
         if account != nil, isOffline { updateStagedIDs(stageStore.downloadedIDs(tracks)) }
-        if !tracks.isEmpty { karaoke.pump() }
+        if !tracks.isEmpty { karaoke.pump();refillRecommendations() }
     }
     func catalogPrivileges() async throws -> CatalogPrivileges {
         guard let client,account != nil,!isOffline else { throw NoiseError.noSession }
@@ -1459,10 +1486,15 @@ final class AppModel: ObservableObject {
             do {
                 let incoming=try await client.catalog(ids:requested)
                 guard generation==epoch,!Task.isCancelled,!isOffline else { return }
-                var next=Dictionary(catalog.map { ($0.id,$0) },uniquingKeysWith:{ _,b in b })
-                for row in incoming { next[row.id]=row }
-                let arranged=next.values.sorted { ($0.createdAt ?? "",$0.id)>($1.createdAt ?? "",$1.id) }
-                try store.write(arranged.map { $0.withoutEphemeralCover() },name:"catalog")
+                let existing=catalog,destination=store
+                let arranged=try await Task.detached(priority:.utility){()throws->[Track] in
+                    var next=Dictionary(existing.map{($0.id,$0)},uniquingKeysWith:{_,b in b})
+                    for row in incoming{next[row.id]=row}
+                    let sorted=next.values.sorted{($0.createdAt ?? "",$0.id)>($1.createdAt ?? "",$1.id)}
+                    try destination.write(sorted.map{$0.withoutEphemeralCover()},name:"catalog")
+                    return sorted
+                }.value
+                guard generation==epoch,!Task.isCancelled,!isOffline else{return}
                 catalog=arranged;rebuildIndex();importer.markPublished(incoming.map(\.id));pumpDownloads();succeeded=true
             } catch {}
         }
@@ -1486,7 +1518,10 @@ final class AppModel: ObservableObject {
                     await progressModel.reportCatalogProgress(count, epoch: epoch)
                 }
                 guard generation == epoch, !Task.isCancelled, !isOffline else { return }
-                try currentStore.write(remote.map { $0.withoutEphemeralCover() }, name: "catalog")
+                try await Task.detached(priority:.utility){
+                    try currentStore.write(remote.map{$0.withoutEphemeralCover()},name:"catalog")
+                }.value
+                guard generation==epoch,!Task.isCancelled,!isOffline else{return}
                 catalog = remote; rebuildIndex(); importer.markPublished(remote.map(\.id));online = true;pumpDownloads()
                 if player.track == nil, let saved = try? currentStore.read(PlaybackSnapshot.self, name: "playback") {
                     restorePlayback(saved)
@@ -1634,8 +1669,9 @@ final class AppModel: ObservableObject {
         guard !eligible.isEmpty else{return}
         var stats=listening,localSessions=sessions,history=moments
         for delta in eligible{stats.record(delta,allowLocal:localOnly);localSessions.record(delta,allowLocal:localOnly);history.record(delta,allowLocal:localOnly)}
-        stats.retainCurrentCycles()
-        listening=stats;sessions=localSessions;moments=history
+        let cutoff=AnnualWindow.cutoff()
+        if listeningCutoff != cutoff{stats.retainCurrentCycles();listeningCutoff=cutoff}
+        listening=stats;listeningRevision &+= 1;sessions=localSessions;moments=history
         enqueueState(stats,name:"listening")
         enqueueState(localSessions,name:"sessions")
         enqueueState(history,name:"moments")
@@ -1658,11 +1694,22 @@ final class AppModel: ObservableObject {
                     let sent=listening.patch,version=listening.version
                     let answer=try await client.syncListeningStats(version:version,rows:sent,expectedUID:uid)
                     guard generation==epoch,account?.id==uid,!Task.isCancelled,!isOffline else{return}
-                    var updated=listening
-                    if let snapshot=answer.snapshot{updated.integrate(snapshot:snapshot,version:answer.version)}
-                    else{updated.acknowledge(sent:sent,version:answer.version)}
-                    updated.retainCurrentCycles()
-                    enqueueState(updated,name:"listening",store:currentStore);listening=updated
+                    // Merge arbitrarily large histories off-main. Rebase if a
+                    // listening tick arrived while the worker was integrating.
+                    while true{
+                        let base=listening,serial=listeningRevision
+                        let job=Task.detached(priority:.utility){()->ListeningJournal in
+                            var updated=base
+                            if let snapshot=answer.snapshot{updated.integrate(snapshot:snapshot,version:answer.version)}
+                            else{updated.acknowledge(sent:sent,version:answer.version)}
+                            updated.retainCurrentCycles();return updated
+                        }
+                        let updated=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
+                        guard generation==epoch,account?.id==uid,!Task.isCancelled,!isOffline else{return}
+                        if serial != listeningRevision{continue}
+                        listening=updated;listeningRevision &+= 1;listeningCutoff=AnnualWindow.cutoff()
+                        enqueueState(updated,name:"listening",store:currentStore);break
+                    }
                     if listening.dirty.isEmpty || (answer.snapshot==nil && sent.count<250){break}
                 }
                 statsStatus=listening.dirty.isEmpty ? "Sincronizado":"Cambios pendientes"
@@ -1926,30 +1973,32 @@ final class AppModel: ObservableObject {
         do{try store.removeState(name:"local-folder")}catch{notification="No se pudo desvincular la carpeta.";return}
         folderTask?.cancel(); player.stop(); scanningFolder = false; local = []; folderName = ""; rebuildIndex()
     }
-    func play(_ song: Track, in rows: [Track], playlistID:String?=nil) {
-        let playable=isOffline ? rows.filter{$0.isLocal || availableLocally($0.id)}:rows
-        guard playable.contains(where:{$0.id==song.id})else{notification="Esta canción no está descargada. Desactiva el modo sin conexión para reproducirla.";return}
+    func play(_ song: Track, in rows: [Track], playlistID:String?=nil, wholeCollection:Bool=false) {
         var origin:String?
-        if let playlistID,playlist(playlistID)?.trackIDs.contains(song.id)==true{origin=playlistID; if playlist(playlistID)?.mixEnabled==true{player.shuffle=false}}
-        else if case .playlist(let id) = route, playlist(id)?.trackIDs.contains(song.id) == true {
-            origin=id
-            if playlist(id)?.mixEnabled==true{player.shuffle=false}
-        }
+        if let playlistID,playlist(playlistID)?.trackIDs.contains(song.id)==true{origin=playlistID}
+        else if case .playlist(let id)=route,playlist(id)?.trackIDs.contains(song.id)==true{origin=id}
+        let individual:Bool
+        switch route{case .home,.search,.songs,.recent,.library:individual=true;default:individual=false}
+        let single=AutoplayQueuePolicy.individualSelection(contextIsIndividual:individual,wholeCollection:wholeCollection,playlist:origin != nil)
+        let selected=single ? [song]:rows
+        let queueRows=isOffline ? selected.filter{$0.isLocal || availableLocally($0.id)}:selected
+        guard queueRows.contains(where:{$0.id==song.id})else{notification="Esta canción no está descargada. Desactiva el modo sin conexión para reproducirla.";return}
         cancelRecommendations();cancelDJWork();if dj.active{dj.active=false;persistDJ()}
-        let queueRows: [Track]
-        if origin != nil{queueRows=playable}else{switch route{case .home,.search:queueRows=[song];default:queueRows=playable}}
+        if let origin,playlist(origin)?.mixEnabled==true{player.shuffle=false}
         let albumOrigin:String?
         if case .album(let key)=route,key==song.albumKey{albumOrigin=key}else{albumOrigin=nil}
         player.start(queueRows,at:song.id,originPlaylist:origin,originAlbum:albumOrigin)
     }
     private func cancelRecommendations(){
-        recommendationEpoch=UUID();recommendationTask?.cancel();recommendationTask=nil;recommendationWorking=false;recommendationStatus=""
+        recommendationEpoch=UUID();recommendationTask?.cancel();recommendationTask=nil
+        recommendationAnchor=nil;recommendationLastAttempt=nil;recommendationRetryAfter = .distantPast
+        recommendationWorking=false;recommendationStatus=""
     }
     func setAutoplayTuning(_ tuning:AutoplayTuning){
         let next=tuning.normalized
         guard next != autoplayTuning else{return}
         autoplayTuning=next;enqueueState(next,name:"autoplay-tuning")
-        if !player.flowMode && !player.djMode{cancelRecommendations();player.clearAutomaticUpcoming();refillRecommendations()}
+        if !player.flowMode && !player.djMode{cancelRecommendations();player.clearAutomaticUpcoming();refillRecommendations(allowPaused:true)}
     }
     private var discoveryPool:[Track]{
         tracks.filter{track in
@@ -2003,64 +2052,106 @@ final class AppModel: ObservableObject {
         cancelDJWork();if dj.active{dj.active=false;persistDJ()}
         cancelRecommendations();computeRecommendations(startFlow:true)
     }
-    func refillRecommendations(){
-        if remoteDeviceLabel != nil || share.guest{return}
+    func refillRecommendations(allowPaused:Bool=false){
+        guard remoteDeviceLabel==nil,!share.guest,player.track != nil,
+              player.wantsLocalPlayback || player.waitingForRecommendations || allowPaused else{return}
         if player.djMode{refillDJ();return}
-        guard recommendationTask==nil,let _=player.track,!player.shuffle,player.repeatMode == .off,
-              !player.momentsMode,player.flowMode || autoplayTuning.enabled,player.playableUpcomingCount<=5 else{return}
-        computeRecommendations(startFlow:false)
+        guard player.reconcileRadioAnchor() else{return}
+        let anchor=player.autoplayAnchorID ?? player.track?.id
+        if recommendationTask != nil{
+            guard recommendationAnchor != anchor else{return}
+            cancelRecommendations()
+        }
+        let upcoming=player.playableUpcomingCount()
+        let needed=AutoplayQueuePolicy.needed(enabled:autoplayTuning.enabled,flow:player.flowMode,
+                    repeatOff:player.repeatMode == .off,moments:player.momentsMode,
+                    manualUpcoming:player.hasManualUpcoming,playableUpcoming:upcoming)
+        guard needed>0 else{return}
+        let stamp=RecommendationAttempt(session:player.playbackSessionID,anchor:anchor,revision:discoveryRevision,order:player.queueOrderKey,tuning:autoplayTuning)
+        guard stamp != recommendationLastAttempt || Date()>=recommendationRetryAfter else{return}
+        recommendationLastAttempt=stamp;recommendationRetryAfter=Date().addingTimeInterval(12)
+        computeRecommendations(startFlow:false,limit:needed)
     }
-    private func computeRecommendations(startFlow:Bool){
+    private func computeRecommendations(startFlow:Bool,limit:Int=20){
         guard recommendationTask==nil else{return}
-        let pool=discoveryPool
-        guard !pool.isEmpty else{recommendationStatus="No hay música disponible.";return}
-        flushListening()
         let request=UUID();recommendationEpoch=request
         let epoch=generation,revision=discoveryRevision,session=player.playbackSessionID,offline=isOffline
         let graph=graphCacheOffline==offline ? graphCache:nil
+        let catalog=tracks,localIDs=offline ? downloadIDs.union(stagedIDs).union(karaokeSourceIDs):[]
         let stats=listening.rows,favorites=library.favorites,recent=recentIDs,lists=playlists,tuning=autoplayTuning
         let flow=startFlow || player.flowMode,queue=player.queue,current=player.track
-        let upcoming=Array(queue.dropFirst(min(player.index,queue.count))).filter{player.automaticIDs.contains($0.id) && (!offline || $0.isLocal || availableLocally($0.id))}
-        let blocked=startFlow ? Set<String>():Set(queue.map(\.id)).union(player.blockedAutomaticIDs)
-        let seeds=startFlow ? []:Array(queue.prefix(player.index+1).suffix(12))
+        let automatic=player.automaticIDs,at=player.index
+        let blockedIDs=player.blockedAutomaticIDs
         let anchor=player.autoplayAnchorID.flatMap{track($0)} ?? current
-        let retryBlocked=Set(queue.dropFirst(max(0,player.index-11)).map(\.id)).union(player.blockedAutomaticIDs)
-        let canRecycle=player.playableUpcomingCount==0
+        recommendationAnchor=anchor?.id
+        let canRecycle=player.playableUpcomingCount(upTo:1)==0
         recommendationWorking=true;recommendationStatus="Preparando canciones…"
-        let work=Task.detached(priority:.utility){()->(DiscoveryGraph,[Track],Bool) in
+        // A skip may invalidate a request while the catalog is large. The
+        // detached worker is cancellation-aware; it never builds the graph,
+        // filters the catalog, or ranks candidates in the transport callback.
+        let work=Task.detached(priority:.utility){()->(DiscoveryGraph?,[Track],Bool) in
+            guard !Task.isCancelled else{return (nil,[],false)}
+            let pool=catalog.filter{track in
+                track.visible != false && (track.isLocal || track.source != nil) && (!offline || track.isLocal || localIDs.contains(track.id))
+            }
+            guard !pool.isEmpty,!Task.isCancelled else{return (nil,[],false)}
             let graph=graph ?? DiscoveryGraph(catalog:pool)
-            guard !Task.isCancelled else{return (graph,[],false)}
+            guard !Task.isCancelled else{return (nil,[],false)}
+            let upcoming=Array(queue.dropFirst(at+1)).filter{automatic.contains($0.id) && (!offline || $0.isLocal || localIDs.contains($0.id))}
+            let blocked=startFlow ? Set<String>():Set(queue.map(\.id)).union(blockedIDs)
+            let seeds:[Track]=startFlow ? []:(flow ? Array(queue.prefix(at+1).suffix(5)):Array(queue.filter{!automatic.contains($0.id)}.suffix(12)))
             if flow{
-                let rows=graph.flow(stats:stats,favorites:favorites,recent:recent,playlists:lists,seeds:seeds,blocked:blocked,queue:startFlow ? []:upcoming,limit:20)
-                if !rows.isEmpty || startFlow || !canRecycle || Task.isCancelled {return (graph,rows,false)}
-                // Re-anchor on the last recording before considering older played tracks.
-                if let current {
-                    let related=graph.autoplay(anchor:current,stats:stats,favorites:favorites,recent:recent,playlists:lists,seeds:seeds,blocked:blocked,queue:upcoming,tuning:tuning,limit:16)
-                    if !related.isEmpty{return (graph,related,false)}
-                    return (graph,graph.autoplay(anchor:current,stats:stats,favorites:favorites,recent:recent,playlists:lists,seeds:[],blocked:retryBlocked,queue:[],tuning:tuning,limit:16),true)
-                }
-                return (graph,[],false)
+                let rows=graph.flow(stats:stats,favorites:favorites,recent:recent,playlists:lists,seeds:seeds,blocked:blocked,queue:startFlow ? []:upcoming,limit:limit)
+                if !rows.isEmpty || startFlow || !canRecycle || Task.isCancelled{return (graph,rows,false)}
+                let retryBlocked=Set(queue.dropFirst(max(0,at-11)).map(\.id)).union(blockedIDs)
+                let retry=graph.flow(stats:stats,favorites:favorites,recent:recent,playlists:lists,seeds:seeds,blocked:retryBlocked,queue:upcoming,limit:limit)
+                return (graph,retry,true)
             }
             guard let anchor else{return (graph,[],false)}
-            let rows=graph.autoplay(anchor:anchor,stats:stats,favorites:favorites,recent:recent,playlists:lists,seeds:seeds,blocked:blocked,queue:upcoming,tuning:tuning,limit:16)
-            if !rows.isEmpty || !canRecycle || Task.isCancelled{return (graph,rows,false)}
-            if let current,current.id != anchor.id{
-                return (graph,graph.autoplay(anchor:current,stats:stats,favorites:favorites,recent:recent,playlists:lists,seeds:seeds,blocked:blocked,queue:upcoming,tuning:tuning,limit:16),false)
-            }
-            return (graph,[],false)
+            let rows=graph.autoplay(anchor:anchor,stats:stats,favorites:favorites,recent:recent,playlists:lists,seeds:seeds,blocked:blocked,queue:upcoming,tuning:tuning,limit:limit)
+            if !rows.isEmpty || Task.isCancelled{return (graph,rows,false)}
+            let fallback=graph.autoplayFallback(anchor:anchor,stats:stats,favorites:favorites,recent:recent,blocked:blocked,queue:upcoming,tuning:tuning,limit:limit)
+            if !fallback.isEmpty || !canRecycle || Task.isCancelled{return (graph,fallback,false)}
+            // If no compatible new recording is left, permit genuinely older
+            // played recommendations, never the current or a removed track.
+            let retryBlocked=Set(queue.dropFirst(max(0,at-11)).map(\.id)).union(blockedIDs)
+            let retry=graph.autoplay(anchor:current ?? anchor,stats:stats,favorites:favorites,recent:recent,playlists:lists,seeds:[],blocked:retryBlocked,queue:upcoming,tuning:tuning,limit:limit)
+            return (graph,retry,true)
         }
         recommendationTask=Task{[weak self] in
             guard let self else{work.cancel();return}
-            defer{if recommendationEpoch==request{recommendationTask=nil;recommendationWorking=false}}
+            defer{
+                if recommendationEpoch==request{
+                    recommendationTask=nil;recommendationWorking=false;recommendationAnchor=nil
+                }
+            }
             let (built,rows,recycled)=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
             guard generation==epoch,recommendationEpoch==request,!Task.isCancelled,player.playbackSessionID==session else{return}
-            if discoveryRevision==revision{graphCache=built;graphCacheOffline=offline}
-            let valid=rows.compactMap{track($0.id)}.filter{!isOffline || $0.isLocal || availableLocally($0.id)}
-            guard !valid.isEmpty else{recommendationStatus="No hay más canciones compatibles.";return}
+            guard discoveryRevision==revision,isOffline==offline else{
+                recommendationTask=nil;recommendationWorking=false;recommendationAnchor=nil
+                if startFlow{computeRecommendations(startFlow:true,limit:limit)}else{refillRecommendations(allowPaused:true)}
+                return
+            }
+            guard startFlow || flow || (player.autoplayAnchorID ?? player.track?.id)==anchor?.id else{
+                recommendationTask=nil;recommendationWorking=false;recommendationAnchor=nil
+                refillRecommendations(allowPaused:true);return
+            }
+            guard !share.guest,remoteDeviceLabel==nil else{return}
+            if let built{graphCache=built;graphCacheOffline=offline}
+            let valid=rows.compactMap{track($0.id)}.filter{$0.visible != false && (!isOffline || $0.isLocal || availableLocally($0.id))}
+            guard !valid.isEmpty else{
+                recommendationStatus=catalog.isEmpty ? "No hay música disponible.":"No hay más canciones compatibles.";return
+            }
             recommendationStatus=""
             if startFlow{
+                recommendationTask=nil;recommendationWorking=false;recommendationAnchor=nil
                 player.start(valid,at:valid[0].id,flowMode:true)
-            }else{player.appendAutomatic(valid,session:session,allowRecycled:recycled)}
+            }else{
+                guard player.repeatMode == .off,(flow || autoplayTuning.enabled),!player.momentsMode else{return}
+                if !flow,player.hasManualUpcoming{return}
+                let availableSlots=max(0,AutoplayQueuePolicy.target-player.playableUpcomingCount(upTo:AutoplayQueuePolicy.target))
+                if availableSlots>0{player.appendAutomatic(Array(valid.prefix(availableSlots)),session:session,allowRecycled:recycled)}
+            }
         }
     }
     private func djVault(_ provider:DJProvider)->AIServiceVault?{
@@ -2151,7 +2242,7 @@ final class AppModel: ObservableObject {
     }
     func clearDJ(){stopDJ();dj=DJSession();persistDJ()}
     func refillDJ(){
-        guard player.djMode,dj.active,dj.perpetual,djTask==nil,player.playableUpcomingCount<=5,let intent=dj.intent else{return}
+        guard player.djMode,dj.active,dj.perpetual,djTask==nil,player.playableUpcomingCount()<=5,let intent=dj.intent else{return}
         submitDJ(dj.sessionPrompt,continuation:true,storedIntent:intent)
     }
     func submitDJ(_ value:String,continuation:Bool=false,storedIntent:DJIntent?=nil){

@@ -128,7 +128,9 @@ struct MainView: View,Equatable {
     }
 
     @ViewBuilder private var desktopPage:some View{
-        if case .chat(let peer,let name)=model.route{
+        if model.route == .queue{
+            QueueView(model:model,player:model.player)
+        }else if case .chat(let peer,let name)=model.route{
             ChatPageView(model:model,peer:peer,name:name).id(peer)
                 .padding(.horizontal,30).padding(.bottom,14)
         }else{
@@ -144,8 +146,8 @@ struct MainView: View,Equatable {
                      FriendEdgeRail(model:model,activity:model.friendActivity)
                  }
              }
-             .transition(reduceMotion ? .identity:.opacity)
-             .animation(reduceMotion ? nil:.easeOut(duration:0.16),value:model.route)
+             // Never animate destruction of entire scroll/layout trees.
+             .transition(.identity)
         }
     }
 
@@ -348,7 +350,7 @@ struct MainView: View,Equatable {
                 if playlist.mixEnabled {MixTrackList(model:model,playlist:playlist,rows:rows)}
                 else{TrackList(model: model, tracks: rows, playlistID: id)}
             } else { EmptyMessage(icon: "music.note.list", title: "Playlist no disponible", detail: "Es posible que haya sido eliminada en otro dispositivo.") }
-        case .queue: QueueView(model: model, player: model.player)
+        case .queue: EmptyView() // Queue owns its native scroll view above.
         case .friends: FriendsPage(model: model)
         case .messages: MessagesPage(model:model)
         case .notifications: SocialNotificationPage(model:model,activity:model.friendActivity,share:model.share)
@@ -673,8 +675,8 @@ struct MainView: View,Equatable {
     private func collectionActions(_ rows: [Track],showDownload:Bool=true) -> some View {
         let playable = model.isOffline ? rows.filter { $0.isLocal || model.availableLocally($0.id) } : rows
         return HStack(spacing: 10) {
-            Button { if let first = playable.first { model.player.shuffle = false; model.play(first, in: rows) } } label: { Label("Reproducir", systemImage: "play.fill") }.buttonStyle(.borderedProminent).controlSize(.large).disabled(playable.isEmpty)
-            if !mixCollectionEnabled {Button { if let first = playable.randomElement() { model.player.shuffle = true; model.play(first, in: rows) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large).disabled(playable.isEmpty)}
+            Button { if let first = playable.first { model.player.shuffle = false; model.play(first, in: rows,wholeCollection:true) } } label: { Label("Reproducir", systemImage: "play.fill") }.buttonStyle(.borderedProminent).controlSize(.large).disabled(playable.isEmpty)
+            if !mixCollectionEnabled {Button { if let first = playable.randomElement() { model.player.shuffle = true; model.play(first, in: rows,wholeCollection:true) } } label: { Label("Aleatorio", systemImage: "shuffle") }.buttonStyle(.bordered).controlSize(.large).disabled(playable.isEmpty)}
             if model.account != nil,showDownload,rows.contains(where:{!$0.isLocal}){
                 let complete=rows.allSatisfy{$0.isLocal || model.downloadIDs.contains($0.id)}
                 Button{if case .playlist(let id)=model.route,let playlist=model.playlist(id){model.cachePlaylistArtwork(playlist)};if complete{model.navigate(.downloads)}else{model.enqueueDownloads(rows)}}label:{

@@ -5,12 +5,14 @@ import NoiseCore
 
 @MainActor
 struct PlayerTransport: View {
-    @ObservedObject var player: NativePlayer
+    let player:NativePlayer
+    @State private var revision=0
     var accent: Color
     var large = false
     var onAccent:Color = .white
     var expandAction:(()->Void)? = nil
     var body: some View {
+        let _=revision
         HStack(spacing: large ? 12 : 3) {
             if !player.djMode{IconButton(symbol: "shuffle", label: "Aleatorio", color: player.shuffle ? accent : .secondary, size: large ? 21 : 15) { player.toggleShuffle() }}
             IconButton(symbol: "backward.end.fill", label: "Anterior", color: .primary, size: large ? 24 : 17) { player.previous() }
@@ -30,11 +32,17 @@ struct PlayerTransport: View {
                 player.cycleRepeat()
             }}
         }.disabled(player.track == nil)
+        .onReceive(player.$track.map{$0?.id}.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(player.$playing.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(player.$loading.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(player.$shuffle.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(player.$repeatMode.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(player.$djMode.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
     }
 }
 @MainActor
 struct PlayerTimeline: View {
-    @ObservedObject var model: AppModel
+    let model:AppModel
     @ObservedObject var player: NativePlayer
     var accent: Color
     var compact = false
@@ -42,7 +50,9 @@ struct PlayerTimeline: View {
     @State private var dragging = false
     @State private var file:URL?
     @State private var editingID:String?
+    @State private var lyricRevision=0
     var body: some View {
+        let _=lyricRevision
         let current=dragging ? scrubbed:player.timelinePosition
         VStack(spacing:0){
         if !compact {
@@ -89,6 +99,7 @@ struct PlayerTimeline: View {
             }
         }
         .onChange(of:player.track?.id){_,_ in dragging=false;editingID=nil}
+        .onReceive(model.$lyrics.receive(on:RunLoop.main)){_ in if dragging{lyricRevision+=1}}
     }
 }
 @MainActor
@@ -128,7 +139,7 @@ struct DesktopPlayerBar: View {
                 HStack(spacing:0){
                     ActivityCloudButton(model:model,color:colors.muted,anchorActive:!model.expandedPlayer)
                     IconButton(symbol:"quote.bubble",label:model.lyricsSidebar ? "Ocultar letras":"Mostrar letras",color:model.lyricsSidebar ? colors.accent:colors.muted){model.lyricsSidebar.toggle()}
-                    IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted){model.navigate(.queue)}
+                    IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted){model.toggleQueue()}
                     if let song{
                         QuickLibraryButton(model:model,song:song,accent:colors.accent,inactive:colors.muted,size:14).frame(width:28)
                     }
@@ -158,14 +169,28 @@ struct DesktopPlayerBar: View {
 @MainActor
 private struct DesktopTimelineStrip:View{
     let model:AppModel
-    @ObservedObject var player:NativePlayer
+    let player:NativePlayer
     let colors:NoiseColors
     var body:some View{
         HStack(spacing:10){
-            Text(durationLabel(player.timelinePosition)).frame(width:40,alignment:.trailing)
+            DesktopTimelineTime(player:player,remaining:false)
             PlayerTimeline(model:model,player:player,accent:colors.accent,compact:true)
-            Text(durationLabel(player.timelineDuration)).frame(width:40,alignment:.leading)
+            DesktopTimelineTime(player:player,remaining:true)
         }.font(.system(size:10,weight:.medium,design:.monospaced)).foregroundStyle(colors.muted)
+    }
+}
+@MainActor
+private struct DesktopTimelineTime:View{
+    let player:NativePlayer
+    let remaining:Bool
+    @State private var seconds:Double=0
+    var body:some View{
+        Text(durationLabel(seconds)).frame(width:40,alignment:remaining ? .leading:.trailing)
+            .onReceive(player.objectWillChange.receive(on:RunLoop.main).throttle(for:.milliseconds(250),scheduler:RunLoop.main,latest:true)){_ in
+                let value=(remaining ? player.timelineDuration:player.timelinePosition).rounded(.down)
+                if value != seconds{seconds=value}
+            }
+            .onAppear{seconds=remaining ? player.timelineDuration:player.timelinePosition}
     }
 }
 @MainActor
@@ -259,54 +284,33 @@ struct LyricsPanel: View {
 }
 @MainActor
 struct QueueView: View {
-    let model: AppModel
-    let player: NativePlayer
+    let model:AppModel
+    let player:NativePlayer
     @State private var revision=0
-    var body: some View {
+    var body:some View{
         let _=revision
-        let rows=model.visibleQueue()
-        VStack(alignment: .leading, spacing: 15) {
-            SectionTitle(title:player.flowMode ? "Nøise Flow":"Cola de reproducción")
+        VStack(alignment:.leading,spacing:14){
+            HStack{
+                SectionTitle(title:player.flowMode ? "Nøise Flow":"Cola de reproducción")
+                Spacer()
+                IconButton(symbol:"xmark",label:"Cerrar cola"){model.closeQueue()}
+            }
             if player.track != nil,!model.queueReadOnly{
                 DisclosureGroup("Configurar reproducción automática"){AutoplaySettingsPanel(model:model).padding(.vertical,10)}
                 if model.recommendationWorking{ProgressView("Preparando canciones…").controlSize(.small)}
                 else if !model.recommendationStatus.isEmpty{Text(model.recommendationStatus).font(.caption).foregroundStyle(.secondary)}
             }
             if model.queueReadOnly{Text("Cola del dispositivo o anfitrión · solo lectura").font(.caption).foregroundStyle(.secondary)}
-            if rows.isEmpty { EmptyMessage(icon: "list.bullet", title: "Tu cola está vacía", detail: "Añade canciones para reproducirlas a continuación.") }
-            else {
-                LazyVStack(spacing:6){
-                ForEach(rows) { row in
-                    let index=row.id, song=row.track
-                    HStack(spacing: 12) {
-                        Button { if !model.queueReadOnly{player.jump(to: index)} } label: {
-                            HStack {
-                                SongArt(model: model, track: song).frame(width: 43)
-                                VStack(alignment: .leading, spacing: 4) { Text(song.title).font(.headline).lineLimit(1); Text(song.artistLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                                Spacer()
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        if index == model.visibleQueueIndex { PlayingNoiseMark(playing:player.playing).frame(width:25,height:25).foregroundStyle(model.color).accessibilityLabel("Actual") }
-                        else if !model.queueReadOnly {
-                            if player.automaticIDs.contains(song.id){Image(systemName:"sparkles").font(.caption).foregroundStyle(model.color).help("Reproducir a continuación")}
-                            if index>player.index,!player.shareSession,!player.remoteDisplay {
-                                IconButton(symbol:"chevron.up",label:"Subir en la cola"){if !player.moveUpcoming(from:index,to:index-1){model.notification="Espera a que termine la transición para ordenar la cola."}}.disabled(index==player.index+1)
-                                IconButton(symbol:"chevron.down",label:"Bajar en la cola"){if !player.moveUpcoming(from:index,to:index+1){model.notification="Espera a que termine la transición para ordenar la cola."}}.disabled(index==player.queue.count-1)
-                            }
-                            IconButton(symbol: "xmark", label: "Quitar de la cola") { player.remove(at: index) } }
-                    }.padding(8).background(index == model.visibleQueueIndex ? model.color.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                }
-                }
+            if player.queue.isEmpty && model.displayedRemoteQueue==nil{
+                EmptyMessage(icon:"list.bullet",title:"Tu cola está vacía",detail:"Añade canciones para reproducirlas a continuación.")
             }
+            NativeQueueList(model:model).frame(maxWidth:.infinity,maxHeight:.infinity)
         }
-        .onReceive(player.$queue.removeDuplicates()){_ in revision+=1}
-        .onReceive(player.$index.removeDuplicates()){_ in revision+=1}
-        .onReceive(player.$automaticIDs.removeDuplicates()){_ in revision+=1}
-        .onReceive(player.$flowMode.removeDuplicates()){_ in revision+=1}
-        .onReceive(model.$displayedRemoteQueue.removeDuplicates()){_ in revision+=1}
-        .onReceive(model.$recommendationWorking.removeDuplicates()){_ in revision+=1}
-        .onReceive(model.$recommendationStatus.removeDuplicates()){_ in revision+=1}
+        .padding(.horizontal,30).padding(.top,25).padding(.bottom,15)
+        .onReceive(player.$track.map{$0?.id}.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(player.$flowMode.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(model.$recommendationWorking.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(model.$recommendationStatus.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
         .onReceive(model.transportChanges){_ in revision+=1}
-        .onReceive(model.artworkChanges){_ in revision+=1}
     }
 }

@@ -41,11 +41,16 @@ public struct PersonalDNA: Sendable {
         parser.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
         var metadata: [String: JSONValue] = [:]
         for (key,_) in Self.rules { signalCounts[key] = 0 }; signalCounts["favorite"] = 0
+        var dateWeights:[String:Double]=[:]
         for row in stats {
+            if Task.isCancelled{break}
             guard let id = row["id"].string,!id.isEmpty else { continue }
-            let date = row["day"].string.flatMap { parser.date(from:$0+"T12:00:00") } ?? now
-            let age = max(0,now.timeIntervalSince(date)/86400)
-            let decay = pow(2,-age/90)
+            let day=row["day"].string ?? ""
+            let decay:Double
+            if let cached=dateWeights[day]{decay=cached}else{
+                let date=parser.date(from:day+"T12:00:00") ?? now
+                decay=pow(2,-max(0,now.timeIntervalSince(date)/86400)/90);dateWeights[day]=decay
+            }
             var signaled = false
             for (key,weight) in Self.rules {
                 let n=Self.count(row,key); guard n>0 else{continue}
@@ -58,6 +63,7 @@ public struct PersonalDNA: Sendable {
         }
         for id in Set(favorites) { direct[id,default:0] += 5; signalCounts["favorite",default:0]+=1 }
         for (id,points) in direct {
+            if Task.isCancelled{break}
             let names:[String], tags:[String]
             if let track=byID[id] {names=Self.names(track);tags=Self.keys(track)}
             else if let row=metadata[id] {

@@ -33,8 +33,16 @@ public struct QueueState:Equatable,Sendable{
         return .object(fields)
     }
     public var current:String{ids[index]}
-    public func snapshot(volume:Double=1,position:Double?=nil,updatedMS:Double?=nil)->PlaybackSnapshot{
-        .init(trackIDs:ids,index:index,position:position ?? self.position,shuffle:shuffle,repeatMode:repeatMode,volume:volume,originPlaylist:originPlaylist,originAlbum:originAlbum,queueUpdatedMS:updatedMS)
+    public func snapshot(volume:Double=1,position:Double?=nil,updatedMS:Double?=nil,preserving local:PlaybackSnapshot?=nil)->PlaybackSnapshot{
+        var snapshot=PlaybackSnapshot(trackIDs:ids,index:index,position:position ?? self.position,shuffle:shuffle,repeatMode:repeatMode,volume:volume,originPlaylist:originPlaylist,originAlbum:originAlbum,queueUpdatedMS:updatedMS)
+        // The deployed wire contract only contains IDs/order. Retain local
+        // radio metadata for the exact same queue; never guess it remotely.
+        if let local,local.trackIDs==ids,local.originPlaylist==originPlaylist,local.originAlbum==originAlbum{
+            snapshot.automaticIDs=local.automaticIDs
+            snapshot.autoplayAnchorID=local.automaticIDs?.contains(current)==true ? local.autoplayAnchorID:current
+            snapshot.flowMode=local.flowMode;snapshot.djMode=local.djMode;snapshot.momentsMode=local.momentsMode
+        }
+        return snapshot
     }
     public func sameOrder(_ other:Self?)->Bool{
         guard let other else{return false}
@@ -73,14 +81,17 @@ public final class QueueReplica{
     private var lastRoom:String?
     private var nextPoll=Date.distantPast
     private var epoch=UUID()
+    private var inFlight:UUID?
     public init(){}
-    public func reset(preferRemote:Bool=false){epoch=UUID();remote=nil;remoteUpdatedMS=0;revision=nil;lastLocal=nil;lastWritable=preferRemote ? false:nil;pendingRecovery=false;lastRoom=nil;nextPoll = .distantPast}
+    public func reset(preferRemote:Bool=false){epoch=UUID();inFlight=nil;remote=nil;remoteUpdatedMS=0;revision=nil;lastLocal=nil;lastWritable=preferRemote ? false:nil;pendingRecovery=false;lastRoom=nil;nextPoll = .distantPast}
     public func didRestore(_ state:QueueState){lastLocal=state;pendingRecovery=false}
     public func wake(){nextPoll = .distantPast}
     public func isPollDue(room:String?)->Bool{room != lastRoom || Date()>=nextPoll}
-    public func poll(client:CloudClient,uid:String,device:String,room:String?,local:QueueState?,writable:Bool,playing:Bool,localUpdatedMS:Double?=nil)async->QueueState?{
+    public func poll(client:CloudClient,uid:String,device:String,room:String?,local:QueueState?,writable:Bool,playing:Bool,localUpdatedMS:Double?=nil,validateLocal:(@MainActor ()->Bool)?=nil)async->QueueState?{
         if room != lastRoom{reset();lastRoom=room}
-        guard Date()>=nextPoll else{return nil}
+        guard Date()>=nextPoll,inFlight==nil else{return nil}
+        let flight=UUID();inFlight=flight
+        defer{if inFlight==flight{inFlight=nil}}
         nextPoll=Date().addingTimeInterval(room==nil ? 5:3)
         let token=epoch,wasReadOnly=lastWritable == false,previous=(wasReadOnly && writable) ? nil:revision,baseline=lastLocal
         lastWritable=writable
@@ -88,6 +99,9 @@ public final class QueueReplica{
             let result=try await client.queueSync(device:device,room:room,expectedUID:uid)
             guard token==epoch,!Task.isCancelled else{return nil}
             remote=result.state;remoteUpdatedMS=result.updatedMS;revision=result.revision
+            // A slow read cannot publish a stale queue after the user skips,
+            // reorders, switches accounts or hands playback to another device.
+            if validateLocal?()==false{return nil}
             let allowed=writable && (result.activeDevice==nil || result.activeDevice==device)
             let changed=local.map{$0.changed(baseline)} ?? false
             let edited=local.map{!$0.sameOrder(baseline)} ?? false
@@ -97,6 +111,7 @@ public final class QueueReplica{
                 let answer=try await client.queueSync(device:device,room:room,state:local,revision:result.revision,expectedUID:uid)
                 guard token==epoch,!Task.isCancelled else{return nil}
                 revision=answer.revision;remote=answer.state;remoteUpdatedMS=answer.updatedMS;lastLocal=local;pendingRecovery=answer.conflict
+                if validateLocal?()==false{return nil}
                 return answer.conflict ? answer.state:nil
             }
             lastLocal=local

@@ -19,10 +19,11 @@ struct MixTrackList: View {
     let model:AppModel
     let playlist:Playlist
     let rows:[Track]
+    @State private var visibleLimit=80
     var body:some View {
         let mix=model.mixIndex(playlist)
         LazyVStack(spacing:2) {
-            ForEach(Array(rows.enumerated()),id:\.offset) { index, song in
+            ForEach(Array(rows.prefix(visibleLimit).enumerated()),id:\.offset) { index, song in
                 TrackRow(model:model,player:model.player,song:song,context:rows,removableFrom:playlist.id).id(song.id)
                 if index+1<rows.count {
                     let next=rows[index+1]
@@ -47,6 +48,9 @@ struct MixTrackList: View {
                         Spacer()
                     }
                 }
+            }
+            if rows.count>visibleLimit{
+                Button("Mostrar más · \(rows.count-visibleLimit) restantes"){visibleLimit+=80}.buttonStyle(.bordered)
             }
         }
     }
