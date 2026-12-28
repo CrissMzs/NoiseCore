@@ -1,4 +1,6 @@
-# NøiseCore iOS · 0.4.1 (desarrollo)
+# NøiseCore iOS · 0.4.2 (desarrollo)
+
+La versión 0.4.2 publica la portada estática y metadatos mediante Now Playing, para la pantalla de bloqueo y Centro de control, sin un servidor adicional.
 
 Cliente SwiftUI nativo para iPhone/iPad (iOS 17+). El producto compartido
 `NoiseCore` se consume mediante una dependencia local de Swift Package

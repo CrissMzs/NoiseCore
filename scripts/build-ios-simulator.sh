@@ -18,7 +18,7 @@ xcodebuild -workspace "$ROOT/NoiseCore.xcworkspace" \
   _EXPERIMENTAL_SWIFT_EXPLICIT_MODULES=NO CODE_SIGNING_ALLOWED=NO build
 
 # Check the app and the shared Swift module are both available for Apple silicon.
-xcrun lipo -verify_arch arm64 "$APP/NoiseiOS"
+xcrun lipo "$APP/NoiseiOS" -verify_arch arm64
 test -f "$DERIVED/Build/Products/Debug-iphonesimulator/NoiseCore.swiftmodule/arm64-apple-ios-simulator.swiftmodule"
 echo "ARM64 simulator build: $APP"
 

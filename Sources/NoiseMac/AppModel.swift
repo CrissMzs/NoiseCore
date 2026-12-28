@@ -613,6 +613,10 @@ final class AppModel: ObservableObject {
             guard let self else { return false }
             return !self.isOffline || song.isLocal || self.availableLocally(song.id)
         }
+        player.systemNowPlaying.loadArtwork={[weak self] song in
+            guard let image=await self?.artwork(song,maxPixel:512),!Task.isCancelled else{return nil}
+            return image.cgImage(forProposedRect:nil,context:nil,hints:nil)
+        }
         player.localURL={[weak self] track in self?.localAudio(track)}
         player.mixPlanProvider={[weak self] id,rows,index,next in self?.mixPlan(id:id,rows:rows,index:index,next:next)}
         player.onAudioPreferencesChanged={[weak self] prefs in

@@ -136,6 +136,10 @@ final class MobileModel:ObservableObject{
         store=OfflineStore(root:root.appendingPathComponent("guest"))
         offline=UserDefaults.standard.bool(forKey:"ios.offline")
         memory.countLimit=100;memory.totalCostLimit=48*1024*1024
+        player.systemNowPlaying.loadArtwork={[weak self] song in
+            guard let image=await self?.artwork(song),!Task.isCancelled else{return nil}
+            return image.cgImage
+        }
         player.localURL={[weak self] track in self?.localURL(track)}
         player.remoteURL={[weak self] track in
             guard let self else{throw NoiseError.changedAccount}

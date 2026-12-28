@@ -17,6 +17,7 @@ final class MobilePlayer: ObservableObject {
     @Published var error: String?
     private var engine = AVPlayer()
     private let pcm=LocalPCMTransport()
+    let systemNowPlaying=SystemNowPlaying()
     private var usingPCM=false
     private var pcmSegment:UUID?
     private var preparedNext:String?
@@ -108,6 +109,7 @@ final class MobilePlayer: ObservableObject {
                     self.sample?(track,self.entry,self.position,self.duration,1,self.localPlayback)
                     self.updateOverlap()
                 }
+                self.publish()
                 if Date().timeIntervalSince(self.lastSave)>5{self.persist()}
             }
         }
@@ -160,7 +162,7 @@ final class MobilePlayer: ObservableObject {
         flight?.cancel();epoch=UUID();let token=epoch
         clearItem()
         track=song;position=max(0,offset);duration=song.duration;wantsPlay=play;playing=false;error=nil
-        loading=play || preparePaused;didChange?(song);persist();publish()
+        loading=play || preparePaused;didChange?(song);persist();publish(force:true)
         // Restoring a nonlocal track must not sign or contact the server until Play.
         if !play && !preparePaused{return}
         if let file=localURL?(song){
@@ -217,7 +219,7 @@ final class MobilePlayer: ObservableObject {
     }
     private func begin(){
         do{try activate();engine.play();playing=true;watch();publish()}
-        catch{self.error=error.localizedDescription;wantsPlay=false;loading=false;playing=false}
+        catch{self.error=error.localizedDescription;wantsPlay=false;loading=false;playing=false;publish(force:true)}
     }
     func toggle(){if wantsPlay{pause()}else{resume()}}
     func resume(){
@@ -233,7 +235,7 @@ final class MobilePlayer: ObservableObject {
         boundary?(.seek);cancelOverlap();position=min(max(0,time),max(0,duration));lastAdvance=Date();advancePosition=position
         if usingPCM,let track{load(track,offset:position,play:wantsPlay,continuation:true);return}
         engine.seek(to:CMTime(seconds:position,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
-        persist();publish()
+        persist();publish(force:true)
     }
     func next(){advance(automatic:false)}
     private func advance(automatic:Bool){
@@ -256,7 +258,7 @@ final class MobilePlayer: ObservableObject {
     func stop(){
         boundary?(.reset);cancelOverlap();flight?.cancel();epoch=UUID();clearItem()
         wantsPlay=false;playing=false;loading=false;track=nil;queue=[];position=0;duration=0;error=nil
-        didChange?(nil);MPNowPlayingInfoCenter.default().nowPlayingInfo=nil
+        didChange?(nil);systemNowPlaying.stop()
     }
     private func pcmPosition(_ value:PCMClockSpan.Position,playing:Bool,loading:Bool){
         guard usingPCM,queue.indices.contains(value.index)else{return}
@@ -267,7 +269,7 @@ final class MobilePlayer: ObservableObject {
         }
         self.position=value.seconds;self.duration=value.duration;self.playing=playing;self.loading=loading && wantsPlay;blendProgress=value.coverProgress
         if playing,let track{sample?(track,entry,position,duration,value.rate,true)}
-        publish();if changed || Date().timeIntervalSince(lastSave)>5{persist()}
+        publish(force:changed);if changed || Date().timeIntervalSince(lastSave)>5{persist()}
         if changed{refreshMix()}
     }
     func refreshMix(){
@@ -357,7 +359,7 @@ final class MobilePlayer: ObservableObject {
                 if item.duration.seconds.isFinite,item.duration.seconds>0{duration=item.duration.seconds}
                 ended=NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:item,queue:.main){[weak self] _ in Task{@MainActor in guard let self,self.epoch==token else{return};self.advance(automatic:true)}}
             }
-            attachClock();lastAdvance=Date();advancePosition=position;watch();didChange?(song);persist();publish()
+            attachClock();lastAdvance=Date();advancePosition=position;watch();didChange?(song);persist();publish(force:true)
         }
     }
     private func clearItem(){
@@ -378,12 +380,10 @@ final class MobilePlayer: ObservableObject {
         }
         lastSave=Date();save?(snapshot)
     }
-    private func publish(){
-        guard let track else{return}
-        MPNowPlayingInfoCenter.default().nowPlayingInfo=[
-            MPMediaItemPropertyTitle:track.title,MPMediaItemPropertyArtist:track.artistLabel,
-            MPMediaItemPropertyAlbumTitle:track.albumLabel,MPMediaItemPropertyPlaybackDuration:duration,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime:position,MPNowPlayingInfoPropertyPlaybackRate:wantsPlay ? 1.0:0.0]
+    private func publish(force:Bool=false){
+        systemNowPlaying.update(track:track,position:position,duration:duration,
+                                playing:playing && !loading,requestArtwork:wantsPlay || playing,
+                                interval:2,force:force)
     }
     private func installCommands(){
         let center=MPRemoteCommandCenter.shared()

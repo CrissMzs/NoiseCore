@@ -182,6 +182,7 @@ final class NativePlayer: ObservableObject {
     private var queueUpdatedMS:Double?
     private let player = AVPlayer()
     private let pcm=LocalPCMTransport()
+    let systemNowPlaying=SystemNowPlaying()
     private var visualOwners=Set<String>()
     private var visualsActive=true
     private var meterNeeded:Bool{visualsActive && !visualOwners.isEmpty}
@@ -278,7 +279,7 @@ final class NativePlayer: ObservableObject {
         restoringOrder=true;shuffle = djMode ? false:saved.shuffle; repeatMode = djMode ? .off:(RepeatMode(rawValue: saved.repeatMode) ?? .off);restoringOrder=false
         loading = false; wantsPlay = false; started = false; error = nil
         updateLookahead(resetCommitted:false)
-        publishNowPlaying()
+        publishNowPlaying(force:true)
         checkPlaybackCache(force:true)
     }
     var playbackSnapshot:PlaybackSnapshot?{
@@ -316,12 +317,13 @@ final class NativePlayer: ObservableObject {
         flight?.cancel()
         let epoch = UUID(); generation = epoch
         clearItem()
-        lastNowPlaying=nil;idleReleased=false
+        idleReleased=false
         track = song; position = max(0, offset); duration = song.duration
         let heldForShare=shareBarrier && play && !continuation
         wantsPlay = play && !heldForShare; loading = true; error = nil; started = false
         let initialMix=mixForCurrent;if activeMix != initialMix{activeMix=initialMix}
         if heldForShare{onShareStart?(song,position)}
+        publishNowPlaying(force:true)
         saveSnapshot(force: true)
         flight = Task(priority:.userInitiated) { [weak self] in
             guard let self, let resolve = self.resolve else { return }
@@ -650,7 +652,7 @@ final class NativePlayer: ObservableObject {
     }
     func updateCatalogMetadata(_ updates:[String:Track]){
         queue=queue.map{updates[$0.id] ?? $0}
-        if let old=track,let replacement=updates[old.id]{track=replacement}
+        if let old=track,let replacement=updates[old.id]{track=replacement;publishNowPlaying(force:true)}
         saveSnapshot(force:true)
     }
     func refreshMix(){
@@ -736,8 +738,7 @@ final class NativePlayer: ObservableObject {
         onListenBoundary?(.reset)
         generation = UUID(); flight?.cancel(); flight = nil; wantsPlay = false; clearItem()
         idleReleased=false;activeMix=nil;remoteDisplay=false;partyNext=nil;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
-        lastNowPlaying=nil
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        systemNowPlaying.stop()
         checkPlaybackCache(force:true)
     }
     private func setupRemoteCommands() {
@@ -760,27 +761,9 @@ final class NativePlayer: ObservableObject {
         }
         remoteCommands.append((center.changePlaybackPositionCommand, token))
     }
-    private struct NowPlayingStamp:Equatable {
-        let id:String,title:String,artist:String,album:String
-        let duration:Double,playing:Bool
-    }
-    private var lastNowPlaying:NowPlayingStamp?
-    private var lastNowPlayingTime:Double=0
     private func publishNowPlaying(force:Bool=false) {
-        guard let track else { return }
-        let stamp=NowPlayingStamp(id:track.id,title:track.title,artist:track.artistLabel,album:track.albumLabel,duration:duration,playing:playing)
-        let now=ProcessInfo.processInfo.systemUptime
-        // macOS extrapolates the elapsed time from playback rate. Avoid
-        // repeatedly writing system media metadata on the PCM render timer.
-        guard force || stamp != lastNowPlaying || (playing && now-lastNowPlayingTime>=(visualsActive ? 1:5)) else{return}
-        lastNowPlaying=stamp;lastNowPlayingTime=now
-        var info = [String: Any]()
-        info[MPMediaItemPropertyTitle] = track.title
-        info[MPMediaItemPropertyArtist] = track.artistLabel
-        info[MPMediaItemPropertyAlbumTitle] = track.albumLabel
-        info[MPMediaItemPropertyPlaybackDuration] = duration
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
-        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        systemNowPlaying.update(track:track,position:position,duration:duration,
+                                playing:playing && !loading,requestArtwork:wantsPlay || playing,
+                                interval:visualsActive ? 1:5,force:force)
     }
 }

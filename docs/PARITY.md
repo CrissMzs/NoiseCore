@@ -239,3 +239,9 @@ Bloqueo de sesión Telegram que no coincida con la identidad previamente vincula
 - Presupuesto de imágenes por píxeles y RAM, trabajos compartidos cancelables y acotados; elimina cachés de búsqueda, grafo inactivo, imágenes y letras prescindibles bajo presión o en reposo. No elimina datos persistentes ni la ventana temporal de audio.
 - Reduce notificaciones de alta frecuencia a la cola y vista expandida, evita validar miles de IDs de cola entre consultas RPC, reduce sondeos inactivos y limita nuevas descargas a una cuando la ventana no es visible. Sin cambios en producción, PWA o comportamiento de iOS.
 - Auditoría de código y guardas estructurales; cifras de memoria/CPU, fugas reales y fluidez todavía requieren Instruments y QA en Mac físico.
+
+
+## 0.82.1 · MediaPlayer (iOS 0.4.2)
+- Coordinador compartido de Now Playing con portada estática `MPMediaItemArtwork`, estado explícito en macOS, y metadatos coherentes durante salto de pista, mezcla, pausa y parada. Una única portada de máximo 768 px; caché existente primero, carga asíncrona y generación contra resultados obsoletos. No requiere puertos, claves ni servicios nuevos.
+- Se corrige la posición del argumento de entrada de `lipo` en el script y la CI iOS (la ejecución anterior compiló ambos targets de macOS/iOS simulador pero falló en esta verificación).
+- Pruebas unitarias del ciclo de vida/cancelación con bitmap sintético. El notch de terceros, la pantalla de bloqueo y los dispositivos Bluetooth/CarPlay requieren prueba física; no se afirma compatibilidad específica ya verificada.

@@ -39,7 +39,7 @@ jobs:
         run: xcodebuild -workspace NoiseCore.xcworkspace -scheme NoiseiOS -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData/iOSSimulator CODE_SIGNING_ALLOWED=NO build
       - name: Verify ARM64 simulator app and shared module
         run: |
-          xcrun lipo -verify_arch arm64 DerivedData/iOSSimulator/Build/Products/Debug-iphonesimulator/NoiseiOS.app/NoiseiOS
+          xcrun lipo DerivedData/iOSSimulator/Build/Products/Debug-iphonesimulator/NoiseiOS.app/NoiseiOS -verify_arch arm64
           test -f DerivedData/iOSSimulator/Build/Products/Debug-iphonesimulator/NoiseCore.swiftmodule/arm64-apple-ios-simulator.swiftmodule
       - name: Build with explicit ARM64 overrides for all dependencies
         run: bash scripts/build-ios-simulator.sh

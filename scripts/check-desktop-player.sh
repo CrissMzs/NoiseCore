@@ -91,5 +91,12 @@ assert 'ThumbnailMaxPixelSize:maxPixel' in model and 'physicalMemory<=8*1024*102
 assert 'if !windowVisible{return 1}' in model and 'suspendIdleClock()' in pcm
 assert 'let rows=model.visibleQueue()' in player and 'private struct ExpandedTimeline' in player
 print('Resource management: parked window, idle audio teardown, bounded/cancellable artwork, scoped queue updates.')
+system=(Path('Sources/NoiseCore')/'SystemNowPlaying.swift').read_text()
+ios=(Path('Apps/NoiseiOS/Sources')/'MobilePlayer.swift').read_text()
+assert 'MPMediaItemPropertyArtwork' in system and 'center.playbackState' in system
+assert 'systemNowPlaying.update' in native and 'systemNowPlaying.update' in ios
+assert 'systemNowPlaying.stop()' in native and 'systemNowPlaying.stop()' in ios
+assert 'self.token==request' in system and 'artworkTask?.cancel()' in system
+print('System media: cancellable current-track artwork and native playback metadata (macOS/iOS).')
 print('Desktop player: explicit-only expansion, fixed top transport and in-window immersive view.')
 PY
