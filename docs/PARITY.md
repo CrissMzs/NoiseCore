@@ -260,3 +260,8 @@ Bloqueo de sesión Telegram que no coincida con la identidad previamente vincula
 - Reproductor expandido independiente de la biblioteca; portada estática con transición, título con ondas pequeñas de 15 Hz, favorito, transporte, progreso y letras. Sin módulos adicionales ni desenfoque de ventana completa. No se instala ni reconfigura el medidor al abrir/cerrar. Nøise Data continúa en las vistas de álbum y artista.
 - Lectura de disco e indexación de voces de letras fuera del hilo principal, actualización localizada de palabra/voz activa, cancelación de resultados obsoletos y scroll sin animaciones en el modo ligero.
 - Las pruebas estructurales verifican la separación del árbol y la ausencia de módulos; el bloqueo reportado requiere validación interactiva en un Mac. No se modifican iOS, PWA ni los datos del servidor.
+
+
+## 0.83.2 · Aislamiento del reproductor expandido (macOS)
+
+El bloqueo reportado continuó en 0.83.1 mientras se mostraba «Buscando letra…». Se sustituyó la vista expandida por AppKit, con dibujo acotado de letras, temporizador de 12 Hz (ondas solo cuando hay letra y se está reproduciendo) y controles que no dependen de resultados ni suscripciones de SwiftUI. La búsqueda trabaja sobre una instantánea de cuenta fuera del actor principal, recibe resultados incrementales y abandona la espera a los 12 s; las respuestas después de salir se descartan. Conserva las marcas de palabra y coro, el avance de mezclas y la navegación por artista/álbum, sin vídeo o giro 3D en pantalla completa. Los cambios de portadas se muestran estáticos; no hay cambios a iOS, PWA o base de datos. La causa exacta requiere muestra de proceso de macOS: las pruebas de estructura/compilación no demuestran una ausencia de freeze interactivo.

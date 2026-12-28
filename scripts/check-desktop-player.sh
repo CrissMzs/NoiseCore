@@ -24,10 +24,18 @@ assert '.sheet(isPresented: $model.expandedPlayer)' not in main
 assert 'MiniPlayer(' not in main
 player=(sources/'PlayerViews.swift').read_text()
 assert 'ActivityCloudButton(model:model,color:colors.muted,anchorActive:!model.expandedPlayer)' in player
-full=player.split('struct FullPlayer:')[1].split('struct LyricsPanel:')[0]
-assert all(name not in full for name in ['NoiseDataPanel','ActivityCloudButton','LyricRibbons','MomentBackdrop','.blur(','useVisualMeter','MotionCover'])
-assert 'ExpandedTitleRibbons' in full and '.frame(height:34).clipped()' in full
-assert 'minimumInterval:1.0/15' in full
+full=(sources/'ExpandedNativePlayer.swift').read_text()
+request=(sources/'ExpandedLyricsRequest.swift').read_text()
+assert 'struct FullPlayer:NSViewRepresentable' in full and 'final class ExpandedNativePlayerView:NSView' in full
+assert all(name not in full for name in ['NoiseDataPanel','ActivityCloudButton','LyricRibbons','MomentBackdrop','.blur(','useVisualMeter','MotionCover','@ObservedObject','ProgressView(','TimelineView(','ScrollViewReader(','GeometryReader('])
+assert 'ExpandedTitleWaveView' in full and 'height:32' in full and '1.0/12' in full
+assert 'Task.detached(priority:.utility)' in full and 'request.run' in full
+assert 'systemUptime+12' in full and 'now>=deadline' in full and 'cancelLyrics()' in full
+assert 'lyricToken==token' in full and 'dismantleNSView' in full and 'timer?.invalidate()' in full
+assert 'exitExpanded(){stop();model?.closeExpandedPlayer()}' in full
+assert 'LyricDiskCache.read' in request and 'LocalLyrics.read' in request
+assert 'start+9' in full and '.prefix(4)' in full and 'word.progress(at:position)' in full
+assert 'guard !expandedPlayer else{return}' in model.split('func loadLyrics(')[1]
 assert '.opacity(model.expandedPlayer' not in main
 assert 'if showingExpanded {' in main and 'FullPlayer(model:model,player:model.player)' in main
 assert 'transaction.disablesAnimations=true' in main
@@ -38,7 +46,7 @@ lyrics=model.split('func loadLyrics(')[1]
 assert 'Task.detached(priority:.utility)' in lyrics and 'PreparedLyrics' in lyrics
 render=(sources/'LyricRendering.swift').read_text().split('struct SyncedLyricsView:')[1].split('struct LyricSettingsPanel:')[0]
 assert '@ObservedObject' not in render and 'player.$position.removeDuplicates()' in render
-print('Expanded player: exclusive tree, minimal 15 Hz title waves, scoped lyrics, Mac-only graph removal.')
+print('Expanded player: isolated AppKit draw, cancellable 12-second lyric lookup, bounded text, Mac-only graph removal.')
 assert '.overlayPreferenceValue(ActivityCloudAnchor.self)' in main
 settings=(sources/'SettingsView.swift').read_text()
 assert 'ActivityCloudButton(' in settings and '.overlayPreferenceValue(ActivityCloudAnchor.self)' in settings
@@ -103,7 +111,7 @@ assert 'active<limit' in pool and 'job.users.isEmpty' in pool and 'cancelWaiting
 assert 'noiseVisualsActive' in (sources/'MotionCover.swift').read_text()
 assert 'ThumbnailMaxPixelSize:maxPixel' in model and 'physicalMemory<=8*1024*1024*1024' in model
 assert 'if !windowVisible{return 1}' in model and 'suspendIdleClock()' in pcm
-assert 'let rows=model.visibleQueue()' in player and 'private struct ExpandedTimeline' in player
+assert 'let rows=model.visibleQueue()' in player and 'player.seekTimeline(slider.doubleValue)' in full
 print('Resource management: parked window, idle audio teardown, bounded/cancellable artwork, scoped queue updates.')
 system=(Path('Sources/NoiseCore')/'SystemNowPlaying.swift').read_text()
 ios=(Path('Apps/NoiseiOS/Sources')/'MobilePlayer.swift').read_text()

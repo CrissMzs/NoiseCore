@@ -1,4 +1,4 @@
-# NøiseCore · 0.83.1
+# NøiseCore · 0.83.2
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,13 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.83.2 · Aislamiento nativo del reproductor expandido (macOS)
+
+- Sustituye el reproductor expandido SwiftUI por un único montaje AppKit con controles, portada estática, texto nativo y ondas del título. No existe un árbol de letras SwiftUI ni un indicador animado durante la búsqueda.
+- Búsqueda de letras totalmente separada del modelo de navegación, con prioridad a descarga/archivo local/caché. Tarea de utilidad cancelable, entrega incremental y límite visual de 12 s con reintento; salir por el botón o Escape no espera al proveedor.
+- Renderiza como máximo nueve líneas cercanas y cuatro voces secundarias; conserva sus marcas de tiempo, colorea las palabras con su progreso y permite desplazarse y saltar a una línea sin crear toda la jerarquía de la letra.
+- Registro de hitos en Console (categoría ExpandedPlayer, sin nombres de canciones), guardas estructurales. Si continúa el bloqueo, obtener una muestra del proceso en Monitor de Actividad; pendiente verificar en hardware real.
 
 ## 0.83.1 · Reproductor expandido ligero (solo macOS)
 

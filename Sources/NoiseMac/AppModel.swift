@@ -908,6 +908,8 @@ final class AppModel: ObservableObject {
     // navigation, artwork, track changes, or lyrics.
     func openExpandedPlayer() {
         guard player.track != nil else{return}
+        // The native expanded player owns its own cancellable lyric request.
+        lyricsTask?.cancel();lyricsTask=nil;lyricEpoch=UUID();lyricsLoading=false
         expandedPlayer=true
     }
     func closeExpandedPlayer(){expandedPlayer=false}
@@ -2851,7 +2853,16 @@ final class AppModel: ObservableObject {
         lyricsDisplay=prepared?.rows ?? []
         lyrics=prepared?.document
     }
+    func expandedLyricsRequest(for track:Track)->ExpandedLyricsRequest{
+        let prefs=lyricPrefs
+        let key=PlaylistMix.key(track.id,prefs.effectiveProvider.rawValue)+"|\(prefs.wordSync)|\(prefs.preferKanji)"
+        return ExpandedLyricsRequest(track:track,accountID:account?.id,preferences:prefs,store:store,retainedStore:karaokeSourceStore,
+            stagedStore:stageStore,manifest:manifestByID[track.id],quality:offlinePrefs.streamQuality,
+            activeKaraoke:karaoke.active,sessionDocument:(lyricsTrackID==track.id ? lyrics:nil) ?? lyricsSession[key],
+            offline:isOffline,cloud:account==nil ? nil:client)
+    }
     func loadLyrics(for track:Track?,checkLocal:Bool=true){
+        guard !expandedPlayer else{return}
         lyricsTask?.cancel();lyricsTask=nil;lyricEpoch=UUID();installLyrics(nil);lyricsLoading=false;lyricsDownloaded=false;lyricsTrackID=track?.id
         guard let track else{return}
         let epoch=generation,request=lyricEpoch,currentStore=store,prefs=lyricPrefs

@@ -100,7 +100,7 @@ struct MainView: View,Equatable {
             .overlay(alignment:.bottom){StatusBanner(model:model)}
             }
         }
-        .onReceive(model.$expandedPlayer.removeDuplicates()){expanded in
+        .onReceive(model.$expandedPlayer.removeDuplicates().receive(on:RunLoop.main)){expanded in
             guard showingExpanded != expanded else{return}
             // No animated transition across two full-window layout trees.
             var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
