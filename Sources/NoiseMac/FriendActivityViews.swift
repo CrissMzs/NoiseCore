@@ -113,12 +113,16 @@ struct SocialNotificationPage:View{
 
 @MainActor
 struct ProfileToolbarButton:View{
-    @ObservedObject var model:AppModel
-    @ObservedObject var activity:FriendActivityCoordinator
-    @ObservedObject var share:ShareCoordinator
+    let model:AppModel
+    let activity:FriendActivityCoordinator
+    let share:ShareCoordinator
     let person:SocialPerson
     @State private var open=false
-    private var unread:Int{activity.unread+share.invited.count+model.unreadChats.count}
+    @State private var unread=0
+    private func refreshUnread(){
+        let count=activity.unread+share.invited.count+model.unreadChats.count
+        if count != unread{unread=count}
+    }
     var body:some View{
         Button{open.toggle()}label:{
             ZStack(alignment:.topTrailing){
@@ -138,9 +142,14 @@ struct ProfileToolbarButton:View{
                     Button{open=false;model.navigate(.notifications)}label:{HStack{Label("Notificaciones",systemImage:"bell");Spacer();if unread>0{Text(String(unread)).foregroundStyle(model.color)}}}.buttonStyle(.plain)
                     Button{open=false;model.navigate(.friends)}label:{Label("Amigos",systemImage:"person.2")}.buttonStyle(.plain)
                     Button{open=false;model.navigate(.messages)}label:{Label("Mensajes",systemImage:"bubble.left.and.bubble.right")}.buttonStyle(.plain)
+                    if model.remoteDeviceLabel != nil{Button{open=false;model.transferDeviceHere()}label:{Label("Transferir a este Mac",systemImage:"laptopcomputer")}.buttonStyle(.plain)}
                     Button{open=false;model.settings=true}label:{Label("Ajustes",systemImage:"gearshape")}.buttonStyle(.plain)
                 }.padding(15).frame(width:215)
             }
+            .onAppear{refreshUnread()}
+            .onReceive(model.$unreadChats.map{$0.count}.removeDuplicates().receive(on:RunLoop.main)){_ in refreshUnread()}
+            .onReceive(activity.objectWillChange.receive(on:RunLoop.main)){_ in refreshUnread()}
+            .onReceive(share.objectWillChange.receive(on:RunLoop.main)){_ in refreshUnread()}
     }
 }
 

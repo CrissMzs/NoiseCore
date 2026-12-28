@@ -25,6 +25,8 @@ struct PlayerAppearance:View {
                 HStack{Text("Animación de portada");Spacer();Text("\(Int(duration)) ms").monospacedDigit()}
                 Slider(value:$duration,in:480...2000,step:20)
             }else{
+                Text("El diseño translúcido y la barra Liquid Glass se aplican automáticamente.").font(.caption).foregroundStyle(.secondary)
+                /*
                 Toggle("Color del reproductor según la portada",isOn:$dynamic)
                 // Toggle("Reloj de 24 horas en modo carro",isOn:$clock24)
             DisclosureGroup(isExpanded:$expanded){
@@ -40,6 +42,7 @@ struct PlayerAppearance:View {
             }label:{
                 HStack{Text("Liquid Glass").font(.headline);Text("BETA").font(.caption2.bold()).padding(.horizontal,6).padding(.vertical,2).background(Color.accentColor.opacity(0.2),in:Capsule())}
             }
+                */
             }
         }
     }
@@ -121,10 +124,10 @@ struct TransportCover:View {
         GeometryReader{geometry in
             let w=Double(geometry.size.width),h=Double(geometry.size.height)
             ZStack{
-                if !reduce,!disableMotion,let blend,player.queue.indices.contains(blend.index) {
+                if visualsActive,!reduce,!disableMotion,let blend,player.queue.indices.contains(blend.index) {
                     mixPair(incoming:player.queue[blend.index],p:blend.progress,width:w,height:h)
-                }else if !reduce,!disableMotion,let flip{
-                    TimelineView(.animation(minimumInterval:1.0/60)){clock in
+                }else if visualsActive,!reduce,!disableMotion,let flip{
+                    TimelineView(.animation(minimumInterval:1.0/30)){clock in
                         let p=max(0,min(1,clock.date.timeIntervalSince(flip.start)/flip.seconds))
                         ZStack{
                             face(flip.old,frame:CoverFlipFrame.sample(p,incoming:false,back:flip.back,width:w),width:w)
@@ -140,8 +143,9 @@ struct TransportCover:View {
         }
         .aspectRatio(1,contentMode:.fit)
         .onAppear{current=player.track;previousIndex=player.index;blend=player.coverBlend}
-        .onChange(of:visualsActive){_,active in if !active{flip=nil}}
+        .onChange(of:visualsActive){_,active in if !active{flip=nil;blend=nil}else{current=player.track;blend=player.coverBlend}}
         .onReceive(player.$coverBlend.removeDuplicates()){value in
+            guard visualsActive else{return}
             blend=value
             if let value,player.queue.indices.contains(value.index){blendedTarget=player.queue[value.index].id;flip=nil}
         }

@@ -1,4 +1,4 @@
-# NøiseCore · 0.83.8
+# NøiseCore · 0.83.9
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,13 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.83.9 · Diseño translúcido de escritorio (macOS)
+- Ventana de cristal nativo con desenfoque del escritorio real, paneles compactos, cabecera de álbum/artista/playlist, letras y transporte superior separados, corazón junto al título, volumen visible y nube global.
+- Indicador de carga con trazo explícito sobre el botón; controles de reproducción y barra nativa Liquid Glass cuando la versión de macOS y el SDK lo permiten. Los temas antiguos permanecen comentados y se conserva su configuración.
+- Toda la superficie resaltada de la fila reproduce la canción; artista, álbum, favoritos, créditos y menú mantienen sus acciones. AirPlay usa el selector de AVKit asociado a AVPlayer en un modo explícito que conserva la cola y posición; las mezclas y separación de voz requieren el motor PCM local.
+- Para reducir consumo: solo un desenfoque, paneles con rellenos simples, barra a 4 Hz, giro de portada a 30 Hz y supresión de interpolación visual/sondeos cuando la ventana está oculta. Se respeta el modo de bajo consumo y reducir transparencia. No se modifica el reloj PCM ni la ventana de precarga.
+- Comprobación estática y tests de regresión; pendientes validaciones de SDK, AirPlay físico, rendimiento e interfaz en Mac real.
 
 ## 0.83.8 · Estadísticas, actividad y recuperación de portadas (macOS)
 - Una instantánea de estadísticas/racha/mapa calculada fuera de UI, con una sola tarea y actualizaciones pendientes agrupadas. Los cambios de periodo no reinician el cálculo ni dependen de la visibilidad/oclusiones.

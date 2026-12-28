@@ -18,6 +18,7 @@ struct MainView: View,Equatable {
     @Environment(\.noiseVisualsActive) private var visualsActive
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage("noiseDisableMotion") private var disableMotion=false
     private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     @State private var paletteTrack:String?
@@ -28,7 +29,7 @@ struct MainView: View,Equatable {
     @State private var addToPlaylist:Playlist?
     @State private var albumMaintenance:AlbumMaintenanceTarget?
     @State private var artistMaintenance:ArtistMaintenanceTarget?
-    @AppStorage("noiseLegacyPlaylistDesign") private var legacyPlaylist=false
+    // @AppStorage("noiseLegacyPlaylistDesign") private var legacyPlaylist=false // appearance unified
     @State private var deleteID: String?
     @State private var showDelete = false
     @State private var searchFilter = "Todo"
@@ -93,14 +94,13 @@ struct MainView: View,Equatable {
             await model.updateCoverColors(model.player.track)
         }
         .foregroundStyle(colors.text)
-        .background(colors.background)
     }
 
     @ViewBuilder private var mountedContent:some View{
         // Mutually exclusive trees. The native expanded view never mounts
         // concurrently with the browsing hierarchy.
         if showingExpanded {
-            FullPlayer(model:model,player:model.player)
+            FullPlayer(model:model,player:model.player).padding(.top,28).background(colors.background)
         }else{
             desktopContent
         }
@@ -110,22 +110,23 @@ struct MainView: View,Equatable {
         HStack(spacing:0){
             sidebar
             Rectangle().fill(colors.line).frame(width:1)
-            VStack(spacing:0){
+            VStack(spacing:10){
                 DesktopPlayerBar(model:model,player:model.player,colors:colors)
                 if model.share.party != nil{PartyRibbon(model:model,share:model.share)}
-                Rectangle().fill(colors.line).frame(height:1)
-                HStack(spacing:0){
+                HStack(spacing:10){
                     desktopPage.frame(maxWidth:.infinity,maxHeight:.infinity)
                     if showingLyrics{
-                        Rectangle().fill(colors.line).frame(width:1)
                         DesktopLyricsSidebar(model:model,player:model.player,colors:colors)
-                            .frame(width:294)
+                            .frame(width:268)
+                            .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
+                            .desktopGlassCard(radius:14,strength:0.055)
                             .transition(.identity)
                     }
                 }.animation(nil,value:showingLyrics)
-            }.background(colors.background)
+            }.padding(.horizontal,10).padding(.vertical,10)
         }
-        .overlay(alignment:.topTrailing){PreviewToast(preview:model.preview).padding(.top,88).padding(.trailing,18)}
+        .background{DesktopGlassBackdrop()}
+        .overlay(alignment:.topTrailing){PreviewToast(preview:model.preview).padding(.top,90).padding(.trailing,18)}
         .overlayPreferenceValue(ActivityCloudAnchor.self){anchor in
             if !model.settings{ActivityAttentionOverlay(model:model,telegram:model.telegram,anchor:anchor)}
         }
@@ -140,9 +141,9 @@ struct MainView: View,Equatable {
                 .padding(.horizontal,30).padding(.bottom,14)
         }else{
             ScrollView{
-                VStack(alignment:.leading,spacing:22){page}
+                VStack(alignment:.leading,spacing:14){page}
                     .frame(maxWidth:1160,alignment:.leading)
-                    .padding(.horizontal,30).padding(.top,25).padding(.bottom,30)
+                    .padding(.horizontal,12).padding(.top,4).padding(.bottom,20)
                     .frame(maxWidth:.infinity,alignment:.center)
             }.defaultScrollAnchor(.top)
              .id(model.route)
@@ -174,11 +175,11 @@ struct MainView: View,Equatable {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 9) {
-                NoiseMark().frame(width: 28, height: 28).foregroundStyle(colors.accent)
-                Text("Nøise").font(.system(size: 27, weight: .heavy)).tracking(-1.5)
+                NoiseMark().frame(width: 22, height: 22).foregroundStyle(colors.accent)
+                Text("Nøise").font(.system(size: 22, weight: .heavy)).tracking(-0.8)
                 Spacer(minLength:0)
                 IconButton(symbol:"chevron.left",label:"Atrás"){model.back()}.disabled(!model.canBack)
-            }.padding(.horizontal, 8).padding(.top, 13).padding(.bottom, 10)
+            }.padding(.horizontal, 6).padding(.top, 34).padding(.bottom, 8)
             HStack(spacing:7){
                 Image(systemName:"magnifyingglass").foregroundStyle(colors.muted)
                 TextField(globalDirect ? "Buscar en "+model.providerName:"Buscar música",text:Binding(get:{model.search},set:{model.search=$0})).textFieldStyle(.plain).focused($searchFocused)
@@ -193,45 +194,46 @@ struct MainView: View,Equatable {
                     }label:{Image(systemName:"globe").foregroundStyle(globalDirect ? colors.accent:colors.muted)}
                         .buttonStyle(.plain).help(globalDirect ? "Volver a buscar en biblioteca":"Búsqueda global directa en "+model.providerName)
                 }
-            }.padding(10).background(colors.soft,in:RoundedRectangle(cornerRadius:9))
+            }.font(.system(size:12)).padding(8).desktopGlassCard(radius:7,strength:0.07)
             .onTapGesture{searchFocused=true;model.navigate(.search,topLevel:true)}
-            Spacer().frame(height:13)
+            Spacer().frame(height:6)
             nav(.home, icon: "house", title: "Inicio")
             nav(.library, icon: "square.stack", title: "Biblioteca")
             nav(.friends, icon: "person.2", title: "Amigos")
             nav(.wrapped,icon:"chart.bar.xaxis",title:"Estadísticas")
+            Divider().padding(.vertical,5)
             HStack {
                 smallLabel("TU COLECCIÓN")
                 Spacer()
                 IconButton(symbol: "plus", label: "Nueva playlist") { openPlaylistEditor(nil) }
-            }.padding(.top, 22)
+            }.padding(.top, 2)
             ScrollView {
-                LazyVStack(spacing: 4) {
+                LazyVStack(spacing: 1) {
                     ForEach(model.playlists) { p in
                         playlistNav(p)
                     }
                     if !model.isOffline{ForEach(model.linked){p in nav(.personPlaylist(p.ownerID,p.playlistID),icon:"link",title:p.name)}}
                 }
             }
-            Spacer(minLength: 4)
+            Divider()
             HStack(spacing: 7) {
                 Circle().fill(model.online ? Color.green : colors.muted).frame(width: 7, height: 7)
                 Text(model.syncStatus).font(.system(size: 11)).lineLimit(1).foregroundStyle(colors.muted)
                 Spacer(minLength: 0)
                 IconButton(symbol: "arrow.clockwise", label: "Sincronizar") { model.refresh() }.disabled(model.account == nil || model.busy || model.isOffline)
             }.padding(.horizontal, 9)
-        }.padding(.horizontal, 14).padding(.bottom, 12).frame(width: 218).background(colors.panel)
+        }.padding(.horizontal, 10).padding(.bottom, 8).frame(width: 188).background(reduceTransparency ? Color(hex:0x24262b):Color.black.opacity(0.20))
     }
     private func playlistNav(_ playlist:Playlist)->some View{
         let route=Route.playlist(playlist.id)
         return Button{model.navigate(route,topLevel:true)}label:{
             HStack(spacing:9){
                 CollectionCover(model:model,tracks:model.playlistTiles(playlist),cover:playlist.cover,radius:5)
-                    .frame(width:30,height:30)
-                Text(playlist.name).font(.system(size:13,weight:.semibold)).lineLimit(1)
+                    .frame(width:27,height:27)
+                Text(playlist.name).font(.system(size:12,weight:.medium)).lineLimit(1)
                 Spacer(minLength:0)
                 if playlist.pinned{Image(systemName:"pin.fill").font(.caption2)}
-            }.padding(.horizontal,8).frame(height:42).contentShape(Rectangle())
+            }.padding(.horizontal,8).frame(height:34).contentShape(Rectangle())
                 .foregroundStyle(model.route==route ? colors.text:colors.muted)
                 .modifier(FocusedNavSurface(selected:model.route==route,tint:colors.accent,selection:colors.selected))
         }.buttonStyle(.plain)
@@ -242,10 +244,10 @@ struct MainView: View,Equatable {
     private func nav(_ route: Route, icon: String, title: String) -> some View {
         Button { model.navigate(route, topLevel: true) } label: {
             HStack(spacing: 11) {
-                Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 23)
-                Text(LocalizedStringKey(title)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Image(systemName: icon).font(.system(size: 14, weight: .medium)).frame(width: 21)
+                Text(LocalizedStringKey(title)).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 0)
-            }.padding(.horizontal, 10).frame(height: 40).contentShape(Rectangle())
+            }.padding(.horizontal, 8).frame(height: 33).contentShape(Rectangle())
                 .foregroundStyle(model.route == route ? colors.accent : colors.muted)
                 .modifier(FocusedNavSurface(selected:model.route==route,tint:colors.accent,selection:colors.selected))
         }.buttonStyle(.plain)
@@ -281,7 +283,7 @@ struct MainView: View,Equatable {
                     HStack(spacing:10){
                         Button{albumMaintenance=AlbumMaintenanceTarget(id:key,rows:rows)}label:{Label("Editar álbum",systemImage:"photo")}
                         Button{albumMaintenance=AlbumMaintenanceTarget(id:key,rows:rows,order:true)}label:{Label("Orden",systemImage:"arrow.clockwise")}
-                    }.buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(colors.muted).disabled(model.catalogMutation)
+                    }.buttonStyle(DesktopPillButtonStyle()).disabled(model.catalogMutation)
                 }
             }
             if !rows.isEmpty{NoiseDataPanel(model:model,subject:.init(kind:.album,id:key,tracks:rows))}
@@ -617,55 +619,55 @@ struct MainView: View,Equatable {
             collectionActions(model.local); TrackList(model: model, tracks: model.local)
         }
     }
+    private func backPill()->some View{
+        Button{model.back()}label:{Label("Volver",systemImage:"chevron.left")}
+            .buttonStyle(DesktopPillButtonStyle()).disabled(!model.canBack)
+    }
     private func compactCollectionHeader<Maintenance:View>(_ title:String,subtitle:String,rows:[Track],artistName:String?,@ViewBuilder maintenance:()->Maintenance)->some View{
-        let size:CGFloat=artistName == nil ? 150:188
-        return VStack(alignment:.leading,spacing:13){
-            if model.canBack{Button{model.back()}label:{Label("Volver",systemImage:"chevron.left")}.buttonStyle(.plain).font(.callout).foregroundStyle(colors.muted)}
-            HStack(alignment:.center,spacing:24){
+        let size:CGFloat=artistName == nil ? 128:164
+        return VStack(alignment:.leading,spacing:11){
+            if model.canBack{backPill()}
+            HStack(alignment:.center,spacing:17){
                 Group{
-                    if let artistName{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:15,profile:true)}
-                    else{MotionCover(model:model,track:rows.first,radius:12,visible:!model.expandedPlayer)}
+                    if let artistName{ArtistPortrait(model:model,name:artistName,fallback:rows.first,radius:11,profile:true)}
+                    else{MotionCover(model:model,track:rows.first,radius:10,visible:!model.expandedPlayer)}
                 }.frame(width:size,height:size)
-                VStack(alignment:.leading,spacing:9){
-                    Text(LocalizedStringKey(artistName == nil ? "ÁLBUM":"ARTISTA")).font(.system(size:11,weight:.semibold)).tracking(1.3).foregroundStyle(colors.muted)
-                    Text(title).font(.system(size:artistName == nil ? 31:36,weight:.bold)).tracking(-0.9).lineLimit(2).minimumScaleFactor(0.75)
+                VStack(alignment:.leading,spacing:6){
+                    Text(LocalizedStringKey(artistName == nil ? "ÁLBUM":"ARTISTA")).font(.system(size:10,weight:.semibold)).tracking(1.1).foregroundStyle(colors.muted)
+                    Text(title).font(.system(size:artistName == nil ? 28:32,weight:.bold)).tracking(-0.7).lineLimit(2).minimumScaleFactor(0.75)
                     if artistName == nil,!subtitle.isEmpty,let first=rows.first{
                         Button{model.navigate(.artist((first.albumArtist ?? first.artist).folded))}label:{Label(subtitle,systemImage:"chevron.right")}
-                            .buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(colors.muted).lineLimit(1)
+                            .buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(colors.muted).lineLimit(1)
                     }
-                    Text(collectionMetadata(rows,album:artistName == nil)).font(.callout).foregroundStyle(colors.muted).lineLimit(2)
-                    collectionActions(rows,compact:showingLyrics)
-                    maintenance()
+                    Text(collectionMetadata(rows,album:artistName == nil)).font(.caption).foregroundStyle(colors.muted).lineLimit(2)
+                    ViewThatFits(in:.horizontal){
+                        HStack(spacing:5){collectionActions(rows,compact:false);maintenance()}.fixedSize(horizontal:true,vertical:false)
+                        VStack(alignment:.leading,spacing:5){collectionActions(rows,compact:true);maintenance()}
+                    }.padding(.top,3)
                 }.frame(maxWidth:.infinity,alignment:.leading)
-            }.frame(maxWidth:.infinity,alignment:.leading).padding(20)
-                .background(colors.panel,in:RoundedRectangle(cornerRadius:20))
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(15)
+                .desktopGlassCard(radius:13,strength:0.075)
         }
     }
     private func detailHeader(_ title:String,subtitle:String,rows:[Track],personalCover:String?=nil,playlist:Bool=false)->some View{
         let metadata=collectionMetadata(rows,album:false)
         let ownerAction:(()->Void)?=model.account.map{user in {model.navigate(.person(user.id))}}
         let ownerName=model.socialDirectory?.profile.name ?? subtitle
-        return VStack(alignment:.leading,spacing:14){
-            if legacyPlaylist{
-                if model.canBack{Button{model.back()}label:{Label("Volver",systemImage:"chevron.left")}.buttonStyle(.plain)}
-                HStack(alignment:.bottom,spacing:22){
-                    CollectionCover(model:model,tracks:rows,cover:personalCover,radius:17).frame(width:180,height:180)
-                    VStack(alignment:.leading,spacing:8){
-                        Text("PLAYLIST").font(.caption.bold()).tracking(1.5).foregroundStyle(colors.muted)
-                        heading(title,ownerAction == nil ? subtitle:"")
-                        if let ownerAction{Button(ownerName,action:ownerAction).buttonStyle(.plain).font(.headline)}
-                        Text(metadata).font(.callout).foregroundStyle(colors.muted)
-                    }
-                    Spacer()
-                }
-            }else{
-                ImmersiveCollectionHero(model:model,kind:"PLAYLIST",title:title,subtitle:ownerName,metadata:metadata,onSubtitle:ownerAction,onBack:model.canBack ? {model.back()}:nil){
-                    CollectionMosaic(model:model,tracks:rows,cover:personalCover)
-                }
-            }
-            collectionActions(rows)
-            Text(subtitle).font(.caption).foregroundStyle(colors.muted)
-        }.frame(maxWidth:.infinity,alignment:.leading)
+        return VStack(alignment:.leading,spacing:11){
+            if model.canBack{backPill()}
+            HStack(alignment:.center,spacing:17){
+                CollectionCover(model:model,tracks:rows,cover:personalCover,radius:11).frame(width:144,height:144)
+                VStack(alignment:.leading,spacing:6){
+                    Text("PLAYLIST").font(.system(size:10,weight:.semibold)).tracking(1.1).foregroundStyle(colors.muted)
+                    Text(title).font(.system(size:29,weight:.bold)).lineLimit(2)
+                    if let ownerAction{Button(ownerName,action:ownerAction).buttonStyle(.plain).font(.caption).foregroundStyle(colors.muted)}
+                    else if !subtitle.isEmpty{Text(subtitle).font(.caption).foregroundStyle(colors.muted)}
+                    Text(metadata).font(.caption).foregroundStyle(colors.muted)
+                    collectionActions(rows,compact:showingLyrics).padding(.top,3)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }.padding(15).frame(maxWidth:.infinity,alignment:.leading)
+                .desktopGlassCard(radius:13,strength:0.075)
+        }
     }
     private func collectionMetadata(_ rows:[Track],album:Bool)->String{
         var fields=["\(rows.count) canciones",durationLabel(rows.reduce(0){$0+$1.duration})]
@@ -689,21 +691,22 @@ struct MainView: View,Equatable {
     }
     private func collectionActions(_ rows: [Track],showDownload:Bool=true,compact:Bool=false) -> some View {
         let playable = model.isOffline ? rows.filter { $0.isLocal || model.availableLocally($0.id) } : rows
-        return HStack(spacing: compact ? 6:10) {
-            Button { if let first = playable.first { model.player.shuffle = false; model.play(first, in: rows,wholeCollection:true) } } label: { if compact{Image(systemName:"play.fill")}else{Label("Reproducir", systemImage: "play.fill")} }.buttonStyle(.borderedProminent).controlSize(compact ? .regular:.large).help("Reproducir").disabled(playable.isEmpty)
-            if !mixCollectionEnabled {Button { if let first = playable.randomElement() { model.player.shuffle = true; model.play(first, in: rows,wholeCollection:true) } } label: { if compact{Image(systemName:"shuffle")}else{Label("Aleatorio", systemImage: "shuffle")} }.buttonStyle(.bordered).controlSize(compact ? .regular:.large).help("Aleatorio").disabled(playable.isEmpty)}
+        return HStack(spacing: compact ? 4:6) {
+            Button { if let first = playable.first { model.player.shuffle = false; model.play(first, in: rows,wholeCollection:true) } } label: { if compact{Image(systemName:"play.fill")}else{Label("Reproducir", systemImage: "play.fill")} }.buttonStyle(DesktopPillButtonStyle(prominent:true)).help("Reproducir").disabled(playable.isEmpty)
+            if !mixCollectionEnabled {Button { if let first = playable.randomElement() { model.player.shuffle = true; model.play(first, in: rows,wholeCollection:true) } } label: { if compact{Image(systemName:"shuffle")}else{Label("Aleatorio", systemImage: "shuffle")} }.buttonStyle(DesktopPillButtonStyle()).help("Aleatorio").disabled(playable.isEmpty)}
             if model.account != nil,showDownload,rows.contains(where:{!$0.isLocal}){
                 let complete=rows.allSatisfy{$0.isLocal || model.downloadIDs.contains($0.id)}
                 Button{if case .playlist(let id)=model.route,let playlist=model.playlist(id){model.cachePlaylistArtwork(playlist)};if complete{model.navigate(.downloads)}else{model.enqueueDownloads(rows)}}label:{
-                    Image(systemName:complete ? "checkmark.circle.fill":"arrow.down.circle").font(.system(size:19)).foregroundStyle(complete ? model.color:.primary)
-                }.buttonStyle(.bordered).controlSize(compact ? .regular:.large).help(complete ? "Colección descargada":"Descargar colección")
+                    if compact{Image(systemName:complete ? "checkmark.circle.fill":"arrow.down.circle")}
+                    else{Label(complete ? "Descargado":"Descargar",systemImage:complete ? "checkmark.circle.fill":"arrow.down.circle")}
+                }.buttonStyle(DesktopPillButtonStyle()).help(complete ? "Colección descargada":"Descargar colección")
             }
             if model.account != nil,showDownload,let rule=automaticCollectionRule{
                     let enabled=model.automaticDownloads.rules.contains(rule)
                     Button{model.toggleAutomaticRule(rule)}label:{
                         Image(systemName:enabled ? "checkmark.circle.fill":"arrow.down.to.line")
                             .foregroundStyle(enabled ? model.color:.secondary)
-                    }.buttonStyle(.bordered).controlSize(compact ? .regular:.large).help(enabled ? "Descarga automática activada":"Activar descarga automática")
+                    }.buttonStyle(DesktopPillButtonStyle()).help(enabled ? "Descarga automática activada":"Activar descarga automática")
                     .accessibilityLabel(enabled ? "Desactivar descarga automática":"Activar descarga automática")
             }
         }

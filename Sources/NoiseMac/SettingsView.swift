@@ -59,7 +59,7 @@ struct SettingsView: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(tab==entry.0 ? .isSelected:[])
                 }
                 Spacer()
-                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.83.8")).font(.caption).foregroundStyle(colors.muted).padding(10)
+                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.83.9")).font(.caption).foregroundStyle(colors.muted).padding(10)
             }.padding(14).frame(width:200).background(colors.panel).animation(motion,value:tab)
             Rectangle().fill(colors.line).frame(width:1)
             VStack(alignment:.leading,spacing:0){
@@ -239,6 +239,13 @@ struct SettingsView: View {
                 Text("Reproducción").tag("Reproducción")
             }.pickerStyle(.segmented).labelsHidden()
             if appearanceSection=="General" {
+                settingsCard{
+                    Label("Translúcido",systemImage:"rectangle.on.rectangle").font(.headline)
+                    Text("Diseño de macOS · apariencia única").font(.caption).foregroundStyle(colors.muted)
+                }
+                // Temporarily hide previous theme/accent controls without removing
+                // their implementation or existing stored preferences.
+                /*
                 Text("Modo de apariencia").font(.headline)
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:140),spacing:10)],spacing:10){
                     ForEach(ThemeMode.allCases){theme in
@@ -256,7 +263,6 @@ struct SettingsView: View {
                         }.buttonStyle(.plain)
                     }
                 }
-                Picker("Idioma",selection:$language){Text("Español").tag("es");Text("English").tag("en")}.pickerStyle(.segmented)
                 if model.theme != .monochrome{
                 Text("Color de acento").font(.headline)
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:105),spacing:12)],spacing:12){
@@ -273,8 +279,10 @@ struct SettingsView: View {
                     }
                 }
                 }
+                */
+                Picker("Idioma",selection:$language){Text("Español").tag("es");Text("English").tag("en")}.pickerStyle(.segmented)
             }else if appearanceSection=="Diseño"{
-                CollectionDesignSettings()
+                // CollectionDesignSettings() // single collection header for now
                 HomeSettings(model:model)
             }else if appearanceSection=="Animaciones"{
                 Toggle("Portadas animadas",isOn:Binding(get:{model.animatedArtworkEnabled},set:{model.animatedArtworkEnabled=$0;modelRevision+=1}))
@@ -289,7 +297,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.83.8 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.83.9 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             ReleaseStrip(permanent:true)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

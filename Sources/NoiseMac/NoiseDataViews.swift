@@ -3,7 +3,7 @@ import NoiseCore
 
 @MainActor
 struct NoiseDataPanel:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
     let subject:NoiseDataSubject
     var compact=false
     @State private var open=false
@@ -45,7 +45,7 @@ struct NoiseDataPanel:View{
             }.frame(maxHeight:compact ? 155:300)
         }label:{
             HStack{NoiseMark().frame(width:22,height:20).foregroundStyle(model.color);Text(subject.kind.title).font(.headline)}
-        }.padding(9).background(.secondary.opacity(0.07),in:RoundedRectangle(cornerRadius:10))
+        }.padding(9).desktopGlassCard(radius:9,strength:0.06)
             .task(id:subject.key+"|"+(model.account?.id ?? "local")){
                 job?.cancel();busy=false;live="";status="";answer="";selected=nil;open=false
                 result=model.cachedNoiseData(subject)

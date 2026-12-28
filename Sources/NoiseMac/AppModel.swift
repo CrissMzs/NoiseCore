@@ -590,8 +590,12 @@ final class AppModel: ObservableObject {
     init(rootOverride:URL?=nil) {
         root = rootOverride ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("NøiseCore", isDirectory: true)
         store = OfflineStore(root: root.appendingPathComponent("guest"))
-        theme = ThemeMode(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "monochrome") ?? .monochrome
-        paletteID = UserDefaults.standard.string(forKey: "palette") ?? "lavender"
+        // Previous theme and accent selections remain persisted for a future
+        // release; the current desktop uses one neutral glass appearance.
+        // theme = ThemeMode(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "monochrome") ?? .monochrome
+        // paletteID = UserDefaults.standard.string(forKey: "palette") ?? "lavender"
+        theme = .monochrome
+        paletteID = "lavender"
         pressure.setEventHandler { [weak self] in
             guard let self else { return }
             self.constrainedMemory = !self.pressure.data.contains(.normal)
@@ -701,7 +705,7 @@ final class AppModel: ObservableObject {
     private func scheduleIdleTrim(){
         guard !windowVisible,idleTrimTask==nil else{return}
         idleTrimTask=Task{[weak self] in
-            do{try await Task.sleep(for:.seconds(12))}catch{return}
+            do{try await Task.sleep(for:.seconds(5))}catch{return}
             guard let self,!self.windowVisible else{return}
             self.trimTransientMemory();self.player.releaseIdleResources();self.idleTrimTask=nil
         }
@@ -1846,7 +1850,7 @@ final class AppModel: ObservableObject {
                 guard let self,generation==epoch,account != nil,!isOffline else{return}
                 await deviceStep(epoch:epoch)
                 let idle = !windowVisible && !player.wantsLocalPlayback && remoteDeviceLabel==nil && !share.active && deviceCommands.isEmpty
-                do{try await Task.sleep(for:.seconds(idle ? 3:1),tolerance:.milliseconds(100))}catch{return}
+                do{try await Task.sleep(for:.seconds(idle ? 6:1),tolerance:.milliseconds(idle ? 600:100))}catch{return}
             }
         }
         playbackQueueLoop=Task{[weak self] in
@@ -1854,7 +1858,7 @@ final class AppModel: ObservableObject {
                 guard let self,generation==epoch,account != nil,!isOffline else{return}
                 await syncPlaybackQueue(epoch:epoch)
                 let idle = !windowVisible && !player.wantsLocalPlayback && remoteDeviceLabel==nil && !share.active
-                do{try await Task.sleep(for:.seconds(idle ? 3:1),tolerance:.milliseconds(100))}catch{return}
+                do{try await Task.sleep(for:.seconds(idle ? 6:1),tolerance:.milliseconds(idle ? 600:100))}catch{return}
             }
         }
     }

@@ -17,7 +17,8 @@ struct NoiseMacApp: App {
                 .background(MenuBarWindowProbe(lifecycle:lifecycle))
                 .onAppear { lifecycle.start(model) }
         }
-        .defaultSize(width: 1180, height: 780)
+        .defaultSize(width: 1340, height: 780)
+        .windowStyle(.hiddenTitleBar)
         .noiseLaunchWindow()
         .commands {
             CommandGroup(after: .appInfo) {
@@ -66,7 +67,7 @@ private struct MacWindowHost:View{
         // before the native window has reported its first visible frame.
         MainView(model:model).equatable()
             .id(presentation.windowContentRevision)
-            .preferredColorScheme(model.theme == .light ? .light : model.theme == .system ? nil:.dark)
+            .preferredColorScheme(.dark)
             .tint(model.color)
             .sheet(isPresented:$presentation.settings){SettingsView(model:model)}
             .sheet(item:$presentation.mix){context in MixEditorView(model:model,context:context)}

@@ -37,6 +37,12 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
         mainWindow = window
         closingToTray = false
         window.isRestorable=false
+        // NSVisualEffectView can blend the real desktop only through a
+        // transparent native window. Keep AppKit traffic lights and resizing.
+        window.isOpaque=false
+        window.backgroundColor = .clear
+        window.titlebarAppearsTransparent=true
+        window.titleVisibility = .hidden
         NSApp.setActivationPolicy(.regular)
         NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
                                                name: NSWindow.willCloseNotification, object: window)

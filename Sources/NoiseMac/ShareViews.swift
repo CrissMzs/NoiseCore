@@ -26,7 +26,7 @@ struct ShareAvatar:View{
 
 @MainActor
 struct ShareControlButton:View{
-    @ObservedObject var model:AppModel
+    let model:AppModel
     @ObservedObject var share:ShareCoordinator
     var color:Color
     @State private var open=false
@@ -40,7 +40,7 @@ struct ShareControlButton:View{
                         }
                         if share.members.isEmpty{Image(systemName:"person.2.fill").font(.system(size:16))}
                     }
-                }else{Image(systemName:"plus.circle").font(.system(size:18))}
+                }else{Image(systemName:"antenna.radiowaves.left.and.right").font(.system(size:15))}
                 if !share.invited.isEmpty{
                     Circle().fill(Color.red).frame(width:8,height:8).offset(x:3,y:-2)
                 }

@@ -141,6 +141,24 @@ final class NativePlayer: ObservableObject {
     }}
     @Published var volume: Double = 0.9 { didSet { player.volume = Float(max(0, min(1, volume)));pcm.setVolume(volume) } }
     @Published private(set) var usingPCM=false
+    @Published private(set) var airPlayMode=false
+    var airPlayPlayer:AVPlayer{player}
+    func setAirPlayMode(_ enabled:Bool){
+        guard airPlayMode != enabled,!remoteDisplay,!shareSession else{return}
+        airPlayMode=enabled
+        // Keep the original queue, position and listening entry. Changing
+        // engines happens only after an explicit AirPlay mode decision.
+        guard let song=track else{return}
+        if enabled{
+            if usingPCM || promotionTask != nil{load(song,offset:position,play:wantsPlay,preferPCM:false,continuation:true)}
+            else{updateLookahead(resetCommitted:false)}
+        }else if localURL?(song) != nil{
+            load(song,offset:position,play:wantsPlay,continuation:true)
+        }else{
+            updateLookahead(resetCommitted:false)
+            refreshPreparedAudio()
+        }
+    }
     @Published var audioPreferences=NativeAudioPreferences(){
         didSet{
             guard oldValue != audioPreferences else{return}
@@ -157,7 +175,7 @@ final class NativePlayer: ObservableObject {
     }
     @Published private var activeMix:ActiveMix?
     private var mixForCurrent:ActiveMix? {
-        guard !remoteDisplay,!shareSession,!shareBarrier,repeatMode != .one,!shuffle,
+        guard !airPlayMode,!remoteDisplay,!shareSession,!shareBarrier,repeatMode != .one,!shuffle,
               let originPlaylist,let next=sequentialNext(),next != index,
               queue.indices.contains(index),queue.indices.contains(next),
               let plan=mixPlanProvider?(originPlaylist,queue,index,next) else{return nil}
@@ -355,7 +373,7 @@ final class NativePlayer: ObservableObject {
                 try Task.checkCancellation()
                 guard generation == epoch else { return }
                 currentLocal=url.isFileURL;streamOpenedAt=Date()
-                if preferPCM,url.isFileURL {
+                if preferPCM,!airPlayMode,url.isFileURL {
                     usingPCM=true;resolvedLocal=url
                     do {
                         let actualMix=mixForCurrent;if activeMix != actualMix{activeMix=actualMix}
@@ -498,7 +516,7 @@ final class NativePlayer: ObservableObject {
         load(track,offset:position,play:true,continuation:true)
     }
     func activateLocalVoiceProcessing(){
-        guard !remoteDisplay,!shareSession,let track,let local=localURL?(track) else{return}
+        guard !airPlayMode,!remoteDisplay,!shareSession,let track,let local=localURL?(track) else{return}
         if usingPCM,resolvedLocal==local {refreshMix();return}
         load(track,offset:position,play:wantsPlay,continuation:true)
     }
@@ -629,7 +647,7 @@ final class NativePlayer: ObservableObject {
     /// A slow graph or cache never stops the stream to wait for a mix.
     func refreshPreparedAudio(){
         updateLookahead(resetCommitted:false)
-        guard !usingPCM,!currentLocal,wantsLocalPlayback,playing,!loading,!seeking,flight==nil,
+        guard !airPlayMode,!usingPCM,!currentLocal,wantsLocalPlayback,playing,!loading,!seeking,flight==nil,
               promotionTask==nil,promotionAttempt != generation,let song=track,let mix=activeMix,
               queue.indices.contains(mix.next),let current=localURL?(song),let next=localURL?(queue[mix.next]),
               let window=mixPlaybackWindow,window.outStart-position>4 else{return}
@@ -715,8 +733,13 @@ final class NativePlayer: ObservableObject {
     private func pcmPosition(_ value:PCMClockSpan.Position,playing:Bool,loading:Bool) {
         guard usingPCM,queue.indices.contains(value.index) else{return}
         let blend = value.incomingIndex.map { CoverBlend(index:$0,progress:value.coverProgress) }
-        if blend != coverBlend { coverBlend = blend }
         let changed=audibleSegment != value.segment
+        // The PCM engine retains its 80 ms clock and precise scheduling.
+        // Only the published visual interpolation is coalesced while hidden.
+        if blend != coverBlend,
+           visualsActive || blend==nil || coverBlend==nil || changed || abs((blend?.progress ?? 0)-(coverBlend?.progress ?? 0))>=0.04{
+            coverBlend=blend
+        }
         if changed {
             if audibleSegment != nil {onListenBoundary?(.switchTrack);listenEntry=UUID()}
             if audibleSegment != nil || track?.id != queue[value.index].id{started=false}
@@ -727,7 +750,10 @@ final class NativePlayer: ObservableObject {
         }
         // One position update, not four unconditional ObservableObject sends
         // every 80 ms. Preserve the PCM clock and transition animation.
-        if self.position != value.seconds { self.position=value.seconds }
+        if self.position != value.seconds,
+           visualsActive || changed || !playing || abs(self.position-value.seconds)>=0.24{
+            self.position=value.seconds
+        }
         if self.duration != value.duration { self.duration=value.duration }
         if self.playing != playing { self.playing=playing }
         let waiting=loading && wantsPlay

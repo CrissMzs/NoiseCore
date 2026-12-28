@@ -108,7 +108,7 @@ final class NativeLyricsSidebarView:NSView{
         guard palette != appliedPalette else{return}
         appliedPalette=palette;ink=text;muted=secondary
         appearance=NSAppearance(named:colors.dark ? .darkAqua:.aqua)
-        layer?.backgroundColor=NSColor(colors.panel).cgColor
+        layer?.backgroundColor=NSColor.clear.cgColor
         divider.layer?.backgroundColor=NSColor(colors.line).cgColor
         heading.textColor=text;title.textColor=text;artist.textColor=secondary;status.textColor=secondary
         for button in [closeButton,download,share]{button.contentTintColor=secondary}

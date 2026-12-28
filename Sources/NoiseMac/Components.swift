@@ -10,14 +10,14 @@ struct NoiseColors {
     var monochrome: Bool
     var accent: Color
     private var palette:AppearancePalette?
-    var background: Color { if monochrome {return Color(hex:0x101010)}; return Color(hex: palette?.background ?? (oled ? 0x000000 : dark ? 0x171520 : 0xfaf9fd)) }
-    var panel: Color { if monochrome {return Color(hex:0x171717)}; return Color(hex: palette?.panel ?? (oled ? 0x000000 : dark ? 0x211e2c : 0xffffff)) }
-    var raised: Color { if monochrome {return Color(hex:0x222222)}; return Color(hex: palette?.raised ?? (oled ? 0x101010 : dark ? 0x252132 : 0xffffff)) }
-    var soft: Color { if monochrome {return Color(hex:0x222222)}; return Color(hex: palette?.soft ?? (oled ? 0x151515 : dark ? 0x282435 : 0xf0edf7)) }
-    var line: Color { if monochrome {return Color(hex:0x292929)}; return Color(hex: palette?.line ?? (oled ? 0x292929 : dark ? 0x353041 : 0xe9e5f0)) }
+    var background: Color { if monochrome {return Color(hex:0x191b20)}; return Color(hex: palette?.background ?? (oled ? 0x000000 : dark ? 0x171520 : 0xfaf9fd)) }
+    var panel: Color { if monochrome {return Color.white.opacity(0.065)}; return Color(hex: palette?.panel ?? (oled ? 0x000000 : dark ? 0x211e2c : 0xffffff)) }
+    var raised: Color { if monochrome {return Color.white.opacity(0.095)}; return Color(hex: palette?.raised ?? (oled ? 0x101010 : dark ? 0x252132 : 0xffffff)) }
+    var soft: Color { if monochrome {return Color.white.opacity(0.095)}; return Color(hex: palette?.soft ?? (oled ? 0x151515 : dark ? 0x282435 : 0xf0edf7)) }
+    var line: Color { if monochrome {return Color.white.opacity(0.11)}; return Color(hex: palette?.line ?? (oled ? 0x292929 : dark ? 0x353041 : 0xe9e5f0)) }
     var text: Color { if monochrome {return Color(hex:0xffffff)}; return Color(hex: palette?.text ?? (dark ? 0xf9f7ff : 0x171521)) }
-    var muted: Color { if monochrome {return Color(hex:0xb7b7b7)}; return Color(hex: palette?.muted ?? (dark ? 0xb6b0c2 : 0x696576)) }
-    var selected: Color { if monochrome {return Color(hex:0x323232)}; return Color(hex: palette?.selected ?? (oled ? 0x251c3b : dark ? 0x3b315c : 0xece7ff)) }
+    var muted: Color { if monochrome {return Color(hex:0xbfc1c7)}; return Color(hex: palette?.muted ?? (dark ? 0xb6b0c2 : 0x696576)) }
+    var selected: Color { if monochrome {return Color.white.opacity(0.13)}; return Color(hex: palette?.selected ?? (oled ? 0x251c3b : dark ? 0x3b315c : 0xece7ff)) }
     init(model: AppModel, scheme: ColorScheme,forceDark:Bool=false) {
         monochrome = model.theme == .monochrome
         oled = model.theme == .oled
@@ -202,6 +202,7 @@ struct TrackRow: View {
     var showNumber: Bool = false
     var removableFrom: String? = nil
     @State private var hover = false
+    @State private var creditsOpen=false
     @State private var playbackState=0
     @State private var liked=false
     @State private var downloaded=false
@@ -212,38 +213,40 @@ struct TrackRow: View {
     private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     var body: some View {
         let _=appearanceRevision
-        HStack(spacing: 11) {
-            HStack(spacing:10){
+        HStack(spacing: 8) {
+            HStack(spacing:8){
                 Button{model.play(song,in:context,playlistID:removableFrom)}label:{
-                    HStack(spacing:10){
-                        if showNumber{Text(song.trackNumber.map{String($0)} ?? "—").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width:23)}
+                    HStack(spacing:8){
+                        if showNumber{Text(song.trackNumber.map{String($0)} ?? "—").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width:16)}
                         ZStack{
-                            SongArt(model:model,track:song,radius:8).frame(width:45,height:45)
+                            SongArt(model:model,track:song,radius:6).frame(width:34,height:34)
                             if playbackState != 0 {
-                                RoundedRectangle(cornerRadius:8).fill(.black.opacity(0.38))
-                                PlayingNoiseMark(playing:playbackState==2).padding(9).foregroundStyle(.white)
+                                RoundedRectangle(cornerRadius:6).fill(.black.opacity(0.38))
+                                PlayingNoiseMark(playing:playbackState==2).padding(6).foregroundStyle(.white)
                             }else if hover{Image(systemName:"play.fill").foregroundStyle(.white).shadow(radius:4)}
-                        }.frame(width:45,height:45)
+                        }.frame(width:34,height:34)
                     }
                 }.buttonStyle(.plain)
-                VStack(alignment:.leading,spacing:4){
+                VStack(alignment:.leading,spacing:2){
                     Button{model.play(song,in:context,playlistID:removableFrom)}label:{
                         HStack(spacing:5){
-                            Text(song.title).font(.system(size:14,weight:.semibold)).lineLimit(1)
+                            Text(song.title).font(.system(size:12,weight:.semibold)).lineLimit(1)
                             if song.explicit_lyrics==true{Text("E").font(.system(size:9,weight:.bold)).padding(3).background(.secondary.opacity(0.2),in:RoundedRectangle(cornerRadius:3))}
                         }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     HStack(spacing:4){
                         if downloaded{Image(systemName:"arrow.down.circle.fill").foregroundStyle(model.color)}
                         ArtistLinks(model:model,song:song)
-                        Text("·").foregroundStyle(.secondary)
+                        Text("·").foregroundStyle(.secondary).allowsHitTesting(false)
                         Button(song.albumLabel){model.navigate(.album(song.albumKey))}.buttonStyle(.plain).lineLimit(1)
-                    }.font(.system(size:12)).foregroundStyle(.secondary).lineLimit(1)
+                    }.font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
-            Text(durationLabel(song.duration)).monospacedDigit().font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(durationLabel(song.duration)).monospacedDigit().font(.system(size: 11)).foregroundStyle(.secondary).allowsHitTesting(false)
             IconButton(symbol: liked ? "heart.fill" : "heart", label: "Favorito", color: liked ? model.color : .secondary) { model.toggleFavorite(song) }
             if !song.isLocal,signedIn{DownloadStatusButton(model:model,track:song)}
+            IconButton(symbol:"info.circle",label:"Información y créditos",size:13){creditsOpen=true}
+                .popover(isPresented:$creditsOpen,arrowEdge:.bottom){SongCreditsView(model:model,song:song)}
             Menu {
                 if model.share.party != nil,!song.isLocal{Button("Proponer en Nøise Party"){model.share.propose(song)}}
                 Button("Marcadores musicales"){model.openBookmarks(song)}
@@ -263,8 +266,20 @@ struct TrackRow: View {
                 if let id = removableFrom { Button("Quitar de la playlist", role: .destructive) { model.edit(LibraryOperation(.removeTrack, target: id, text: song.id)) } }
             } label: { Image(systemName: "ellipsis").frame(width: 22, height: 32) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Opciones")
-        }.padding(.horizontal, 8).padding(.vertical, 6)
-            .background(hover || playbackState != 0 ? model.color.opacity(0.085) : .clear, in: RoundedRectangle(cornerRadius: 9))
+        }.padding(.horizontal, 8).padding(.vertical, 4)
+            .background{
+                // This button covers the entire painted row, behind the
+                // real foreground controls. Tapping a gap/duration plays
+                // the song, while nested artists, album, hearts and menus
+                // keep their own independent mouse targets.
+                Button{model.play(song,in:context,playlistID:removableFrom)}label:{
+                    RoundedRectangle(cornerRadius:7).fill(hover || playbackState != 0 ? model.color.opacity(0.11):Color.clear)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityHidden(true)
+            }
+            .overlay(alignment:.bottom){
+                Rectangle().fill(.white.opacity(0.06)).frame(height:1).padding(.horizontal,5).allowsHitTesting(false)
+            }
             .onHover { value in withAnimation(reduceMotion ? nil:.easeOut(duration:0.12)){hover=value} }
             .onAppear{liked=model.isLiked(song);downloaded=model.downloadIDs.contains(song.id);signedIn=model.account != nil}
             .onReceive(model.$libraryRevision.receive(on:RunLoop.main).map{_ in model.isLiked(song)}.removeDuplicates()){liked=$0}

@@ -13,15 +13,16 @@ struct PlayerTransport: View {
     var expandAction:(()->Void)? = nil
     var body: some View {
         let _=revision
-        HStack(spacing: large ? 12 : 3) {
+        HStack(spacing: large ? 12 : 0) {
             if !player.djMode{IconButton(symbol: "shuffle", label: "Aleatorio", color: player.shuffle ? accent : .secondary, size: large ? 21 : 15) { player.toggleShuffle() }}
             IconButton(symbol: "backward.end.fill", label: "Anterior", color: .primary, size: large ? 24 : 17) { player.previous() }
             Button { player.toggle() } label: {
                 ZStack {
-                    Circle().fill(accent)
-                    if player.loading { ProgressView().controlSize(.small).tint(onAccent) }
+                    Circle().fill(large ? accent:Color.white.opacity(0.14))
+                    if !large{Circle().strokeBorder(.white.opacity(0.23),lineWidth:1)}
+                    if player.loading { TransportLoadingRing(stroke:onAccent,diameter:large ? 22:15) }
                     else { Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: large ? 24 : 16, weight: .semibold)).foregroundStyle(onAccent) }
-                }.frame(width: large ? 56 : 34, height: large ? 56 : 34)
+                }.frame(width: large ? 56 : 32, height: large ? 56 : 32)
             }.buttonStyle(.plain).help(player.playing ? "Pausar" : "Reproducir")
             IconButton(symbol: "forward.end.fill", label: "Siguiente", color: .primary, size: large ? 24 : 17) { player.next() }
             if let expandAction {
@@ -43,7 +44,7 @@ struct PlayerTransport: View {
 @MainActor
 struct PlayerTimeline: View {
     let model:AppModel
-    @ObservedObject var player: NativePlayer
+    let player: NativePlayer
     var accent: Color
     var compact = false
     @State private var scrubbed: Double = 0
@@ -51,9 +52,18 @@ struct PlayerTimeline: View {
     @State private var file:URL?
     @State private var editingID:String?
     @State private var lyricRevision=0
+    @State private var sampledPosition:Double=0
+    @State private var sampledDuration:Double=0
+    @Environment(\.noiseWindowContentActive) private var contentActive
+    private func sample(){
+        guard contentActive else{return}
+        let position=player.timelinePosition,duration=player.timelineDuration
+        if sampledPosition != position{sampledPosition=position}
+        if sampledDuration != duration{sampledDuration=duration}
+    }
     var body: some View {
         let _=lyricRevision
-        let current=dragging ? scrubbed:player.timelinePosition
+        let current=dragging ? scrubbed:sampledPosition
         VStack(spacing:0){
         if !compact {
             PlaybackWaveform(file:file,progress:current/max(0.001,player.timelineDuration),accent:accent,sourceFraction:player.timelineDuration/max(0.001,player.duration))
@@ -61,17 +71,18 @@ struct PlayerTimeline: View {
                     file=player.track.flatMap{model.localAudio($0)}
                 }
         }
-        HStack(spacing: 8) {
-            if !compact {Text(durationLabel(dragging ? scrubbed : player.timelinePosition)).frame(width:39,alignment:.trailing)}
-            Slider(value: Binding(get: { dragging ? scrubbed : min(player.timelinePosition, max(0.001, player.timelineDuration)) }, set: {
+        HStack(spacing: compact ? 5:8) {
+            Text(durationLabel(current)).frame(width:compact ? 35:39,alignment:.trailing)
+            Slider(value: Binding(get: { dragging ? scrubbed : min(sampledPosition, max(0.001, sampledDuration)) }, set: {
                 scrubbed = $0
-                if !dragging { player.seekTimeline($0) }
-            }), in: 0...max(0.001, player.timelineDuration), onEditingChanged: { editing in
+                if !dragging { sampledPosition=$0;player.seekTimeline($0) }
+            }), in: 0...max(0.001, sampledDuration), onEditingChanged: { editing in
                 if editing { if !model.lyricsSidebar && model.lyricsTrackID != player.track?.id { model.loadLyrics(for:player.track) }; editingID=player.track?.id; scrubbed = player.timelinePosition; dragging = true }
                 else { if dragging,editingID==player.track?.id {player.seekTimeline(scrubbed)}; dragging = false;editingID=nil }
-            }).tint(accent).disabled(player.track == nil || player.timelineDuration <= 0)
-            if !compact {Text(durationLabel(player.timelineDuration)).frame(width:39,alignment:.leading)}
-        }.font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
+            }).tint(accent).controlSize(compact ? .small:.regular).disabled(player.track == nil || player.timelineDuration <= 0)
+                .modifier(DesktopSliderBezel()).accessibilityLabel("Posición de reproducción")
+            Text(durationLabel(sampledDuration)).frame(width:compact ? 35:39,alignment:.leading)
+        }.font(.system(size: compact ? 10:11, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
         if !compact,let id=player.track?.id,player.timelineDuration>0 {
             let bookmarks=model.bookmarks.filter{$0.track==id && $0.time<player.timelineDuration}
             if !bookmarks.isEmpty {
@@ -98,7 +109,12 @@ struct PlayerTimeline: View {
                     .fixedSize(horizontal:false,vertical:true).offset(y:compact ? 18:-42).allowsHitTesting(false)
             }
         }
-        .onChange(of:player.track?.id){_,_ in dragging=false;editingID=nil}
+        .onAppear{sample()}
+        .onChange(of:contentActive){_,value in if value{sample()}}
+        // Transport publishes a precise PCM clock. Only this small slider
+        // samples it, at 4 Hz, rather than rebuilding the player every tick.
+        .onReceive(player.objectWillChange.receive(on:RunLoop.main).throttle(for:.milliseconds(250),scheduler:RunLoop.main,latest:true)){_ in sample()}
+        .onReceive(player.$track.map{$0?.id}.removeDuplicates().receive(on:RunLoop.main)){_ in dragging=false;editingID=nil;sample()}
         .onReceive(model.$lyrics.receive(on:RunLoop.main)){_ in if dragging{lyricRevision+=1}}
     }
 }
@@ -108,62 +124,71 @@ struct DesktopPlayerBar: View {
     @State private var modelRevision=0
     let player:NativePlayer
     @State private var song:Track?
-    @State private var muted=false
     @State private var playerError:String?
     var colors:NoiseColors
-    @State private var volumePopover=false
     var body:some View{
         let _=modelRevision
-        VStack(spacing:7){
+        VStack(spacing:4){
             HStack(spacing:12){
-                HStack(spacing:9){
-                    TransportCover(model:model,player:player,radius:7).frame(width:40,height:40)
-                    VStack(alignment:.leading,spacing:4){
-                        if let song{
-                            Button{model.navigate(.album(song.albumKey))}label:{
-                                Text(song.title).font(.system(size:13,weight:.semibold)).lineLimit(1)
-                            }.buttonStyle(.plain).help("Ver álbum")
-                            if let label=model.remoteDeviceLabel{Text("Escuchando en "+label).font(.caption).foregroundStyle(colors.muted).lineLimit(1)}
-                            else if model.share.guest && model.share.mode == .single{Text("Nøise Share · Escucha en el anfitrión").font(.caption).foregroundStyle(colors.muted)}
-                            else{ArtistLinks(model:model,song:song).font(.caption).foregroundStyle(colors.muted)}
-                        }else{
-                            Text("Nøise").font(.headline)
-                            Text("Elige una canción").font(.caption).foregroundStyle(colors.muted)
-                        }
-                    }.frame(maxWidth:.infinity,alignment:.leading)
-                }.frame(minWidth:110,maxWidth:230)
-                Spacer(minLength:2)
-                PlayerTransport(player:player,accent:colors.accent,onAccent:accentInk(colors.accent),expandAction:{model.openExpandedPlayer()})
-                    .fixedSize(horizontal:true,vertical:false)
-                Spacer(minLength:2)
-                HStack(spacing:0){
-                    ActivityCloudButton(model:model,color:colors.muted,anchorActive:!model.expandedPlayer)
-                    IconButton(symbol:"quote.bubble",label:model.lyricsSidebar ? "Ocultar letras":"Mostrar letras",color:model.lyricsSidebar ? colors.accent:colors.muted){model.setLyricsSidebar(!model.lyricsSidebar)}
-                        .accessibilityIdentifier("noise.toggleLyricsSidebar")
-                    IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted){model.toggleQueue()}
-                    if let song{
-                        QuickLibraryButton(model:model,song:song,accent:colors.accent,inactive:colors.muted,size:14).frame(width:28)
-                    }
-                    IconButton(symbol:muted ? "speaker.slash":"speaker.wave.2",label:"Volumen",color:colors.muted){volumePopover.toggle()}
-                        .popover(isPresented:$volumePopover){DesktopVolumePanel(player:player,accent:colors.accent)}
-                    Menu{
-                        if model.remoteDeviceLabel != nil{Button("Transferir a este Mac"){model.transferDeviceHere()}}
-                        Button("Ajustes"){model.settings=true}
-                    }label:{Image(systemName:"ellipsis.circle").font(.system(size:18)).frame(width:28,height:32)}
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    if model.account != nil{ShareControlButton(model:model,share:model.share,color:colors.muted)}
-                    if let person=model.socialDirectory?.profile{
-                        ProfileToolbarButton(model:model,activity:model.friendActivity,share:model.share,person:person)
-                    }else{IconButton(symbol:"person.crop.circle",label:"Perfil y ajustes",color:colors.muted,size:20){model.settings=true}}
-                }.fixedSize()
+                trackIdentity.frame(minWidth:135,idealWidth:210,maxWidth:255,alignment:.leading)
+                VStack(spacing:1){
+                    PlayerTransport(player:player,accent:colors.accent,onAccent:colors.accent,expandAction:{model.openExpandedPlayer()})
+                        .fixedSize(horizontal:true,vertical:false)
+                    DesktopTimelineStrip(model:model,player:player,colors:colors)
+                }.frame(minWidth:202,maxWidth:.infinity)
+                trailingControls.fixedSize(horizontal:true,vertical:false)
             }
-            DesktopTimelineStrip(model:model,player:player,colors:colors)
             if let error=playerError{Text(error).font(.caption2).foregroundStyle(.red).lineLimit(1)}
-        }.padding(.horizontal,16).padding(.vertical,9).frame(maxWidth:.infinity).background(colors.panel)
-        .onReceive(player.$track.removeDuplicates()){song=$0}
-        .onReceive(player.$volume.map{$0<0.01}.removeDuplicates()){muted=$0}
-        .onReceive(player.$error.removeDuplicates()){playerError=$0}
-        .onReceive(model.transportChanges){_ in modelRevision+=1}
+        }.padding(.horizontal,12).padding(.vertical,8).frame(maxWidth:.infinity)
+            .desktopGlassCard(radius:15,strength:0.085)
+            .onReceive(player.$track.removeDuplicates()){song=$0}
+            .onReceive(player.$error.removeDuplicates()){playerError=$0}
+            .onReceive(model.transportChanges){_ in modelRevision+=1}
+    }
+    private var trackIdentity:some View{
+        HStack(spacing:9){
+            TransportCover(model:model,player:player,radius:7).frame(width:43,height:43)
+            VStack(alignment:.leading,spacing:2){
+                if let song{
+                    HStack(spacing:1){
+                        Button{model.navigate(.album(song.albumKey))}label:{
+                            Text(song.title).font(.system(size:13,weight:.semibold)).lineLimit(1)
+                        }.buttonStyle(.plain).help("Ver álbum")
+                        QuickLibraryButton(model:model,song:song,accent:colors.accent,inactive:colors.muted,size:13)
+                            .frame(width:26,height:24)
+                    }
+                    if let label=model.remoteDeviceLabel{Text("Escuchando en "+label).font(.caption2).foregroundStyle(colors.muted).lineLimit(1)}
+                    else if model.share.guest && model.share.mode == .single{Text("Nøise Share · Anfitrión").font(.caption2).foregroundStyle(colors.muted).lineLimit(1)}
+                    else{ArtistLinks(model:model,song:song).font(.caption2).foregroundStyle(colors.muted).lineLimit(1)}
+                }else{
+                    Text("Nøise").font(.system(size:13,weight:.semibold))
+                    Text("Elige una canción").font(.caption2).foregroundStyle(colors.muted)
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }
+    }
+    private var trailingControls:some View{
+        HStack(spacing:3){
+            DesktopVolumeStrip(player:player,colors:colors)
+            HStack(spacing:0){
+                DesktopAirPlayControl(player:player,color:colors.muted)
+                    .disabled(model.remoteDeviceLabel != nil || model.share.active)
+                if model.account != nil{ShareControlButton(model:model,share:model.share,color:colors.muted)}
+            }.padding(.horizontal,2).desktopGlassCard(radius:8,strength:0.08)
+            IconButton(symbol:"quote.bubble",label:model.lyricsSidebar ? "Ocultar letras":"Mostrar letras",color:model.lyricsSidebar ? colors.accent:colors.muted,size:14){model.setLyricsSidebar(!model.lyricsSidebar)}
+                .accessibilityIdentifier("noise.toggleLyricsSidebar")
+            IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted,size:14){model.toggleQueue()}
+            ActivityCloudButton(model:model,color:colors.muted,anchorActive:!model.expandedPlayer)
+            if let person=model.socialDirectory?.profile{
+                ProfileToolbarButton(model:model,activity:model.friendActivity,share:model.share,person:person)
+            }else{
+                Menu{
+                    if model.remoteDeviceLabel != nil{Button("Transferir a este Mac"){model.transferDeviceHere()}}
+                    Button("Ajustes"){model.settings=true}
+                }label:{Image(systemName:"person.crop.circle").font(.system(size:19)).frame(width:26,height:28)}
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            }
+        }
     }
 }
 
@@ -173,33 +198,28 @@ private struct DesktopTimelineStrip:View{
     let player:NativePlayer
     let colors:NoiseColors
     var body:some View{
-        HStack(spacing:10){
-            DesktopTimelineTime(player:player,remaining:false)
-            PlayerTimeline(model:model,player:player,accent:colors.accent,compact:true)
-            DesktopTimelineTime(player:player,remaining:true)
-        }.font(.system(size:10,weight:.medium,design:.monospaced)).foregroundStyle(colors.muted)
+        PlayerTimeline(model:model,player:player,accent:colors.accent,compact:true)
+            .foregroundStyle(colors.muted)
     }
 }
 @MainActor
-private struct DesktopTimelineTime:View{
+private struct DesktopVolumeStrip:View{
     let player:NativePlayer
-    let remaining:Bool
-    @State private var seconds:Double=0
+    let colors:NoiseColors
+    @State private var volume=0.9
+    @State private var previousVolume=0.9
     var body:some View{
-        Text(durationLabel(seconds)).frame(width:40,alignment:remaining ? .leading:.trailing)
-            .onReceive(player.objectWillChange.receive(on:RunLoop.main).throttle(for:.milliseconds(250),scheduler:RunLoop.main,latest:true)){_ in
-                let value=(remaining ? player.timelineDuration:player.timelinePosition).rounded(.down)
-                if value != seconds{seconds=value}
-            }
-            .onAppear{seconds=remaining ? player.timelineDuration:player.timelinePosition}
-    }
-}
-@MainActor
-private struct DesktopVolumePanel:View{
-    @ObservedObject var player:NativePlayer
-    let accent:Color
-    var body:some View{
-        HStack{Image(systemName:"speaker.wave.2");Slider(value:$player.volume,in:0...1).tint(accent)}.padding(16).frame(width:220)
+        HStack(spacing:1){
+            Button{
+                if volume>0.001{previousVolume=volume;player.volume=0}
+                else{player.volume=max(0.05,previousVolume)}
+            }label:{
+                Image(systemName:volume<=0.001 ? "speaker.slash.fill":"speaker.wave.2")
+                    .font(.system(size:13,weight:.medium)).frame(width:20,height:27)
+            }.buttonStyle(.plain).help(volume<=0.001 ? "Activar sonido":"Silenciar").foregroundStyle(colors.muted)
+            Slider(value:Binding(get:{volume},set:{value in volume=value;player.volume=value}),in:0...1)
+                .controlSize(.small).tint(colors.accent).frame(width:60).accessibilityLabel("Volumen")
+        }.onReceive(player.$volume.removeDuplicates()){volume=$0}
     }
 }
 

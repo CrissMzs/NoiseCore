@@ -69,9 +69,23 @@ assert 'timer?.invalidate()' in rail and 'request.run' in rail and 'dismantleNSV
 assert '.animation(nil,value:showingLyrics)' in main and 'if showingLyrics{' in main
 assert '$lyricsSidebar.removeDuplicates()' not in model.split('lazy var layoutChanges:')[1].split('lazy var navigationChanges:')[0]
 assert 'nav(.dj' not in main and 'nav(.store' not in main and 'nav(.imports' not in main
-assert 'compactCollectionHeader' in main and 'artistName == nil ? 150:188' in main
+assert 'compactCollectionHeader' in main and 'artistName == nil ? 128:164' in main
 assert 'testDesktopHostCanToggleLyricsAndChangeRoutes' in (Path('Tests/NoiseMacTests')/'NativeLyricsLifecycleTests.swift').read_text()
 print('Right lyrics rail: native canvas, explicit lifecycle, independent lookup, no animated page reflow; compact artist and album headers.')
+glass=(sources/'DesktopGlass.swift').read_text()
+assert 'view.blendingMode = .behindWindow' in glass and 'NSVisualEffectView' in glass
+assert 'AVRoutePickerView' in glass and 'view.player=player' in glass
+assert 'glassEffect(.regular,in:Capsule())' in glass
+assert 'TransportLoadingRing(stroke:onAccent' in player
+assert 'DesktopGlassBackdrop()' in main and 'DesktopVolumeStrip' in player
+assert '.windowStyle(.hiddenTitleBar)' in (sources/'NoiseMacApp.swift').read_text()
+components=(sources/'Components.swift').read_text()
+row=components.split('struct TrackRow: View')[1].split('struct TrackList: View')[0]
+assert 'Button{model.play(song,in:context,playlistID:removableFrom)}label:{' in row
+assert 'RoundedRectangle(cornerRadius:7).fill(hover || playbackState != 0' in row and 'ArtistLinks(model:model,song:song)' in row
+slider=player.split('struct PlayerTimeline: View')[1].split('struct DesktopPlayerBar: View')[0]
+assert '@ObservedObject' not in slider and 'throttle(for:.milliseconds(250)' in slider
+print('Desktop glass: native backdrop, compact separated panels, full-row play target, accessible transport and bounded timeline updates.')
 assert '.overlayPreferenceValue(ActivityCloudAnchor.self)' in main
 settings=(sources/'SettingsView.swift').read_text()
 assert 'ActivityCloudButton(' in settings and '.overlayPreferenceValue(ActivityCloudAnchor.self)' in settings
