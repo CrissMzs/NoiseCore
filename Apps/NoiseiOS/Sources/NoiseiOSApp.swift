@@ -477,7 +477,7 @@ struct MobileSettings:View{
                     Picker("Proveedor",selection:Binding(get:{model.lyricPrefs.provider},set:{var prefs=model.lyricPrefs;prefs.provider=$0;model.lyricPrefs=prefs})){ForEach(LyricProvider.allCases){Text($0.label).tag($0)}}
                 }
                 if model.annualPreviewOwner && AnnualWindow.previewAllowed(){Section("Pruebas"){Toggle("Mostrar Wrapped anual",isOn:$model.annualPreview)}}
-                Section{Text("NøiseCore iOS · 0.4.0").foregroundStyle(.secondary)}
+                Section{Text("NøiseCore iOS · 0.4.1").foregroundStyle(.secondary)}
             }.navigationTitle("Ajustes").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
             .onAppear{
                 if !didPopulate{didPopulate=true;if let c=model.config{populate(c)}}

@@ -324,28 +324,28 @@ final class AppModel: ObservableObject {
         guard let client,let uid=account?.id,!isOffline else{return}
         if queueAccountID != uid{accountQueueReplica.reset();roomQueueReplica.reset();displayedRemoteQueue=nil;queueAccountID=uid;queueRoomID=nil}
         let room=share.room?.id,guest=share.guest
-        if queueRoomID != room{roomQueueReplica.reset();displayedRemoteQueue=nil;if queueRoomID != nil{accountQueueReplica.reset()};queueRoomID=room}
+        if queueRoomID != room{roomQueueReplica.reset();displayedRemoteQueue=nil;if queueRoomID != nil{accountQueueReplica.reset(preferRemote:true)};queueRoomID=room}
         let local=player.playbackSnapshot.flatMap(QueueState.init)
         if let room{
             _ = await roomQueueReplica.poll(client:client,uid:uid,device:deviceID,room:room,local:guest ? nil:local,writable:share.host,playing:player.wantsLocalPlayback)
             guard generation==epoch,share.room?.id==room,!Task.isCancelled else{return}
             if guest{
                 let shown=roomQueueReplica.remote.flatMap{q in share.room?.trackID.flatMap{q.aligned(to:$0,position:q.position)} ?? q}
-                if displayedRemoteQueue == nil || shown?.sameOrder(displayedRemoteQueue) != true{displayedRemoteQueue=shown}
+                if (displayedRemoteQueue != nil || shown != nil),shown?.sameOrder(displayedRemoteQueue) != true{displayedRemoteQueue=shown}
             }
             // Hosts also preserve their independent account queue.
             if guest{return}
         }
-        let recovered=await accountQueueReplica.poll(client:client,uid:uid,device:deviceID,room:nil,local:queueReadOnly ? nil:local,writable:!queueReadOnly,playing:player.wantsLocalPlayback)
+        let recovered=await accountQueueReplica.poll(client:client,uid:uid,device:deviceID,room:nil,local:queueReadOnly ? nil:local,writable:!queueReadOnly,playing:player.wantsLocalPlayback,localUpdatedMS:player.playbackSnapshot?.queueUpdatedMS)
         guard generation==epoch,share.room?.id==room,!Task.isCancelled else{return}
         if remoteDeviceLabel != nil{
             let shown=accountQueueReplica.remote.flatMap{state in deviceSnapshot?.session?.transport.track.flatMap{state.aligned(to:$0,position:deviceSnapshot?.position() ?? 0)} ?? state}
-            if displayedRemoteQueue == nil || shown?.sameOrder(displayedRemoteQueue) != true{displayedRemoteQueue=shown}
+            if (displayedRemoteQueue != nil || shown != nil),shown?.sameOrder(displayedRemoteQueue) != true{displayedRemoteQueue=shown}
         }else if room==nil,let recovered,!player.wantsLocalPlayback,!player.loading,
                  (player.playbackSnapshot.flatMap(QueueState.init)?.sameOrder(local)==true || player.track==nil){
             guard recovered.ids.allSatisfy({track($0) != nil}) else{return}
             if recovered.current==player.track?.id,local?.sameOrder(recovered)==true,abs(player.position-recovered.position)<2{accountQueueReplica.didRestore(recovered);return}
-            restorePlayback(recovered.snapshot(volume:player.volume));accountQueueReplica.didRestore(recovered);player.saveSnapshot(force:true)
+            restorePlayback(recovered.snapshot(volume:player.volume,updatedMS:accountQueueReplica.remoteUpdatedMS));accountQueueReplica.didRestore(recovered);player.saveSnapshot(force:true)
         }
     }
     private var deviceCommands:[(String,[String:JSONValue])]=[]
@@ -1713,7 +1713,7 @@ final class AppModel: ObservableObject {
             player.applyRemoteDisplay(song:state.transport.track.flatMap{track($0)},state:state.transport,position:snapshot.position(now:now))
         }else if remoteDeviceLabel != nil{
             remoteDeviceLabel=nil;player.leaveRemoteDisplay();deviceCommands=[]
-            if let state=accountQueueReplica.remote{restorePlayback(state.snapshot(volume:player.volume));player.saveSnapshot(force:true)}
+            if let state=accountQueueReplica.remote{restorePlayback(state.snapshot(volume:player.volume,updatedMS:accountQueueReplica.remoteUpdatedMS));player.saveSnapshot(force:true)}
         }
     }
     private func deviceStep(epoch:UUID)async{
@@ -1765,7 +1765,7 @@ final class AppModel: ObservableObject {
                     let saved=(try? await client.queueSync(device:deviceID,room:nil,expectedUID:uid))?.state
                     guard generation==epoch,!Task.isCancelled else{return}
                     if let queue=saved?.aligned(to:song.id,position:start){
-                        restorePlayback(queue.snapshot(volume:player.volume,position:start));player.playCommand()
+                        restorePlayback(queue.snapshot(volume:player.volume,position:start,updatedMS:accountQueueReplica.remoteUpdatedMS));player.playCommand()
                     }else{player.start([song],at:song.id,offset:start)}
                 }
             }

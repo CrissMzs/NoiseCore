@@ -1,4 +1,4 @@
-# NøiseCore · 0.80.0
+# NøiseCore · 0.80.1
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,10 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.80.1 · Recuperación de cola
+- Persiste la fecha del último cambio de orden local y recupera cambios recientes tras cerrar la aplicación antes de una sincronización. El servidor conserva la prioridad de un dispositivo remoto activo.
+- Evita que una sesión de invitado sustituya la cola personal.
 
 ## 0.80.0 · Cola entre dispositivos y reproductor macOS
 
@@ -493,5 +497,5 @@ Consulta [el avance por función](docs/PARITY.md) y [contratos y validación](do
 ## Cliente nativo iOS (desarrollo)
 
 Abre `NoiseCore.xcworkspace` desde la raíz del repositorio y selecciona el esquema **NoiseiOS**. También se admite abrir `Apps/NoiseiOS/NoiseiOS.xcodeproj` directamente.
-La versión iOS 0.4.0 es independiente de la versión macOS y comparte el paquete
+La versión iOS 0.4.1 es independiente de la versión macOS y comparte el paquete
 NoiseCore. Consulta [alcance y configuración](Apps/NoiseiOS/README.md).

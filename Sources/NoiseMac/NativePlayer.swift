@@ -177,6 +177,8 @@ final class NativePlayer: ObservableObject {
     private var currentLocal=false
     var onSnapshot: ((PlaybackSnapshot) -> Void)?
     private var lastSnapshot = Date.distantPast
+    private var savedQueueState:QueueState?
+    private var queueUpdatedMS:Double?
     private let player = AVPlayer()
     private let pcm=LocalPCMTransport()
     private var visualOwners=Set<String>()
@@ -258,6 +260,7 @@ final class NativePlayer: ObservableObject {
         queue = prefix + [song] + suffix; index = prefix.count; track = song; originPlaylist=saved.originPlaylist;originAlbum=saved.originAlbum
         automaticIDs=(saved.automaticIDs ?? []).intersection(queue.map(\.id));flowMode=saved.flowMode ?? false;djMode=saved.djMode ?? false;momentsMode=saved.momentsMode ?? false
         autoplayAnchorID=saved.autoplayAnchorID ?? song.id
+        queueUpdatedMS=saved.queueUpdatedMS;savedQueueState=QueueState(saved)
         position = max(0, min(song.duration, saved.position.isFinite ? saved.position : 0))
         duration = song.duration; volume = saved.volume.isFinite ? max(0,min(1,saved.volume)) : 0.9
         restoringOrder=true;shuffle = djMode ? false:saved.shuffle; repeatMode = djMode ? .off:(RepeatMode(rawValue: saved.repeatMode) ?? .off);restoringOrder=false
@@ -267,10 +270,14 @@ final class NativePlayer: ObservableObject {
     }
     var playbackSnapshot:PlaybackSnapshot?{
         guard track != nil,queue.indices.contains(index),position.isFinite else{return nil}
-        return PlaybackSnapshot(trackIDs:queue.map(\.id),index:index,position:position,shuffle:shuffle,repeatMode:repeatMode.rawValue,volume:volume,originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode,momentsMode:momentsMode,originAlbum:originAlbum)
+        return PlaybackSnapshot(trackIDs:queue.map(\.id),index:index,position:position,shuffle:shuffle,repeatMode:repeatMode.rawValue,volume:volume,originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode,momentsMode:momentsMode,originAlbum:originAlbum,queueUpdatedMS:queueUpdatedMS)
     }
     func saveSnapshot(force: Bool = false) {
-        guard !remoteDisplay,!shareGuest,let snapshot=playbackSnapshot, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
+        guard !remoteDisplay,!shareGuest,var snapshot=playbackSnapshot, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
+        if let state=QueueState(snapshot){
+            if !state.sameOrder(savedQueueState){queueUpdatedMS=Date().timeIntervalSince1970*1000}
+            savedQueueState=state;snapshot.queueUpdatedMS=queueUpdatedMS
+        }
         lastSnapshot = Date()
         onSnapshot?(snapshot)
     }

@@ -13,6 +13,7 @@ final class QueueSyncTests:XCTestCase{
         XCTAssertEqual(state.aligned(to:b,position:25)?.index,1)
         XCTAssertEqual(state.snapshot(volume:0.25).volume,0.25)
         XCTAssertEqual(state.snapshot().originPlaylist,"playlist")
+        XCTAssertEqual(state.snapshot(updatedMS:123).queueUpdatedMS,123)
         XCTAssertNil(QueueState(PlaybackSnapshot(trackIDs:["local"],index:0,position:0,shuffle:false,repeatMode:"off",volume:1)))
     }
     func testReadOnlyWireAndOrderChanges(){

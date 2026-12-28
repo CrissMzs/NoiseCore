@@ -33,8 +33,8 @@ public struct QueueState:Equatable,Sendable{
         return .object(fields)
     }
     public var current:String{ids[index]}
-    public func snapshot(volume:Double=1,position:Double?=nil)->PlaybackSnapshot{
-        .init(trackIDs:ids,index:index,position:position ?? self.position,shuffle:shuffle,repeatMode:repeatMode,volume:volume,originPlaylist:originPlaylist,originAlbum:originAlbum)
+    public func snapshot(volume:Double=1,position:Double?=nil,updatedMS:Double?=nil)->PlaybackSnapshot{
+        .init(trackIDs:ids,index:index,position:position ?? self.position,shuffle:shuffle,repeatMode:repeatMode,volume:volume,originPlaylist:originPlaylist,originAlbum:originAlbum,queueUpdatedMS:updatedMS)
     }
     public func sameOrder(_ other:Self?)->Bool{
         guard let other else{return false}
@@ -53,10 +53,10 @@ public struct VisibleQueueRow:Identifiable,Sendable{
     public init(id:Int,track:Track){self.id=id;self.track=track}
 }
 public struct QueueSyncResponse:Sendable{
-    public let revision:Int, state:QueueState?, writer:String?, activeDevice:String?, conflict:Bool
+    public let revision:Int, state:QueueState?, writer:String?, activeDevice:String?, conflict:Bool,updatedMS:Double
     public init(_ raw:JSONValue)throws{
         guard let n=raw["revision"].number,n.isFinite,n.rounded()==n,(0...Double(Int32.max)).contains(n)else{throw NoiseError.invalidResponse}
-        revision=Int(n);state=QueueState(raw["state"]);writer=raw["writer"].string;activeDevice=raw["active_device"].string;conflict=raw["conflict"].bool ?? false
+        revision=Int(n);state=QueueState(raw["state"]);writer=raw["writer"].string;activeDevice=raw["active_device"].string;conflict=raw["conflict"].bool ?? false;updatedMS=raw["updated_ms"].number ?? 0
     }
 }
 
@@ -65,6 +65,7 @@ public struct QueueSyncResponse:Sendable{
 @MainActor
 public final class QueueReplica{
     public private(set) var remote:QueueState?
+    public private(set) var remoteUpdatedMS:Double=0
     private var revision:Int?
     private var lastLocal:QueueState?
     private var lastWritable:Bool?
@@ -73,27 +74,28 @@ public final class QueueReplica{
     private var nextPoll=Date.distantPast
     private var epoch=UUID()
     public init(){}
-    public func reset(){epoch=UUID();remote=nil;revision=nil;lastLocal=nil;lastWritable=nil;pendingRecovery=false;lastRoom=nil;nextPoll = .distantPast}
+    public func reset(preferRemote:Bool=false){epoch=UUID();remote=nil;remoteUpdatedMS=0;revision=nil;lastLocal=nil;lastWritable=preferRemote ? false:nil;pendingRecovery=false;lastRoom=nil;nextPoll = .distantPast}
     public func didRestore(_ state:QueueState){lastLocal=state;pendingRecovery=false}
     public func wake(){nextPoll = .distantPast}
-    public func poll(client:CloudClient,uid:String,device:String,room:String?,local:QueueState?,writable:Bool,playing:Bool)async->QueueState?{
+    public func poll(client:CloudClient,uid:String,device:String,room:String?,local:QueueState?,writable:Bool,playing:Bool,localUpdatedMS:Double?=nil)async->QueueState?{
         if room != lastRoom{reset();lastRoom=room}
         guard Date()>=nextPoll else{return nil}
         nextPoll=Date().addingTimeInterval(room==nil ? 5:3)
-        let token=epoch,previous=(lastWritable == false && writable) ? nil:revision,baseline=lastLocal
+        let token=epoch,wasReadOnly=lastWritable == false,previous=(wasReadOnly && writable) ? nil:revision,baseline=lastLocal
         lastWritable=writable
         do{
             let result=try await client.queueSync(device:device,room:room,expectedUID:uid)
             guard token==epoch,!Task.isCancelled else{return nil}
-            remote=result.state;revision=result.revision
+            remote=result.state;remoteUpdatedMS=result.updatedMS;revision=result.revision
             let allowed=writable && (result.activeDevice==nil || result.activeDevice==device)
             let changed=local.map{$0.changed(baseline)} ?? false
             let edited=local.map{!$0.sameOrder(baseline)} ?? false
-            let publish=allowed && local != nil && (room != nil || playing || result.state==nil || (previous != nil && changed && (!pendingRecovery || edited) && (previous==result.revision || edited)))
+            let locallyNewer = !wasReadOnly && previous==nil && room==nil && (localUpdatedMS ?? 0)>0 && (localUpdatedMS ?? 0)>result.updatedMS
+            let publish=allowed && local != nil && (room != nil || playing || result.state==nil || locallyNewer || (previous != nil && changed && (!pendingRecovery || edited) && (previous==result.revision || edited)))
             if publish,let local,local.changed(result.state){
                 let answer=try await client.queueSync(device:device,room:room,state:local,revision:result.revision,expectedUID:uid)
                 guard token==epoch,!Task.isCancelled else{return nil}
-                revision=answer.revision;remote=answer.state;lastLocal=local;pendingRecovery=answer.conflict
+                revision=answer.revision;remote=answer.state;remoteUpdatedMS=answer.updatedMS;lastLocal=local;pendingRecovery=answer.conflict
                 return answer.conflict ? answer.state:nil
             }
             lastLocal=local

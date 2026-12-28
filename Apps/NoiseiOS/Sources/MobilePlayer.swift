@@ -78,6 +78,9 @@ final class MobilePlayer: ObservableObject {
     private var wantsPlay = false
     private var resumeAfterInterruption = false
     private var lastSave = Date.distantPast
+    private var savedQueueState:QueueState?
+    private var queueUpdatedMS:Double?
+    var canPersistQueue:(()->Bool)?
     var localURL: ((Track)->URL?)?
     var remoteURL: ((Track) async throws -> URL)?
     var canPlay: ((Track)->Bool)?
@@ -147,7 +150,7 @@ final class MobilePlayer: ObservableObject {
         guard snapshot.trackIDs.indices.contains(snapshot.index),let selected=lookup[snapshot.trackIDs[snapshot.index]]else{return}
         let prefix=snapshot.trackIDs.prefix(snapshot.index).compactMap{lookup[$0]}
         queue=prefix+[selected]+snapshot.trackIDs.dropFirst(snapshot.index+1).compactMap{lookup[$0]}
-        index=prefix.count;originPlaylist=snapshot.originPlaylist;originAlbum=snapshot.originAlbum;restoringOrder=true;shuffle=snapshot.shuffle;repeatMode=RepeatMode(rawValue:snapshot.repeatMode) ?? .off;restoringOrder=false
+        index=prefix.count;queueUpdatedMS=snapshot.queueUpdatedMS;savedQueueState=QueueState(snapshot);originPlaylist=snapshot.originPlaylist;originAlbum=snapshot.originAlbum;restoringOrder=true;shuffle=snapshot.shuffle;repeatMode=RepeatMode(rawValue:snapshot.repeatMode) ?? .off;restoringOrder=false
         load(selected,offset:snapshot.position,play:false)
     }
     private func load(_ song:Track,offset:Double,play:Bool,preferPCM:Bool=true,continuation:Bool=false,recovering:Bool=false,preparePaused:Bool=false){
@@ -365,10 +368,15 @@ final class MobilePlayer: ObservableObject {
     }
     var playbackSnapshot:PlaybackSnapshot?{
         guard track != nil,queue.indices.contains(index)else{return nil}
-        return PlaybackSnapshot(trackIDs:queue.map(\.id),index:index,position:position,shuffle:shuffle,repeatMode:repeatMode.rawValue,volume:1,originPlaylist:originPlaylist,originAlbum:originAlbum)
+        return PlaybackSnapshot(trackIDs:queue.map(\.id),index:index,position:position,shuffle:shuffle,repeatMode:repeatMode.rawValue,volume:1,originPlaylist:originPlaylist,originAlbum:originAlbum,queueUpdatedMS:queueUpdatedMS)
     }
     func persist(){
-        guard let snapshot=playbackSnapshot else{return};lastSave=Date();save?(snapshot)
+        guard canPersistQueue?() != false,var snapshot=playbackSnapshot else{return}
+        if let state=QueueState(snapshot){
+            if !state.sameOrder(savedQueueState){queueUpdatedMS=Date().timeIntervalSince1970*1000}
+            savedQueueState=state;snapshot.queueUpdatedMS=queueUpdatedMS
+        }
+        lastSave=Date();save?(snapshot)
     }
     private func publish(){
         guard let track else{return}

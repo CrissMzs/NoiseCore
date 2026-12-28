@@ -1,4 +1,4 @@
-# NøiseCore iOS · 0.4.0 (desarrollo)
+# NøiseCore iOS · 0.4.1 (desarrollo)
 
 Cliente SwiftUI nativo para iPhone/iPad (iOS 17+). El producto compartido
 `NoiseCore` se consume mediante una dependencia local de Swift Package

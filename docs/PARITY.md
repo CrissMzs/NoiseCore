@@ -223,3 +223,5 @@ Bloqueo de sesión Telegram que no coincida con la identidad previamente vincula
 - Migración aditiva autorizada: dos tablas privadas con RLS y RPC de revisión CAS; cuenta y sala separadas. Solo anfitrión escribe la sala, invitados unidos pueden leer. Código SQL en migrations/playback-queue-sync.sql.
 - Cola aleatoria materializada, entradas repetidas preservadas, lectura remota sin iniciar audio y recuperación del orden al transferir. No se exportan archivos locales. Las sesiones antiguas no contienen cola completa hasta que un cliente nuevo la publique.
 - EQ macOS desactivado para aislar el lag; no se ha medido su causa. Portada con fases PWA, reproductor expandido simplificado y voces secundarias con reloj independiente. Faltan compilación Apple y prueba simultánea de los tres clientes y de Share con cuentas reales.
+
+**0.80.1 / iOS 0.4.1:** fecha de cambio de cola en el snapshot local, recuperación por revisión y fecha sin modificar los datos de audio.
