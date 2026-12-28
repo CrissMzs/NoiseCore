@@ -21,7 +21,8 @@ final class NativeQueueLifecycleTests:XCTestCase{
             window.isReleasedWhenClosed=false
             for _ in 0..<8{
                 model.toggleQueue()
-                XCTAssertEqual(model.route,.queue)
+                XCTAssertTrue(model.queueSidebar)
+                XCTAssertEqual(model.route,.home)
                 let view=NativeQueueTable(model:model)
                 window.contentView=view
                 view.frame=NSRect(x:0,y:0,width:900,height:600)
@@ -30,6 +31,7 @@ final class NativeQueueLifecycleTests:XCTestCase{
                 XCTAssertGreaterThan(view.presentedDocumentSize.width,100)
                 XCTAssertGreaterThan(view.presentedDocumentSize.height,200_000)
                 model.closeQueue()
+                XCTAssertFalse(model.queueSidebar)
                 view.close()
                 window.contentView=NSView(frame:.zero)
                 XCTAssertEqual(model.route,.home)

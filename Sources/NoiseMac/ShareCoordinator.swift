@@ -41,7 +41,7 @@ final class ShareCoordinator:ObservableObject{
     var active:Bool{room != nil}
     var applyingLocalTransport:Bool{internalDepth>0}
     var waiting:Bool{room?.waiting==true || waitingCommand || prepareRunning}
-    var canUse:Bool{model?.shareAvailable==true && model?.player.djMode==false}
+    var canUse:Bool{model?.shareAvailable==true}
     var needsPlay:Bool{room?.mode == .both && (requiresSync || guest && !guestUnlocked || room?.phase=="paused")}
     private var now:Double{ProcessInfo.processInfo.systemUptime}
 

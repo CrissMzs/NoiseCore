@@ -8,11 +8,11 @@ struct MainView: View,Equatable {
     nonisolated let identity:ObjectIdentifier
     @State private var layoutRevision=0
     @State private var showingExpanded:Bool
-    @State private var showingLyrics:Bool
+    @State private var rightPanel:DesktopRightPanel?
     init(model:AppModel){
         self.model=model;identity=ObjectIdentifier(model)
         _showingExpanded=State(initialValue:model.expandedPlayer)
-        _showingLyrics=State(initialValue:model.lyricsSidebar)
+        _rightPanel=State(initialValue:model.queueSidebar ? .queue : model.lyricsSidebar ? .lyrics : nil)
     }
     nonisolated static func ==(lhs:Self,rhs:Self)->Bool{lhs.identity==rhs.identity}
     @Environment(\.noiseVisualsActive) private var visualsActive
@@ -81,10 +81,12 @@ struct MainView: View,Equatable {
             var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
             withTransaction(transaction){showingExpanded=expanded}
         }
-        .onReceive(model.$lyricsSidebar.removeDuplicates().receive(on:RunLoop.main)){open in
-            guard showingLyrics != open else{return}
+        .onReceive(model.$queueSidebar.combineLatest(model.$lyricsSidebar)
+            .map{queue,lyrics -> DesktopRightPanel? in queue ? .queue : lyrics ? .lyrics : nil}
+            .removeDuplicates().receive(on:RunLoop.main)){panel in
+            guard rightPanel != panel else{return}
             var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
-            withTransaction(transaction){showingLyrics=open}
+            withTransaction(transaction){rightPanel=panel}
         }
         .onReceive(model.player.$track.map{$0?.id}.removeDuplicates()){id in
             paletteTrack=id
@@ -100,7 +102,7 @@ struct MainView: View,Equatable {
         // Mutually exclusive trees. The native expanded view never mounts
         // concurrently with the browsing hierarchy.
         if showingExpanded {
-            FullPlayer(model:model,player:model.player).padding(.top,28).background(colors.background)
+            FullPlayer(model:model,player:model.player).background(colors.background)
         }else{
             desktopContent
         }
@@ -113,16 +115,15 @@ struct MainView: View,Equatable {
             VStack(spacing:10){
                 DesktopPlayerBar(model:model,player:model.player,colors:colors)
                 if model.share.party != nil{PartyRibbon(model:model,share:model.share)}
-                HStack(spacing:10){
-                    desktopPage.frame(maxWidth:.infinity,maxHeight:.infinity)
-                    if showingLyrics{
+                DesktopSidecarSplit(panelVisible:rightPanel != nil){
+                    desktopPage
+                }panel:{
+                    if rightPanel == .queue{
+                        QueueView(model:model,player:model.player)
+                    }else if rightPanel == .lyrics{
                         DesktopLyricsSidebar(model:model,player:model.player,colors:colors)
-                            .frame(width:268)
-                            .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
-                            .desktopGlassCard(radius:14,strength:0.055)
-                            .transition(.identity)
                     }
-                }.animation(nil,value:showingLyrics)
+                }
             }.padding(.horizontal,10).padding(.vertical,10)
         }
         .background{DesktopGlassBackdrop()}
@@ -134,9 +135,7 @@ struct MainView: View,Equatable {
     }
 
     @ViewBuilder private var desktopPage:some View{
-        if model.route == .queue{
-            QueueView(model:model,player:model.player)
-        }else if case .chat(let peer,let name)=model.route{
+        if case .chat(let peer,let name)=model.route{
             ChatPageView(model:model,peer:peer,name:name).id(peer)
                 .padding(.horizontal,30).padding(.bottom,14)
         }else{
@@ -179,7 +178,7 @@ struct MainView: View,Equatable {
                 Text("Nøise").font(.system(size: 22, weight: .heavy)).tracking(-0.8)
                 Spacer(minLength:0)
                 IconButton(symbol:"chevron.left",label:"Atrás"){model.back()}.disabled(!model.canBack)
-            }.padding(.horizontal, 6).padding(.top, 34).padding(.bottom, 8)
+            }.padding(.horizontal, 6).padding(.top, 10).padding(.bottom, 8)
             HStack(spacing:7){
                 Image(systemName:"magnifyingglass").foregroundStyle(colors.muted)
                 TextField(globalDirect ? "Buscar en "+model.providerName:"Buscar música",text:Binding(get:{model.search},set:{model.search=$0})).textFieldStyle(.plain).focused($searchFocused)
@@ -356,11 +355,9 @@ struct MainView: View,Equatable {
                 if playlist.mixEnabled {MixTrackList(model:model,playlist:playlist,rows:rows)}
                 else{TrackList(model: model, tracks: rows, playlistID: id)}
             } else { EmptyMessage(icon: "music.note.list", title: "Playlist no disponible", detail: "Es posible que haya sido eliminada en otro dispositivo.") }
-        case .queue: EmptyView() // Queue owns its native scroll view above.
         case .friends: FriendsPage(model: model)
         case .messages: MessagesPage(model:model)
         case .notifications: SocialNotificationPage(model:model,activity:model.friendActivity,share:model.share)
-        case .dj: DJView(model:model,player:model.player)
         case .store: StoreView(model:model,preview:model.preview)
         case .storeCollection(let item):StoreView(model:model,preview:model.preview,initialSelection:item).id(item.kind.rawValue+item.id)
         case .approvals: ApprovalView(model:model)
@@ -408,10 +405,10 @@ struct MainView: View,Equatable {
             if model.isOffline {
                 Label("Sin conexión · Tu música local está disponible",systemImage:"wifi.slash").foregroundStyle(colors.muted)
             }
-            if model.homeLayout.visible.isEmpty {
+            if model.homeLayout.macVisible.isEmpty {
                 Button("Restablecer Inicio") { model.homeLayout = HomeLayout() }
             }
-            ForEach(model.homeLayout.visible,id: \.self) { module in
+            ForEach(model.homeLayout.macVisible,id: \.self) { module in
                 homeModule(module)
             }
         }
@@ -420,18 +417,8 @@ struct MainView: View,Equatable {
         switch module {
         case "recommendations":
             HomeHero(model:model,player:model.player,colors:colors,activity:model.friendActivity)
-        case "moments":
-            MomentsLaunchCard(model:model,player:model.player)
         case "discovery":
-            HStack(spacing:14) {
-                FlowLaunchCard(model:model,player:model.player)
-                Button { model.navigate(.dj) } label: {
-                    VStack(spacing:6) {
-                        Label("Nøise DJ",systemImage:"waveform").font(.title3.bold())
-                        Text(model.isOffline ? "Sesión local" : "Elige con IA").font(.callout)
-                    }.frame(minWidth:144,minHeight:92).background(colors.accent.opacity(0.14),in:RoundedRectangle(cornerRadius:15))
-                }.buttonStyle(.plain)
-            }
+            FlowLaunchCard(model:model,player:model.player)
         case "recent":
             let cards = model.recentCards
             if !cards.isEmpty {
@@ -663,7 +650,7 @@ struct MainView: View,Equatable {
                     if let ownerAction{Button(ownerName,action:ownerAction).buttonStyle(.plain).font(.caption).foregroundStyle(colors.muted)}
                     else if !subtitle.isEmpty{Text(subtitle).font(.caption).foregroundStyle(colors.muted)}
                     Text(metadata).font(.caption).foregroundStyle(colors.muted)
-                    collectionActions(rows,compact:showingLyrics).padding(.top,3)
+                    collectionActions(rows,compact:rightPanel != nil).padding(.top,3)
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }.padding(15).frame(maxWidth:.infinity,alignment:.leading)
                 .desktopGlassCard(radius:13,strength:0.075)

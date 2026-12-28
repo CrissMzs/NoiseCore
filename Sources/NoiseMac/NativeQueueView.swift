@@ -9,11 +9,11 @@ import NoiseCore
 @MainActor
 struct NativeQueueList:NSViewRepresentable{
     let model:AppModel
-    @Environment(\.noiseVisualsActive) private var visualsActive
+    @Environment(\.noiseWindowContentActive) private var contentActive
     func makeNSView(context:Context)->NativeQueueTable{
         NativeQueueTable(model:model)
     }
-    func updateNSView(_ view:NativeQueueTable,context:Context){view.setVisible(visualsActive)}
+    func updateNSView(_ view:NativeQueueTable,context:Context){view.setVisible(contentActive)}
     static func dismantleNSView(_ view:NativeQueueTable,coordinator:()){view.close()}
 }
 
@@ -223,15 +223,18 @@ private final class NativeQueueCell:NSTableCellView{
     }
     override func layout(){
         super.layout()
-        cover.frame=NSRect(x:8,y:8,width:42,height:42)
-        let right=bounds.width-8
-        remove.frame=NSRect(x:right-26,y:15,width:26,height:28)
-        down.frame=NSRect(x:right-56,y:15,width:26,height:28)
-        up.frame=NSRect(x:right-86,y:15,width:26,height:28)
-        mark.frame=NSRect(x:right-116,y:19,width:22,height:20)
-        let width=max(1,right-116-63)
-        titleButton.frame=NSRect(x:60,y:7,width:width,height:25)
-        subtitle.frame=NSRect(x:63,y:32,width:width,height:17)
+        cover.frame=NSRect(x:5,y:9,width:40,height:40)
+        var right=bounds.width-5
+        for control in [remove,down,up] where !control.isHidden{
+            right-=23
+            control.frame=NSRect(x:right,y:15,width:23,height:28)
+        }
+        if !mark.isHidden{
+            right-=19;mark.frame=NSRect(x:right,y:19,width:18,height:20)
+        }
+        let width=max(1,right-54)
+        titleButton.frame=NSRect(x:49,y:7,width:width,height:25)
+        subtitle.frame=NSRect(x:51,y:32,width:width,height:17)
     }
     override func viewDidMoveToWindow(){
         super.viewDidMoveToWindow()

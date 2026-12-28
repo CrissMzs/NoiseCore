@@ -45,4 +45,40 @@ final class DesktopGlassTransportTests:XCTestCase{
         XCTAssertFalse(model.expandedPlayer)
         XCTAssertTrue(model.lyricsSidebar)
     }
+
+    @MainActor
+    func testSidecarRestoresLyricsWithoutChangingBrowsingRoute(){
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        let model=AppModel(rootOverride:root)
+        defer{model.finishPendingStateWrites();try? FileManager.default.removeItem(at:root)}
+        model.navigate(.album("fixture"))
+        model.openQueue()
+        XCTAssertTrue(model.queueSidebar)
+        XCTAssertFalse(model.lyricsPanelVisible)
+        model.closeQueue()
+        XCTAssertFalse(model.lyricsPanelVisible)
+        model.setLyricsSidebar(true)
+        model.toggleQueue()
+        XCTAssertTrue(model.lyricsSidebar)
+        XCTAssertFalse(model.lyricsPanelVisible)
+        model.navigate(.artist("fixture"))
+        model.toggleQueue()
+        XCTAssertEqual(model.route,.artist("fixture"))
+        XCTAssertTrue(model.lyricsPanelVisible)
+        model.openQueue()
+        model.setLyricsSidebar(true)
+        XCTAssertFalse(model.queueSidebar)
+        XCTAssertTrue(model.lyricsPanelVisible)
+        model.setLyricsSidebar(false)
+        XCTAssertFalse(model.lyricsPanelVisible)
+    }
+
+    func testSidecarWidthClampsWithoutOverwritingPreference(){
+        XCTAssertEqual(DesktopSidecarSizing.clamp(420,available:1000),420)
+        XCTAssertEqual(DesktopSidecarSizing.clamp(900,available:1300),560)
+        XCTAssertEqual(DesktopSidecarSizing.clamp(50,available:1000),250)
+        XCTAssertEqual(DesktopSidecarSizing.clamp(560,available:780),408)
+        XCTAssertEqual(DesktopSidecarSizing.clamp(420,available:400),28)
+        XCTAssertEqual(DesktopSidecarSizing.clamp(420,available:1000),420)
+    }
 }

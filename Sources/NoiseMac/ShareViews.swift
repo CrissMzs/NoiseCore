@@ -162,7 +162,7 @@ private struct ShareQueuePreview:View{
                     if row.id==model.visibleQueueIndex{Image(systemName:"waveform").foregroundStyle(model.color)}
                 }
             }
-            Button("Ver cola completa (\(rows.count))"){model.navigate(.queue)}.buttonStyle(.borderless)
+            Button("Ver cola completa (\(rows.count))"){model.openQueue()}.buttonStyle(.borderless)
         }
     }
 }

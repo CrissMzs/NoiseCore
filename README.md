@@ -1,4 +1,4 @@
-# NøiseCore · 0.83.9
+# NøiseCore · 0.83.10
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,12 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.83.10 · Transporte y panel lateral compartido (macOS)
+- Barra de título nativa visible; reproductor superior de 86 puntos, progreso blanco sin Liquid Glass y volumen de mayor ancho. Se conserva la vista previa de letras al arrastrar.
+- Letras y cola comparten un panel derecho redimensionable; arrastrar el separador guarda el ancho en preferencias locales. Cerrar la cola recupera las letras si ya estaban abiertas sin cambiar de página.
+- Se retiran las ondas de pantalla completa, las vistas y tareas de Moments y DJ de macOS. Flow, Nøise Data y credenciales de IA se conservan; no se eliminan datos históricos ni se modifica iOS o PWA.
+- Comprobaciones estáticas y tests de regresión del panel. Compilación y validación visual pendientes en un Mac.
 
 ## 0.83.9 · Diseño translúcido de escritorio (macOS)
 - Ventana de cristal nativo con desenfoque del escritorio real, paneles compactos, cabecera de álbum/artista/playlist, letras y transporte superior separados, corazón junto al título, volumen visible y nube global.

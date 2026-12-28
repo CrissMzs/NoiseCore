@@ -18,7 +18,6 @@ struct NoiseMacApp: App {
                 .onAppear { lifecycle.start(model) }
         }
         .defaultSize(width: 1340, height: 780)
-        .windowStyle(.hiddenTitleBar)
         .noiseLaunchWindow()
         .commands {
             CommandGroup(after: .appInfo) {

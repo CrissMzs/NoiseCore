@@ -13,8 +13,8 @@ struct PlayerTransport: View {
     var expandAction:(()->Void)? = nil
     var body: some View {
         let _=revision
-        HStack(spacing: large ? 12 : 0) {
-            if !player.djMode{IconButton(symbol: "shuffle", label: "Aleatorio", color: player.shuffle ? accent : .secondary, size: large ? 21 : 15) { player.toggleShuffle() }}
+        HStack(spacing: large ? 12 : 4) {
+            IconButton(symbol: "shuffle", label: "Aleatorio", color: player.shuffle ? accent : .secondary, size: large ? 21 : 15) { player.toggleShuffle() }
             IconButton(symbol: "backward.end.fill", label: "Anterior", color: .primary, size: large ? 24 : 17) { player.previous() }
             Button { player.toggle() } label: {
                 ZStack {
@@ -29,16 +29,15 @@ struct PlayerTransport: View {
                 IconButton(symbol:"arrow.up.left.and.arrow.down.right",label:"Reproductor a pantalla completa",color:.primary,size:16,action:expandAction)
                     .accessibilityIdentifier("noise.expandPlayer")
             }
-            if !player.djMode{IconButton(symbol: player.repeatMode == .one ? "repeat.1" : "repeat", label: "Repetir: " + player.repeatMode.rawValue, color: player.repeatMode == .off ? .secondary : accent, size: large ? 21 : 15) {
+            IconButton(symbol: player.repeatMode == .one ? "repeat.1" : "repeat", label: "Repetir: " + player.repeatMode.rawValue, color: player.repeatMode == .off ? .secondary : accent, size: large ? 21 : 15) {
                 player.cycleRepeat()
-            }}
+            }
         }.disabled(player.track == nil)
         .onReceive(player.$track.map{$0?.id}.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
         .onReceive(player.$playing.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
         .onReceive(player.$loading.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
         .onReceive(player.$shuffle.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
         .onReceive(player.$repeatMode.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
-        .onReceive(player.$djMode.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
     }
 }
 @MainActor
@@ -73,14 +72,13 @@ struct PlayerTimeline: View {
         }
         HStack(spacing: compact ? 5:8) {
             Text(durationLabel(current)).frame(width:compact ? 35:39,alignment:.trailing)
-            Slider(value: Binding(get: { dragging ? scrubbed : min(sampledPosition, max(0.001, sampledDuration)) }, set: {
+            DesktopScrubSlider(value: Binding(get: { dragging ? scrubbed : min(sampledPosition, max(0.001, sampledDuration)) }, set: {
                 scrubbed = $0
                 if !dragging { sampledPosition=$0;player.seekTimeline($0) }
-            }), in: 0...max(0.001, sampledDuration), onEditingChanged: { editing in
-                if editing { if !model.lyricsSidebar && model.lyricsTrackID != player.track?.id { model.loadLyrics(for:player.track) }; editingID=player.track?.id; scrubbed = player.timelinePosition; dragging = true }
-                else { if dragging,editingID==player.track?.id {player.seekTimeline(scrubbed)}; dragging = false;editingID=nil }
-            }).tint(accent).controlSize(compact ? .small:.regular).disabled(player.track == nil || player.timelineDuration <= 0)
-                .modifier(DesktopSliderBezel()).accessibilityLabel("Posición de reproducción")
+            }), range: 0...max(0.001, sampledDuration), enabled:player.track != nil && sampledDuration>0, onEditingChanged: { editing in
+                if editing { if !model.lyricsPanelVisible && model.lyricsTrackID != player.track?.id { model.loadLyrics(for:player.track) }; editingID=player.track?.id; scrubbed = player.timelinePosition; dragging = true }
+                else { if dragging,editingID==player.track?.id {sampledPosition=scrubbed;player.seekTimeline(scrubbed)}; dragging = false;editingID=nil }
+            }).id(player.track?.id)
             Text(durationLabel(sampledDuration)).frame(width:compact ? 35:39,alignment:.leading)
         }.font(.system(size: compact ? 10:11, weight: .medium, design: .monospaced)).foregroundStyle(.secondary)
         if !compact,let id=player.track?.id,player.timelineDuration>0 {
@@ -129,17 +127,19 @@ struct DesktopPlayerBar: View {
     var body:some View{
         let _=modelRevision
         VStack(spacing:4){
-            HStack(spacing:12){
-                trackIdentity.frame(minWidth:135,idealWidth:210,maxWidth:255,alignment:.leading)
-                VStack(spacing:1){
+            HStack(spacing:8){
+                trackIdentity.frame(minWidth:118,idealWidth:195,maxWidth:240,alignment:.leading)
+                Spacer(minLength:0)
+                VStack(spacing:4){
                     PlayerTransport(player:player,accent:colors.accent,onAccent:colors.accent,expandAction:{model.openExpandedPlayer()})
                         .fixedSize(horizontal:true,vertical:false)
                     DesktopTimelineStrip(model:model,player:player,colors:colors)
-                }.frame(minWidth:202,maxWidth:.infinity)
+                }.frame(minWidth:212,idealWidth:340,maxWidth:410)
+                Spacer(minLength:0)
                 trailingControls.fixedSize(horizontal:true,vertical:false)
             }
             if let error=playerError{Text(error).font(.caption2).foregroundStyle(.red).lineLimit(1)}
-        }.padding(.horizontal,12).padding(.vertical,8).frame(maxWidth:.infinity)
+        }.padding(.horizontal,14).padding(.vertical,12).frame(maxWidth:.infinity,minHeight:86)
             .desktopGlassCard(radius:15,strength:0.085)
             .onReceive(player.$track.removeDuplicates()){song=$0}
             .onReceive(player.$error.removeDuplicates()){playerError=$0}
@@ -147,7 +147,7 @@ struct DesktopPlayerBar: View {
     }
     private var trackIdentity:some View{
         HStack(spacing:9){
-            TransportCover(model:model,player:player,radius:7).frame(width:43,height:43)
+            TransportCover(model:model,player:player,radius:7).frame(width:49,height:49)
             VStack(alignment:.leading,spacing:2){
                 if let song{
                     HStack(spacing:1){
@@ -168,16 +168,16 @@ struct DesktopPlayerBar: View {
         }
     }
     private var trailingControls:some View{
-        HStack(spacing:3){
+        HStack(spacing:5){
             DesktopVolumeStrip(player:player,colors:colors)
-            HStack(spacing:0){
+            HStack(spacing:2){
                 DesktopAirPlayControl(player:player,color:colors.muted)
                     .disabled(model.remoteDeviceLabel != nil || model.share.active)
                 if model.account != nil{ShareControlButton(model:model,share:model.share,color:colors.muted)}
             }.padding(.horizontal,2).desktopGlassCard(radius:8,strength:0.08)
-            IconButton(symbol:"quote.bubble",label:model.lyricsSidebar ? "Ocultar letras":"Mostrar letras",color:model.lyricsSidebar ? colors.accent:colors.muted,size:14){model.setLyricsSidebar(!model.lyricsSidebar)}
+            IconButton(symbol:"quote.bubble",label:model.lyricsPanelVisible ? "Ocultar letras":"Mostrar letras",color:model.lyricsPanelVisible ? colors.accent:colors.muted,size:14){model.setLyricsSidebar(!model.lyricsPanelVisible)}
                 .accessibilityIdentifier("noise.toggleLyricsSidebar")
-            IconButton(symbol:"list.bullet",label:"Cola",color:colors.muted,size:14){model.toggleQueue()}
+            IconButton(symbol:"list.bullet",label:model.queueSidebar ? "Ocultar cola":"Mostrar cola",color:model.queueSidebar ? colors.accent:colors.muted,size:14){model.toggleQueue()}
             ActivityCloudButton(model:model,color:colors.muted,anchorActive:!model.expandedPlayer)
             if let person=model.socialDirectory?.profile{
                 ProfileToolbarButton(model:model,activity:model.friendActivity,share:model.share,person:person)
@@ -209,7 +209,7 @@ private struct DesktopVolumeStrip:View{
     @State private var volume=0.9
     @State private var previousVolume=0.9
     var body:some View{
-        HStack(spacing:1){
+        HStack(spacing:4){
             Button{
                 if volume>0.001{previousVolume=volume;player.volume=0}
                 else{player.volume=max(0.05,previousVolume)}
@@ -218,7 +218,7 @@ private struct DesktopVolumeStrip:View{
                     .font(.system(size:13,weight:.medium)).frame(width:20,height:27)
             }.buttonStyle(.plain).help(volume<=0.001 ? "Activar sonido":"Silenciar").foregroundStyle(colors.muted)
             Slider(value:Binding(get:{volume},set:{value in volume=value;player.volume=value}),in:0...1)
-                .controlSize(.small).tint(colors.accent).frame(width:60).accessibilityLabel("Volumen")
+                .controlSize(.small).tint(colors.accent).frame(width:92).accessibilityLabel("Volumen")
         }.onReceive(player.$volume.removeDuplicates()){volume=$0}
     }
 }
@@ -228,16 +228,20 @@ struct QueueView: View {
     let model:AppModel
     let player:NativePlayer
     @State private var revision=0
+    @State private var autoplayOpen=false
     var body:some View{
         let _=revision
-        VStack(alignment:.leading,spacing:14){
+        VStack(alignment:.leading,spacing:10){
             HStack{
-                SectionTitle(title:player.flowMode ? "Nøise Flow":"Cola de reproducción")
+                Text(player.flowMode ? "Nøise Flow":"Cola").font(.headline)
                 Spacer()
+                if player.track != nil,!model.queueReadOnly{
+                    IconButton(symbol:"gearshape",label:"Configurar reproducción automática"){autoplayOpen.toggle()}
+                        .popover(isPresented:$autoplayOpen){AutoplaySettingsPanel(model:model).padding(16).frame(width:300)}
+                }
                 IconButton(symbol:"xmark",label:"Cerrar cola"){model.closeQueue()}
             }
             if player.track != nil,!model.queueReadOnly{
-                DisclosureGroup("Configurar reproducción automática"){AutoplaySettingsPanel(model:model).padding(.vertical,10)}
                 if model.recommendationWorking{ProgressView("Preparando canciones…").controlSize(.small)}
                 else if !model.recommendationStatus.isEmpty{Text(model.recommendationStatus).font(.caption).foregroundStyle(.secondary)}
             }
@@ -247,9 +251,11 @@ struct QueueView: View {
             }
             NativeQueueList(model:model).frame(maxWidth:.infinity,maxHeight:.infinity)
         }
-        .padding(.horizontal,30).padding(.top,25).padding(.bottom,15)
+        .padding(.horizontal,10).padding(.vertical,12)
         .onReceive(player.$track.map{$0?.id}.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
         .onReceive(player.$flowMode.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(player.$queue.map{$0.isEmpty}.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
+        .onReceive(model.$displayedRemoteQueue.map{$0 != nil}.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
         .onReceive(model.$recommendationWorking.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
         .onReceive(model.$recommendationStatus.removeDuplicates().receive(on:RunLoop.main)){_ in revision+=1}
         .onReceive(model.transportChanges){_ in revision+=1}

@@ -79,22 +79,53 @@ struct DesktopPillButtonStyle:ButtonStyle{
     }
 }
 
-/// The standard SwiftUI Slider is retained for accessibility and pointer
-/// interactions. The native Liquid Glass bezel is used only on supported
-/// SDK/OS pairs; older macOS versions retain a lightweight translucent track.
-struct DesktopSliderBezel:ViewModifier{
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    func body(content:Content)->some View{
-        #if compiler(>=6.2)
-        if #available(macOS 26.0,*),!reduceTransparency,!ProcessInfo.processInfo.isLowPowerModeEnabled{
-            content.padding(.horizontal,3).padding(.vertical,1)
-                .glassEffect(.regular,in:Capsule())
-        }else{
-            content.padding(.horizontal,3).padding(.vertical,1)
+/// A small white progress track without a glass bezel. Only the thumb
+/// and track are drawn; the larger hit target preserves precise scrubbing.
+struct DesktopScrubSlider:View{
+    @Binding var value:Double
+    let range:ClosedRange<Double>
+    let enabled:Bool
+    let onEditingChanged:(Bool)->Void
+    @State private var editing=false
+    var body:some View{
+        GeometryReader{geometry in
+            let usable=max(1,geometry.size.width-10)
+            let ratio=max(0,min(1,(value-range.lowerBound)/max(0.001,range.upperBound-range.lowerBound)))
+            ZStack(alignment:.leading){
+                Capsule().fill(Color.white.opacity(0.22)).frame(height:3).padding(.horizontal,5)
+                Capsule().fill(Color.white.opacity(0.8)).frame(width:usable*CGFloat(ratio),height:3).padding(.leading,5)
+                Circle().fill(.white).frame(width:10,height:10).offset(x:usable*CGFloat(ratio))
+            }
+            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance:0,coordinateSpace:.local)
+                .onChanged{drag in
+                    if !editing{editing=true;onEditingChanged(true)}
+                    value=position(drag.location.x,width:usable)
+                }.onEnded{drag in
+                    guard editing else{return}
+                    value=position(drag.location.x,width:usable)
+                    onEditingChanged(false);editing=false
+                })
         }
-        #else
-        content.padding(.horizontal,3).padding(.vertical,1)
-        #endif
+        .frame(height:18)
+        .opacity(enabled ? 1:0.45)
+        .allowsHitTesting(enabled)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("Posición de reproducción")
+        .accessibilityValue(durationLabel(value))
+        .accessibilityAdjustableAction{direction in
+            guard enabled else{return}
+            switch direction{
+            case .increment:value=min(range.upperBound,value+5)
+            case .decrement:value=max(range.lowerBound,value-5)
+            @unknown default:break
+            }
+        }
+    }
+    private func position(_ x:CGFloat,width:CGFloat)->Double{
+        let ratio=Double(max(0,min(1,(x-5)/width)))
+        return range.lowerBound+(range.upperBound-range.lowerBound)*ratio
     }
 }
 

@@ -107,9 +107,11 @@ final class NativeLyricsLifecycleTests:XCTestCase{
             for _ in 0..<20 where rail(in:host)==nil{try await settle()}
             XCTAssertNotNil(rail(in:host))
             model.toggleQueue();try await settle()
-            XCTAssertEqual(model.route,.queue);XCTAssertNotNil(rail(in:host))
+            XCTAssertEqual(model.route,.home);XCTAssertTrue(model.queueSidebar)
+            XCTAssertFalse(model.lyricsPanelVisible);XCTAssertNil(rail(in:host))
             model.closeQueue();try await settle()
-            XCTAssertEqual(model.route,.home);XCTAssertNotNil(rail(in:host))
+            XCTAssertEqual(model.route,.home);XCTAssertTrue(model.lyricsPanelVisible)
+            XCTAssertNotNil(rail(in:host))
             model.setLyricsSidebar(false);try await settle()
             XCTAssertFalse(rail(in:host)?.running ?? false)
             XCTAssertEqual(player.playbackSnapshot?.trackIDs,ids);XCTAssertEqual(player.position,17);XCTAssertFalse(model.expandedPlayer)

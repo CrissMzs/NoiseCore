@@ -16,16 +16,14 @@ struct PlayerAppearance:View {
     var section="Reproducción"
     @State private var expanded=false
     @AppStorage("noiseDisableMotion") private var disableMotion=false
-    @AppStorage("noiseDisableWaves") private var disableWaves=false
     var body:some View{
         VStack(alignment:.leading,spacing:14){
             if section=="Animaciones"{
                 Toggle("Reducir animaciones generales",isOn:$disableMotion)
-                Toggle("Desactivar ondas de audio",isOn:$disableWaves)
                 HStack{Text("Animación de portada");Spacer();Text("\(Int(duration)) ms").monospacedDigit()}
                 Slider(value:$duration,in:480...2000,step:20)
             }else{
-                Text("El diseño translúcido y la barra Liquid Glass se aplican automáticamente.").font(.caption).foregroundStyle(.secondary)
+                Text("El diseño translúcido y la barra de progreso fina se aplican automáticamente.").font(.caption).foregroundStyle(.secondary)
                 /*
                 Toggle("Color del reproductor según la portada",isOn:$dynamic)
                 // Toggle("Reloj de 24 horas en modo carro",isOn:$clock24)
@@ -45,45 +43,6 @@ struct PlayerAppearance:View {
                 */
             }
         }
-    }
-}
-
-struct PlayerGlass:ViewModifier {
-    let moments:Bool
-    @AppStorage("useLiquidGlass") private var enabled=false
-    @AppStorage("liquidGlass") private var level=0.0
-    @AppStorage("liquidGlassBlur") private var blur=30.0
-    @Environment(\.accessibilityReduceTransparency) private var reduce
-    func body(content:Content)->some View {
-        let glass=enabled && level>0
-        let shape=RoundedRectangle(cornerRadius:22,style:.continuous)
-        content.padding(14)
-            .background{
-                if reduce {shape.fill(.black.opacity(0.94))}
-                else if glass || moments {
-                    if glass {
-                        #if compiler(>=6.2)
-                        if #available(macOS 26.0, *) {
-                            Color.clear.glassEffect(.regular,in:shape).opacity(blur/100)
-                        } else {
-                            shape.fill(.ultraThinMaterial).opacity(blur/100)
-                        }
-                        #else
-                        shape.fill(.ultraThinMaterial).opacity(blur/100)
-                        #endif
-                        shape.fill(.white.opacity(level/950))
-                        shape.strokeBorder(LinearGradient(colors:[.white.opacity(level/180),.white.opacity(0.03),.white.opacity(level/300)],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:1)
-                    }else{
-                        shape.fill(.ultraThinMaterial)
-                        shape.fill(.black.opacity(0.18))
-                        shape.strokeBorder(.white.opacity(0.16),lineWidth:1)
-                    }
-                }else{
-                    shape.fill(.ultraThinMaterial).opacity(0.48)
-                    shape.fill(.black.opacity(0.16))
-                    shape.strokeBorder(.white.opacity(0.10),lineWidth:1)
-                }
-            }
     }
 }
 

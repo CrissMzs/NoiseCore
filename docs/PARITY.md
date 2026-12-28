@@ -311,3 +311,9 @@ Documento del NSTableView dimensionado explícitamente al área disponible y al 
 - AirPlay se activa explícitamente y usa AVRoutePickerView vinculado al AVPlayer real. El usuario puede volver al motor PCM local; la cola, posición y entrada de escucha se conservan. Durante el modo AirPlay no se ejecutan mezclas PCM ni procesamiento vocal; para conservar el motor PCM se puede seleccionar la salida de sonido del sistema. No se promete compatibilidad sin prueba de receptor físico.
 - La superficie completa de hover en TrackRow es un botón detrás de los controles propios; los botones de artista, álbum, favorito, descarga, créditos y menú no se convierten en acciones de reproducción. Se mantienen los accesos a estadísticas y servicios.
 - Reducción de trabajo: observación acotada de la barra a 4 Hz y cambios de contadores del toolbar, giro de portada a 30 Hz, interpolación publicada de la transición coalescida mientras está oculta, temporizadores de sincronización más espaciados en reposo y liberación temprana de recursos inactivos. El reloj de render de PCM y sus transiciones/precarga se conservan. No se midió energía en hardware real.
+
+## 0.83.10 · Barra superior y sidecar compartido (macOS)
+- Título nativo y controles separados. Barra de progreso blanca de 3 puntos, indicador de 10 puntos, arrastre con previsualización de letra y acceso por teclado de accesibilidad.
+- Ancho compartido de cola/letras guardado localmente mediante UserDefaults; límites adaptados a la ventana y arrastre sin animación del árbol de navegación. Se mantiene la ruta y la cola nativa virtualizada.
+- Moments/DJ y ondas del título del reproductor expandido retirados de Mac, incluida la sincronización de Moments; no se borran sus datos históricos y se mantienen Flow, IA para Nøise Data y otros clientes.
+- Validación: comprobación estática local; pruebas de interacción y compilación de macOS pendientes en Xcode.

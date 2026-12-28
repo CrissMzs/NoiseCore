@@ -30,7 +30,7 @@ canvas=(sources/'ExpandedLyricCanvas.swift').read_text()
 presentation=(sources/'ExpandedPresentation.swift').read_text()
 assert 'struct FullPlayer:NSViewRepresentable' in full and 'final class ExpandedNativePlayerView:NSView' in full
 assert all(name not in full for name in ['NoiseDataPanel','ActivityCloudButton','LyricRibbons','MomentBackdrop','.blur(','useVisualMeter','MotionCover','@ObservedObject','ProgressView(','TimelineView(','ScrollViewReader(','GeometryReader('])
-assert 'ExpandedTitleWaveView' in full and '1.0/12' in full and '1.0/30' in full
+assert 'ExpandedTitleWaveView' not in full and 'lastWaveClock' not in full and '1.0/30' in full
 assert 'ExpandedPlayerLayout(size:bounds.size)' in full and 'side+(leftWidth-art)/2' in presentation
 assert 'CoverFlipFrame.sample' in presentation and 'ExpandedCoverAtmosphere.texture' in full
 assert 'width=112,height=76' in presentation and 'Task.detached(priority:.utility)' in full
@@ -39,7 +39,7 @@ assert 'shade.backgroundColor=NSColor.black' in presentation and 'removeAnimatio
 assert 'atmosphere.setMotionEnabled(false)' in full and 'atmosphere.setMotionEnabled(motionAllowed)' in full
 assert 'configure(closeButton,"xmark"' in full and 'slider.cell=ExpandedWhiteSliderCell()' in full
 assert 'drawBar(inside rect:NSRect,flipped:Bool)' in full and 'drawKnob(_ knobRect:NSRect)' in full
-assert 'player.playing && wavesAllowed' in full and 'player.playing && lyricPane.hasPage' not in full
+assert 'wavesAllowed' not in full and 'player.playing && lyricPane.hasPage' not in full
 assert 'Task.detached(priority:.utility)' in full and 'request.run' in full
 assert 'systemUptime+12' in full and 'now>=deadline' in full and 'cancelLyrics()' in full
 assert 'lyricToken==token' in full and 'dismantleNSView' in full and 'timer?.invalidate()' in full
@@ -66,7 +66,10 @@ rail=(sources/'NativeLyricsSidebar.swift').read_text()
 assert 'NativeLyricsSidebarView:NSView' in rail and 'ExpandedNativeLyricView()' in rail
 assert '@ObservedObject' not in rail and 'ScrollViewReader' not in rail and 'TimelineView' not in rail
 assert 'timer?.invalidate()' in rail and 'request.run' in rail and 'dismantleNSView' in rail
-assert '.animation(nil,value:showingLyrics)' in main and 'if showingLyrics{' in main
+sidecar=(sources/'DesktopSidecar.swift').read_text()
+assert 'DesktopSidecarSplit(panelVisible:rightPanel != nil)' in main and '.animation(nil,value:panelVisible)' in sidecar
+assert '@AppStorage("noise.desktopSidecarWidth")' in sidecar and 'DragGesture' in sidecar
+assert 'lyricsPanelVisible' in rail and 'case .queue' not in main and 'model.$queueSidebar.combineLatest(model.$lyricsSidebar)' in main
 assert '$lyricsSidebar.removeDuplicates()' not in model.split('lazy var layoutChanges:')[1].split('lazy var navigationChanges:')[0]
 assert 'nav(.dj' not in main and 'nav(.store' not in main and 'nav(.imports' not in main
 assert 'compactCollectionHeader' in main and 'artistName == nil ? 128:164' in main
@@ -75,10 +78,11 @@ print('Right lyrics rail: native canvas, explicit lifecycle, independent lookup,
 glass=(sources/'DesktopGlass.swift').read_text()
 assert 'view.blendingMode = .behindWindow' in glass and 'NSVisualEffectView' in glass
 assert 'AVRoutePickerView' in glass and 'view.player=player' in glass
-assert 'glassEffect(.regular,in:Capsule())' in glass
+assert 'glassEffect' not in glass and 'DesktopScrubSlider' in glass and 'DesktopScrubSlider' in player
 assert 'TransportLoadingRing(stroke:onAccent' in player
 assert 'DesktopGlassBackdrop()' in main and 'DesktopVolumeStrip' in player
-assert '.windowStyle(.hiddenTitleBar)' in (sources/'NoiseMacApp.swift').read_text()
+assert '.windowStyle(.hiddenTitleBar)' not in (sources/'NoiseMacApp.swift').read_text()
+assert 'window.titleVisibility = .visible' in (sources/'MenuBarLifecycle.swift').read_text()
 components=(sources/'Components.swift').read_text()
 row=components.split('struct TrackRow: View')[1].split('struct TrackList: View')[0]
 assert 'Button{model.play(song,in:context,playlistID:removableFrom)}label:{' in row
@@ -109,10 +113,9 @@ assert '@ObservedObject var player' not in audio
 assert 'player.$audioPreferences.removeDuplicates()' in audio
 assert 'AudioCommitSlider' in audio and 'onEditingChanged' in audio
 assert 'if tab=="Audio"' in settings and 'LazyVStack' in settings
-moments=(sources/'MomentsViews.swift').read_text().split('private extension Color')[0]
-assert 'model.momentPreview(' in moments and 'model.currentMoment(' not in moments
-assert '@ObservedObject var player' not in moments
-assert 'Task.detached(priority:.utility)' in model.split('func momentPreview(')[1].split('func startMoment')[0]
+assert not (sources/'MomentsViews.swift').exists() and not (sources/'DJViews.swift').exists()
+assert 'func syncMoments()' not in model and 'func submitDJ(' not in model
+assert 'AIServiceSettings' in settings and 'model.homeLayout.macVisible' in main
 assert 'stateWriteQueue.enqueue(key:' in model and 'finishPendingStateWrites()' in model
 mix=(sources/'MixEditorView.swift').read_text()
 native=(sources/'NativePlayer.swift').read_text()
@@ -133,7 +136,7 @@ assert 'libraryWriteQueue.async' in model and 'persistLibrary(updated,completion
 assert 'Task.detached(priority:.utility)' in settings
 assert 'model.cloudChanges' in activity
 print('Mixes: shared visual timeline, boundary seek, two-lane editor and isolated settings.')
-print('Performance: targeted player subscriptions, lazy audio settings, asynchronous Moments and state writes.')
+print('Performance: targeted player subscriptions, lazy audio settings, retired Mac Moments/DJ and asynchronous state writes.')
 cache=(Path('Sources/NoiseCore')/'OfflineStore.swift').read_text()
 assert 'PlaybackCacheWindow(count:queue.count,index:index' in native
 assert 'stageWindowKey' in model and 'cache.retainPlaybackAudio' in model
@@ -160,7 +163,7 @@ assert 'NativeQueueList(model:model)' in player and 'rows=model.visibleQueue()' 
 assert 'NSTableViewDataSource,NSTableViewDelegate' in queue and 'tableView.makeView(withIdentifier:cellID' in queue
 assert '.throttle(for:.milliseconds(100)' in queue and 'changes?.cancel()' in queue
 assert 'model.closeQueue()' in player and 'model.toggleQueue()' in player and 'func closeQueue()' in model
-assert 'if model.route == .queue{' in main and '.animation(reduceMotion ? nil:.easeOut(duration:0.16),value:model.route)' not in main
+assert 'if rightPanel == .queue{' in main and '.animation(reduceMotion ? nil:.easeOut(duration:0.16),value:model.route)' not in main
 assert 'case .home,.search,.songs,.recent,.library:individual=true' in model and 'AutoplayQueuePolicy.needed' in model
 assert 'playableUpcomingCount(upTo limit:' in native and 'guard playbackSessionID==session,repeatMode == .off,track != nil' in native
 assert 'let local=await Task.detached(priority:.utility){snapshot.flatMap(QueueState.init)}.value' in model

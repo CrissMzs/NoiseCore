@@ -172,7 +172,7 @@ final class NativeLyricsSidebarView:NSView{
         guard !stopped else{return};stopped=true;pause();canvas.seek=nil;onShare=nil
     }
     private func tick(){
-        guard visible,!stopped,window != nil,let model,model.lyricsSidebar,!model.expandedPlayer else{return}
+        guard visible,!stopped,window != nil,let model,model.lyricsPanelVisible,!model.expandedPlayer else{return}
         let now=ProcessInfo.processInfo.systemUptime
         if now-lastControlClock>=0.15{
             lastControlClock=now
@@ -197,7 +197,7 @@ final class NativeLyricsSidebarView:NSView{
         canvas.advance(to:position+estimate,clock:now)
     }
     private func accepts(_ request:ExpandedLyricsRequest,token:UUID)->Bool{
-        !stopped && visible && window != nil && self.token==token && model?.lyricsSidebar==true && model?.expandedPlayer==false && model?.account?.id==request.accountID && player.track?.id==request.track.id
+        !stopped && visible && window != nil && self.token==token && model?.lyricsPanelVisible==true && model?.expandedPlayer==false && model?.account?.id==request.accountID && player.track?.id==request.track.id
     }
     private func begin(_ request:ExpandedLyricsRequest){
         self.request=request

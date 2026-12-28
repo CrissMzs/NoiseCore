@@ -70,7 +70,7 @@ struct AdminDNAView: View {
             VStack(alignment:.leading,spacing:6) {
                 Text(signals.joined(separator:" · "))
                 Text("Evidencia \(format(row.evidence)) · Canción \(format(score.song)) · Artistas \(format(score.artist)) · Géneros \(format(score.genre))")
-                Text("Flow \(format(score.total*1.4)) · DJ \(format(score.total*0.85)) · A continuación \(format(score.total*0.18))")
+                Text("Flow \(format(score.total*1.4)) · A continuación \(format(score.total*0.18))")
                 Text(score.total < 0 ? "Reduce la prioridad sin excluir la canción." : score.total > 0 ? "Favorece canciones compatibles." : "Sin efecto neto.")
             }.font(.callout).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
         } label: {

@@ -59,7 +59,7 @@ struct SettingsView: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(tab==entry.0 ? .isSelected:[])
                 }
                 Spacer()
-                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.83.9")).font(.caption).foregroundStyle(colors.muted).padding(10)
+                Text("NøiseCore · "+(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.83.10")).font(.caption).foregroundStyle(colors.muted).padding(10)
             }.padding(14).frame(width:200).background(colors.panel).animation(motion,value:tab)
             Rectangle().fill(colors.line).frame(width:1)
             VStack(alignment:.leading,spacing:0){
@@ -87,7 +87,7 @@ struct SettingsView: View {
                             settingsCard{Text("Nøise").font(.headline);TextField("URL pública de Nøise",text:$referenceBase).textFieldStyle(.roundedBorder);MacAlertsView(inbox:model.inbox,owner:model.approvals?.admin==true)}
                             settingsCard{SpotifySettings(model:model)}
                             if model.telegram.owner{settingsCard{Button{model.navigate(.telegram);dismiss()}label:{Label("Vincular Telegram",systemImage:"paperplane")}}}
-                            settingsCard{DJServiceSettings(model:model)}
+                            settingsCard{AIServiceSettings(model:model)}
                             settingsCard{Toggle("Tienda integrada",isOn:Binding(get:{model.storeEnabled},set:{model.setStoreEnabled($0)}))}
                         }else{settingsCard{aboutTab}}
                     }.frame(maxWidth:.infinity,alignment:.leading).padding(20)
@@ -289,7 +289,6 @@ struct SettingsView: View {
                 PlayerAppearance(section:"Animaciones")
             }else{
                 PlayerAppearance(section:"Reproducción")
-                MomentPreviewSettings()
             }
         }.animation(motion,value:appearanceSection)
     }
@@ -297,7 +296,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 NoiseMark().frame(width: 55, height: 55).foregroundStyle(model.color)
-                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.83.9 · Cliente nativo de macOS").foregroundStyle(.secondary) }
+                VStack(alignment: .leading) { Text("NøiseCore").font(.title.bold()); Text("0.83.10 · Cliente nativo de macOS").foregroundStyle(.secondary) }
             }
             ReleaseStrip(permanent:true)
             Text("Compilación de desarrollo; la paridad completa, el motor de mezclas, los servicios sociales y las demás experiencias están pendientes de validación.").font(.callout).foregroundStyle(.secondary)

@@ -41,8 +41,8 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
         // transparent native window. Keep AppKit traffic lights and resizing.
         window.isOpaque=false
         window.backgroundColor = .clear
-        window.titlebarAppearsTransparent=true
-        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent=false
+        window.titleVisibility = .visible
         NSApp.setActivationPolicy(.regular)
         NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
                                                name: NSWindow.willCloseNotification, object: window)

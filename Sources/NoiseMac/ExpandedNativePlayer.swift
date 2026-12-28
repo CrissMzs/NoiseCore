@@ -30,7 +30,6 @@ final class ExpandedNativePlayerView:NSView {
     private let previous=NSButton(),playPause=NSButton(),next=NSButton()
     private let elapsed=NSTextField(labelWithString:"0:00"),remaining=NSTextField(labelWithString:"0:00")
     private let slider=NSSlider(value:0,minValue:0,maxValue:1,target:nil,action:nil)
-    private let waves=ExpandedTitleWaveView()
     private let lyricPane=ExpandedNativeLyricView()
     private let retry=NSButton(title:"Reintentar",target:nil,action:nil)
     private var timer:Timer?
@@ -50,9 +49,7 @@ final class ExpandedNativePlayerView:NSView {
     private var lastLyricPosition:Double = -1
     private var lastLyricClock:TimeInterval=0
     private var motionAllowed=false
-    private var wavesAllowed=false
     private var lastControlClock:TimeInterval=0
-    private var lastWaveClock:TimeInterval=0
     private var previousIndex=0
     private var artAccount:String?
     private var themeKey:String?
@@ -86,7 +83,7 @@ final class ExpandedNativePlayerView:NSView {
         retry.target=self;retry.action=#selector(retryLyrics);retry.isHidden=true
         lyricPane.seek={[weak self] time in self?.player.seek(time)}
         // No auxiliary layers cover the exit button.
-        let views:[NSView]=[atmosphere,cover,waves,title,artist,favorite,elapsed,slider,remaining,previous,playPause,next,lyricPane,retry,closeButton]
+        let views:[NSView]=[atmosphere,cover,title,artist,favorite,elapsed,slider,remaining,previous,playPause,next,lyricPane,retry,closeButton]
         for view in views{addSubview(view)}
         log.debug("mounted expanded player")
     }
@@ -110,7 +107,7 @@ final class ExpandedNativePlayerView:NSView {
         let layout=ExpandedPlayerLayout(size:bounds.size)
         atmosphere.frame=bounds
         closeButton.frame=layout.close;cover.frame=layout.cover
-        waves.frame=layout.title;title.frame=layout.title
+        title.frame=layout.title
         artist.frame=layout.artist;favorite.frame=layout.favorite
         title.font=NSFont.systemFont(ofSize:layout.titleSize,weight:.bold)
         artist.font=NSFont.systemFont(ofSize:layout.artistSize,weight:.medium)
@@ -134,7 +131,6 @@ final class ExpandedNativePlayerView:NSView {
         // The first native layout is allowed to finish before touching playback
         // or requesting artwork/lyrics. Timer callbacks never enter SwiftUI.
         motionAllowed = !UserDefaults.standard.bool(forKey:"noiseDisableMotion") && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        wavesAllowed=motionAllowed && !UserDefaults.standard.bool(forKey:"noiseDisableWaves")
         lyricPane.reduceMotion = !motionAllowed
         atmosphere.setMotionEnabled(motionAllowed)
         let clock=Timer(timeInterval:1.0/30,repeats:true){[weak self] _ in
@@ -144,10 +140,10 @@ final class ExpandedNativePlayerView:NSView {
     }
     private func pauseUpdates(clear:Bool){
         timer?.invalidate();timer=nil
-        atmosphere.setMotionEnabled(false);waves.setPhase(nil)
+        atmosphere.setMotionEnabled(false)
         artworkTask?.cancel();artworkTask=nil
         cancelLyrics()
-        if clear{artKey=nil;lyricKey=nil;didRenderInitialFrame=false;lastControlClock=0;lastWaveClock=0}
+        if clear{artKey=nil;lyricKey=nil;didRenderInitialFrame=false;lastControlClock=0}
     }
     func stop(){
         stopped=true;pauseUpdates(clear:true)
@@ -240,11 +236,7 @@ final class ExpandedNativePlayerView:NSView {
         }
         let interpolation=player.playing && !player.loading ? min(0.25,max(0,now-lastLyricClock)):0
         lyricPane.advance(to:sample+interpolation,clock:now)
-        if now-lastWaveClock>=1.0/12{
-            lastWaveClock=now
-            let animate=player.playing && wavesAllowed
-            waves.setPhase(animate ? now.truncatingRemainder(dividingBy:120)*2:nil)
-        }
+
     }
     private func setAtmosphere(_ image:CGImage?,animated:Bool){
         atmosphere.setImage(image,animated:animated)
@@ -306,29 +298,6 @@ final class ExpandedNativePlayerView:NSView {
 
 /// Pure native drawing; no audio tap, no audio-thread lock and no SwiftUI
 /// TimelineView. Only the tiny title rectangle is invalidated.
-@MainActor
-private final class ExpandedTitleWaveView:NSView{
-    private var phase:Double?
-    func setPhase(_ value:Double?){if phase != value{phase=value;needsDisplay=true}}
-    override func hitTest(_ point:NSPoint)->NSView?{nil}
-    override func draw(_ dirtyRect:NSRect){
-        guard let phase else{return}
-        for layer in 0..<3{
-            let path=NSBezierPath()
-            for step in 0...48{
-                let t=Double(step)/48
-                let p=NSPoint(x:bounds.width*CGFloat(t),y:bounds.height*CGFloat(0.5+sin(t*Double.pi*3+phase+Double(layer)*1.15)*(0.34-Double(layer)*0.045)))
-                if step==0{path.move(to:p)}else{path.line(to:p)}
-            }
-            NSColor.white.withAlphaComponent(layer==0 ? 0.48 : layer==1 ? 0.25:0.14).setStroke()
-            path.lineWidth=layer==0 ? 1.8:2.7;path.lineCapStyle = .round;path.stroke()
-        }
-    }
-}
-
-
-// Keep AppKit's native mouse/keyboard/accessibility tracking but draw a
-// neutral transport. The system/theme accent must never tint this slider.
 @MainActor
 private final class ExpandedWhiteSliderCell:NSSliderCell{
     override func drawBar(inside rect:NSRect,flipped:Bool){
