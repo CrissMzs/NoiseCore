@@ -68,6 +68,8 @@ final class LocalPCMTransport {
     var active:Bool{source != nil || engine != nil}
     var isPrepared:Bool{ready && active && !failed}
     var playing:Bool{wantsPlay && ready && node?.isPlaying==true}
+    // Local files already held or being opened by the transport must not be evicted.
+    var cacheProtectedURLs:Set<URL>{Set([source?.url,candidate?.source.url,nextRequest?.url].compactMap{$0})}
     var hasCommittedNext:Bool {
         guard let source,let audibleSegment else{return false}
         return source.segment != audibleSegment

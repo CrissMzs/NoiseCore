@@ -39,10 +39,10 @@ final class NativePlayer: ObservableObject {
         return buffered>=min(2,max(0.15,duration-position))
     }
     func configureShare(active:Bool,both:Bool,guest:Bool){
-        let changed=shareSession != active || shareBarrier != both
+        let changed=shareSession != active || shareBarrier != both || shareGuest != guest
         shareSession=active;shareBarrier=both;shareGuest=guest
         if !active{partyNext=nil}
-        if changed{updateLookahead(resetCommitted:true)}
+        if changed{updateLookahead(resetCommitted:true);checkPlaybackCache(force:true)}
     }
     func leaveSpecialModesForShare(){
         let special=flowMode || djMode || momentsMode
@@ -86,6 +86,7 @@ final class NativePlayer: ObservableObject {
             flowMode=false;djMode=false;momentsMode=false;automaticIDs=[];originPlaylist=nil;originAlbum=nil
         }
         if entering || track?.id != song?.id{track=song;queue=song.map{[$0]} ?? [];index=0}
+        if entering{checkPlaybackCache(force:true)}
         let jumped=abs(self.position-position)>1
         if abs(self.position-position)>0.05 || entering{self.position=position}
         if duration != state.duration{duration=state.duration}
@@ -237,9 +238,13 @@ final class NativePlayer: ObservableObject {
                     if self.loading != loading{self.loading=loading}
                 }
                 if self.playing, !self.started, let track = self.track {
+                    // Request a useful forward buffer only after playback starts;
+                    // the first audible frame must never wait for preloading.
+                    if !self.currentLocal{self.player.currentItem?.preferredForwardBufferDuration=20}
                     self.started = true; self.onStarted?(track)
                 }
                 self.publishNowPlaying()
+                if wasPlaying != self.playing{self.checkPlaybackCache(force:true)}
             }
         }
         pcm.setVolume(volume)
@@ -267,12 +272,14 @@ final class NativePlayer: ObservableObject {
         loading = false; wantsPlay = false; started = false; error = nil
         updateLookahead(resetCommitted:false)
         publishNowPlaying()
+        checkPlaybackCache(force:true)
     }
     var playbackSnapshot:PlaybackSnapshot?{
         guard track != nil,queue.indices.contains(index),position.isFinite else{return nil}
         return PlaybackSnapshot(trackIDs:queue.map(\.id),index:index,position:position,shuffle:shuffle,repeatMode:repeatMode.rawValue,volume:volume,originPlaylist:originPlaylist,automaticIDs:automaticIDs,autoplayAnchorID:autoplayAnchorID,flowMode:flowMode,djMode:djMode,momentsMode:momentsMode,originAlbum:originAlbum,queueUpdatedMS:queueUpdatedMS)
     }
     func saveSnapshot(force: Bool = false) {
+        checkPlaybackCache(force:force)
         guard !remoteDisplay,!shareGuest,var snapshot=playbackSnapshot, force || Date().timeIntervalSince(lastSnapshot) >= 10 else { return }
         if let state=QueueState(snapshot){
             if !state.sameOrder(savedQueueState){queueUpdatedMS=Date().timeIntervalSince1970*1000}
@@ -591,28 +598,38 @@ final class NativePlayer: ObservableObject {
             }catch{}
         }
     }
-    var mixPreparationTracks:[Track] {
-        guard let mix=activeMix,queue.indices.contains(mix.next),let track,
-              wantsLocalPlayback,playing,!loading,let w=mixPlaybackWindow,w.outStart-position>3 else{return []}
-        // The ordinary stream buffer check is shared with speculativeNext.
-        guard usingPCM || speculativeNext != nil else{return []}
-        return usingPCM ? [queue[mix.next]] : [track,queue[mix.next]]
+    /// Do not compete with a seek, a stalled stream or a synchronized start.
+    /// After the current file is local, no network buffer is necessary.
+    var canPrefetchAudio:Bool{
+        guard !shareGuest,wantsLocalPlayback,playing,!loading,!seeking,queue.indices.contains(index) else{return false}
+        if usingPCM || currentLocal{return true}
+        guard let item=player.currentItem,item.status == .readyToPlay,item.isPlaybackLikelyToKeepUp else{return false}
+        let ahead=item.loadedTimeRanges.map{$0.timeRangeValue}.filter{$0.start.seconds<=position+0.1 && CMTimeRangeGetEnd($0).seconds>=position}.map{CMTimeRangeGetEnd($0).seconds-position}.max() ?? 0
+        // AVPlayer may not maintain 30 seconds of forward buffer on shorter
+        // tracks. Allow a healthy 12-second buffer or the entire remaining song.
+        return ahead>=12 || (duration>0 && ahead>=max(0,duration-position-0.5))
     }
-    var speculativeNext:Track?{
-        guard !shareBarrier,wantsLocalPlayback,playing,!loading,!shuffle,repeatMode != .one,queue.indices.contains(index) else{return nil}
-        // A remote item must have a substantial buffer before competing for bandwidth.
-        if !usingPCM{
-            guard let item=player.currentItem,item.isPlaybackLikelyToKeepUp else{return nil}
-            let buffered=item.loadedTimeRanges.map{$0.timeRangeValue}.filter{$0.start.seconds<=position && CMTimeRangeGetEnd($0).seconds>=position}.map{CMTimeRangeGetEnd($0).seconds-position}.max() ?? 0
-            guard buffered >= 30 || (duration>0 && buffered>=max(0,duration-position-0.5)) else{return nil}
-        }
-        if duration>0,duration-position<8{return nil}
-        let next=index+1<queue.count ? index+1 : (repeatMode == .all ? 0 : -1)
-        return queue.indices.contains(next) && next != index ? queue[next]:nil
+    var playbackCacheTracks:[Track]{
+        guard !remoteDisplay,!shareGuest,track != nil,queue.indices.contains(index) else{return []}
+        let window=PlaybackCacheWindow(count:queue.count,index:index,repeatAll:repeatMode == .all)
+        // Mix Mode requires the currently streaming source and the incoming
+        // file; preserve that preparation before the ordinary lookahead.
+        let first=activeMix != nil && !usingPCM || repeatMode == .one
+        var seen=Set<String>()
+        return window.priority(currentFirst:first).map{queue[$0]}.filter{seen.insert($0.id).inserted}
     }
-    var protectedTracks:[Track]{
-        guard queue.indices.contains(index) else{return []}
-        return [index-1,index,index+1,repeatMode == .all ? 0:-1].filter{queue.indices.contains($0)}.map{queue[$0]}
+    var playbackCacheProtectedURLs:Set<URL>{
+        var result=pcm.cacheProtectedURLs
+        if let resolvedLocal{result.insert(resolvedLocal)}
+        if let url=(player.currentItem?.asset as? AVURLAsset)?.url,url.isFileURL{result.insert(url)}
+        return result
+    }
+    var onPlaybackCacheCheck:(()->Void)?
+    private var lastPlaybackCacheCheck=Date.distantPast
+    private func checkPlaybackCache(force:Bool=false){
+        guard force || Date().timeIntervalSince(lastPlaybackCacheCheck)>=2 else{return}
+        lastPlaybackCacheCheck=Date()
+        onPlaybackCacheCheck?()
     }
     func updateCatalogMetadata(_ updates:[String:Track]){
         queue=queue.map{updates[$0.id] ?? $0}
@@ -704,6 +721,7 @@ final class NativePlayer: ObservableObject {
         activeMix=nil;remoteDisplay=false;partyNext=nil;track = nil; queue = []; originPlaylist=nil;originAlbum=nil;automaticIDs=[];flowMode=false;djMode=false;momentsMode=false;autoplayAnchorID=nil;playbackSessionID=UUID();blockedAutomaticIDs=[];waitingContinuation=false;index = 0; duration = 0; position = 0; loading = false; error = nil
         lastNowPlaying=nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        checkPlaybackCache(force:true)
     }
     private func setupRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()

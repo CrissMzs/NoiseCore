@@ -73,5 +73,12 @@ assert 'Task.detached(priority:.utility)' in settings
 assert 'model.cloudChanges' in activity
 print('Mixes: shared visual timeline, boundary seek, two-lane editor and isolated settings.')
 print('Performance: targeted player subscriptions, lazy audio settings, asynchronous Moments and state writes.')
+cache=(Path('Sources/NoiseCore')/'OfflineStore.swift').read_text()
+assert 'PlaybackCacheWindow(count:queue.count,index:index' in native
+assert 'stageWindowKey' in model and 'cache.retainPlaybackAudio' in model
+assert 'stageTask=Task(priority:.background)' in model
+assert 'root.lastPathComponent=="playback-cache"' in cache
+assert 'cacheProtectedURLs' in pcm and 'player.playbackCacheProtectedURLs' in model
+print('Playback cache: queue-aware rolling window, background staging and isolated eviction.')
 print('Desktop player: explicit-only expansion, fixed top transport and in-window immersive view.')
 PY

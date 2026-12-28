@@ -539,6 +539,9 @@ final class AppModel: ObservableObject {
     private var stageKey:String?
     private var stageEpoch=UUID()
     private var stageRetry:[String:Date]=[:]
+    private var stageWindowKey:[String]?
+    private var stagePruneKey:[String]?
+    private var stagePruneRetry=Date.distantPast
     private var stageStore:OfflineStore{OfflineStore(root:store.root.appendingPathComponent("playback-cache"))}
     private var karaokeSourceStore:OfflineStore{OfflineStore(root:store.root.appendingPathComponent("karaoke-source"))}
     @Published private(set) var karaokeSourceRevision=UUID()
@@ -612,6 +615,7 @@ final class AppModel: ObservableObject {
             let deltas=self.listenTracker.boundary(reason);self.recordListening(deltas)
         }
         player.onMixPreparationRequested={[weak self] in self?.prepareNextAudio()}
+        player.onPlaybackCacheCheck={[weak self] in self?.prepareNextAudio()}
         player.onStarted = { [weak self] song in self?.recordRecent(song);self?.refillRecommendations();self?.prepareNextAudio() }
         player.onNeedRecommendations={[weak self] in self?.refillRecommendations()}
         player.onPlaybackIntent={[weak self] in self?.preview.stop(resume:false)}
@@ -626,7 +630,6 @@ final class AppModel: ObservableObject {
         player.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
             self.enqueueState(snapshot,name:"playback")
-            self.prepareNextAudio()
         }
     }
     @Published private(set) var socialDirectory:SocialDirectory?
@@ -740,8 +743,12 @@ final class AppModel: ObservableObject {
     private func updateStagedIDs(_ ids:Set<String>) {
         guard ids != stagedIDs else { return }
         stagedIDs = ids
-        rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
-        graphCacheOffline=nil;discoveryRevision=UUID()
+        // Online search/discovery is independent of which tracks have been
+        // speculatively cached. Do not rebuild its indexes on each preload.
+        if isOffline{
+            rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
+            graphCacheOffline=nil;discoveryRevision=UUID()
+        }
     }
     var favorites: [Track] { library.favorites.compactMap { byID[$0] } }
     var playlists: [Playlist] { orderedPlaylists }
@@ -922,7 +929,7 @@ final class AppModel: ObservableObject {
         deltaTask?.cancel();deltaTask=nil;approvedIDs=[];catalogNeedsFullRefresh=false;catalogMutation=false
         selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[];searchIndex=MusicSearchIndex([]);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
         homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
-        cancelStage();cancelKaraokeSource();karaokeSourceIDs=[];stageTask=nil;stageEpoch=UUID();stageRetry=[:]
+        cancelStage();cancelKaraokeSource();karaokeSourceIDs=[];stageTask=nil;stageKey=nil;stageEpoch=UUID();stageRetry=[:];stageWindowKey=nil;stagePruneKey=nil;stagePruneRetry = .distantPast
         approvalTask?.cancel();approvalTask=nil;approvalBusy=false;approvalStatus="";approvals=nil;shareTarget=nil;bookmarkTrack=nil;linked=[];linkedBusy=false;linkedAt = .distantPast
         stopDeviceLoop();preview.stop(resume:false);storeEnabled=false;spotify=nil;spotifyID="";provider = .automatic
         cancelRecommendations();cancelDJWork();dj=DJSession();djPreferences=DJPreferences();djCredentialReady=false;graphCache=nil;graphCacheOffline=nil;discoveryRevision=UUID();autoplayTuning=AutoplayTuning();capsule=nil
@@ -2226,45 +2233,96 @@ final class AppModel: ObservableObject {
         guard let source=offlinePrefs.streamQuality.source(for:track) else{return nil}
         return stageStore.audio(track,source:source) ?? stageStore.audio(track)
     }
-    private func cancelStage(){
-        stageTask?.cancel();stageKey=nil
-    }
+    // There is at most one cache operation in flight. Its defer owns the
+    // slot, even when cancelled; never overlap deletion and file publication.
+    private func cancelStage(){stageTask?.cancel()}
+
     private func prepareNextAudio(){
-        guard account != nil,!isOffline,!catalogMutation,!constrainedMemory,preview.item==nil,downloadTasks.isEmpty,let client else{if stageTask != nil{cancelStage()};return}
-        let targets=player.mixPreparationTracks + [player.speculativeNext].compactMap{$0}
-        guard let track=targets.first(where:{row in
-            guard row.localPath==nil,let source=offlinePrefs.streamQuality.source(for:row),localAudio(row)==nil else{return false}
-            return (stageRetry[row.id+"|"+source] ?? .distantPast)<=Date()
-        }),let source=offlinePrefs.streamQuality.source(for:track) else{
-            if stageTask != nil{cancelStage()}
-            if !targets.isEmpty{player.refreshPreparedAudio()}
+        guard account != nil,!catalogMutation,!player.remoteDisplay,!player.shareGuest,let client else{
+            if stageTask != nil{cancelStage()};return
+        }
+        let targets=player.playbackCacheTracks
+        guard !targets.isEmpty else{
+            if stageTask != nil{cancelStage()};return
+        }
+        let quality=offlinePrefs.streamQuality,cache=stageStore,epoch=generation
+        let window=targets.map{row in
+            ([row.id,quality.source(for:row) ?? ""]+Set(row.sources.values).sorted()).joined(separator:"|")
+        }.sorted()
+        if stageWindowKey != window{
+            stageWindowKey=window;stagePruneKey=nil;stagePruneRetry = .distantPast
+            // A rapid skip, shuffle or queue edit supersedes the old plan.
+            // The worker will finish cancellation before reconciling the new one.
+            if stageTask != nil{cancelStage();return}
+        }
+        // If the network disappears, existing staged audio is our offline
+        // safety net. Defer eviction until new files can actually be fetched.
+        guard !isOffline,!constrainedMemory else{
+            if stageTask != nil{cancelStage()};return
+        }
+        let protected=player.playbackCacheProtectedURLs.filter{$0.isFileURL}
+        let cleanupKey=window+protected.map{$0.standardizedFileURL.path}.sorted()
+        let safe=player.canPrefetchAudio && preview.item==nil && downloadTasks.isEmpty && karaokeSourceTask==nil
+        if stageTask != nil{
+            if stageKey != nil,!safe{cancelStage()}
             return
         }
-        let key=track.id+"|"+source
-        if stageKey==key{return}
-        guard stageTask==nil else{cancelStage();return}
-        if (stageRetry[key] ?? .distantPast)>Date(){return}
-        let cache=stageStore,epoch=generation
-        let protected=Set(player.protectedTracks.compactMap{stagedAudio($0)})
-        stageKey=key;let request=UUID();stageEpoch=request
-        stageRetry=stageRetry.filter{$0.value>Date()}
+        // Reconcile on window changes even if the new song is still loading
+        // or paused; disk enumeration and deletion do not run on the UI actor.
+        if stagePruneKey != cleanupKey{
+            guard Date()>=stagePruneRetry else{return}
+            let request=UUID();stageEpoch=request;stageKey=nil
+            stageTask=Task(priority:.utility){[weak self] in
+                defer{
+                    if let self,self.generation==epoch,self.stageEpoch==request{
+                        self.stageTask=nil;self.stageKey=nil;self.prepareNextAudio()
+                    }
+                }
+                let job=Task.detached(priority:.utility){try cache.retainPlaybackAudio(targets,quality:quality,protect:Set(protected))}
+                do{
+                    let ids=try await withTaskCancellationHandler(operation:{try await job.value},onCancel:{job.cancel()})
+                    try Task.checkCancellation()
+                    guard let self,self.generation==epoch,self.stageEpoch==request,self.stageWindowKey==window else{return}
+                    self.stagePruneKey=cleanupKey;self.updateStagedIDs(ids)
+                }catch{
+                    if let self,self.generation==epoch,self.stageEpoch==request,!Task.isCancelled{
+                        self.stagePruneRetry=Date().addingTimeInterval(10)
+                    }
+                }
+            }
+            return
+        }
+        guard safe else{return}
+        let now=Date()
+        stageRetry=stageRetry.filter{$0.value>now}
+        guard let track=targets.first(where:{row in
+            guard !row.isLocal,row.visible != false,self.track(row.id) != nil,
+                  let source=quality.source(for:row),source.hasPrefix("r2:"),
+                  !downloadIDs.contains(row.id),!karaokeSourceIDs.contains(row.id),!stagedIDs.contains(row.id) else{return false}
+            return stageRetry[row.id+"|"+source]==nil
+        }),let source=quality.source(for:track) else{return}
+        let key=track.id+"|"+source,request=UUID()
+        stageKey=key;stageEpoch=request
         stageTask=Task(priority:.background){[weak self] in
-            defer{if let self,self.generation==epoch,self.stageEpoch==request{self.stageKey=nil;self.stageTask=nil}}
+            defer{
+                if let self,self.generation==epoch,self.stageEpoch==request{
+                    // A cancellation at the end of an atomic move may have left
+                    // a complete file. Reconcile it rather than trusting stale IDs.
+                    if Task.isCancelled{self.stagePruneKey=nil}
+                    self.stageKey=nil;self.stageTask=nil;self.prepareNextAudio()
+                }
+            }
             do{
-                // Leave space for at most one 32 MiB speculative download.
-                let trim=Task.detached(priority:.utility){try cache.trimAudioCache(to:96*1024*1024,protect:protected)}
-                guard try await trim.value else{return}
-                try Task.checkCancellation()
                 let signed=try await client.sign(source)
                 try Task.checkCancellation()
-                _=try await cache.download(track,url:signed,source:source,maxBytes:32*1024*1024)
+                _=try await cache.download(track,url:signed,source:source,maxBytes:32*1024*1024,background:true)
                 try Task.checkCancellation()
-                guard let self,self.generation==epoch,self.stageEpoch==request,self.stageKey==key else{return}
-                self.stageKey=nil;self.stageTask=nil
+                guard let self,self.generation==epoch,self.stageEpoch==request,self.stageKey==key,self.stageWindowKey==window else{return}
+                self.updateStagedIDs(self.stagedIDs.union([track.id]))
                 self.player.refreshPreparedAudio()
-                self.prepareNextAudio()
             }catch{
-                guard let self,self.generation==epoch,!Task.isCancelled else{return}
+                guard let self,self.generation==epoch,self.stageEpoch==request,!Task.isCancelled else{return}
+                // Try the next candidate instead of blocking the whole window.
                 self.stageRetry[key]=Date().addingTimeInterval(90)
             }
         }
@@ -2279,8 +2337,21 @@ final class AppModel: ObservableObject {
             let audio=localStore.audio(track) ?? manifest.flatMap{localStore.audio($0)}
             if let audio{return audio}
             if let backing=retained.audio(track){return backing}
-            if let source=quality.source(for:track),let cached=staged.audio(track,source:source){return cached}
-            return staged.audio(track)
+            if let cached=quality.source(for:track).flatMap({staged.audio(track,source:$0)}) ?? staged.audio(track){
+                do{
+                    try FileManager.default.createDirectory(at:cache.root,withIntermediateDirectories:true)
+                    let copy=cache.root.appendingPathComponent("window-"+OfflineStore.digest(cached.path)).appendingPathExtension(cached.pathExtension)
+                    if !FileManager.default.fileExists(atPath:copy.path){
+                        let temporary=cache.root.appendingPathComponent(UUID().uuidString+".partial")
+                        defer{try? FileManager.default.removeItem(at:temporary)}
+                        try FileManager.default.copyItem(at:cached,to:temporary)
+                        try Task.checkCancellation()
+                        try FileManager.default.moveItem(at:temporary,to:copy)
+                    }
+                    return copy
+                }catch{ /* the rolling window may have changed; use normal resolution */ }
+            }
+            return nil
         }.value
         try Task.checkCancellation()
         guard generation==epoch else{throw CancellationError()}
@@ -2340,6 +2411,7 @@ final class AppModel: ObservableObject {
     }
     private func applyConnectivity(changedOffline:Bool){
         if isOffline{
+            stagePruneKey=nil
             if karaoke.installing { karaoke.cancel() }
             if account != nil{
                 let cache=stageStore,rows=tracks,epoch=generation
@@ -2374,6 +2446,7 @@ final class AppModel: ObservableObject {
             karaoke.pump()
         }
         pumpDownloads()
+        prepareNextAudio()
     }
     var automaticEnabled:Bool{automaticDownloads.enabled}
     var automaticWanted:[Track]{
@@ -2471,6 +2544,7 @@ final class AppModel: ObservableObject {
             do{
                 try store.removeAudio(track)
                 try stageStore.removeAudio(track)
+                stagePruneKey=nil;updateStagedIDs(stagedIDs.subtracting([track.id]))
                 if let prior=manifestByID[track.id]{try store.removeAudio(prior)}
                 downloadManifest.removeAll{$0.id==track.id}
                 try store.write(downloadManifest,name:"download-manifest")

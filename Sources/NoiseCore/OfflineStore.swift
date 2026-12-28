@@ -80,11 +80,12 @@ public struct OfflineStore: Sendable {
     public func removeAudio(_ track:Track,source:String)throws{
         for file in files(track,source:source) where FileManager.default.fileExists(atPath:file.path){try FileManager.default.removeItem(at:file)}
     }
-    public func download(_ track:Track,url:URL,source:String?=nil,progress:(@Sendable (Double?)->Void)?=nil,maxBytes:Int64?=nil) async throws -> URL {
+    public func download(_ track:Track,url:URL,source:String?=nil,progress:(@Sendable (Double?)->Void)?=nil,maxBytes:Int64?=nil,background:Bool=false) async throws -> URL {
         guard let source=source ?? track.source else{throw NoiseError.missingAudio}
         if let cached=audio(track,source:source){return cached}
         let settings=URLSessionConfiguration.ephemeral
         settings.timeoutIntervalForRequest=90;settings.timeoutIntervalForResource=3600
+        if background{settings.networkServiceType = .background;settings.httpMaximumConnectionsPerHost=1}
         let delegate=OfflineTransferDelegate(progress:progress,maxBytes:maxBytes)
         let session=URLSession(configuration:settings,delegate:delegate,delegateQueue:nil)
         defer{session.finishTasksAndInvalidate()}
@@ -124,6 +125,33 @@ public struct OfflineStore: Sendable {
             try FileManager.default.removeItem(at:file);total-=size
         }
         return total<=max(0,maximum)
+    }
+    /// Maintain the expendable playback window by exact file identity, not by
+    /// modification date. Only this separate directory can be pruned. Keep an
+    /// already available local variant even if the requested quality changed.
+    /// Return the track IDs actually retained, never permanent download IDs.
+    public func retainPlaybackAudio(_ tracks:[Track],quality:AudioQuality,protect:Set<URL>)throws->Set<String>{
+        guard root.lastPathComponent=="playback-cache" else{throw NoiseError.invalidConfiguration("La ventana solo se aplica a la caché de reproducción.")}
+        try Task.checkCancellation()
+        let folder=root.appendingPathComponent("audio",isDirectory:true)
+        guard FileManager.default.fileExists(atPath:folder.path) else{return []}
+        let entries=try FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey],options:[.skipsHiddenFiles])
+        let files=Set(entries.filter{file in
+            guard Self.extensions.contains(file.pathExtension.lowercased()),
+                  let info=try? file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])else{return false}
+            return info.isRegularFile==true && info.isSymbolicLink != true
+        }.map{ $0.standardizedFileURL })
+        var keep=Set(protect.map{$0.standardizedFileURL}),ids=Set<String>()
+        for track in tracks{
+            try Task.checkCancellation()
+            let preferred=quality.source(for:track).flatMap{audio(track,source:$0)} ?? audio(track)
+            if let file=preferred,files.contains(file.standardizedFileURL){keep.insert(file.standardizedFileURL);ids.insert(track.id)}
+        }
+        for file in files where !keep.contains(file){
+            try Task.checkCancellation()
+            if FileManager.default.fileExists(atPath:file.path){try FileManager.default.removeItem(at:file)}
+        }
+        return ids
     }
     public func artwork(_ key: String) -> URL? {
         let file = root.appendingPathComponent("artwork").appendingPathComponent(Self.digest(key))

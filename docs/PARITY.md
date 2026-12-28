@@ -225,3 +225,9 @@ Bloqueo de sesión Telegram que no coincida con la identidad previamente vincula
 - EQ macOS desactivado para aislar el lag; no se ha medido su causa. Portada con fases PWA, reproductor expandido simplificado y voces secundarias con reloj independiente. Faltan compilación Apple y prueba simultánea de los tres clientes y de Share con cuentas reales.
 
 **0.80.1 / iOS 0.4.1:** fecha de cambio de cola en el snapshot local, recuperación por revisión y fecha sin modificar los datos de audio.
+
+
+## 0.81.0 · Caché de reproducción macOS
+- Ventana de dos pistas anteriores y dos siguientes alrededor de la actual en el orden efectivo de la cola, con prioridad de precarga por cercanía futura. Respeta bordes, repetición y cambios de cola.
+- Caché de disco exclusiva, evacuación fuera de ventana en segundo plano, protección de audio PCM/AVPlayer en uso y archivos de editor independientes. Descargas permanentes e iOS sin cambios de comportamiento. Pausa precargas ante búfer insuficiente, otras transferencias o falta de conexión; 32 MiB por pista.
+- Pruebas unitarias de ventana, calidad local alternativa y limpieza selectiva; compilación y reproducción real pendientes de Xcode/CI.

@@ -1,4 +1,4 @@
-# NøiseCore · 0.80.1
+# NøiseCore · 0.81.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,11 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.81.0 · Caché móvil de reproducción (solo macOS)
+
+- Mantiene la pista actual, hasta dos anteriores y dos siguientes según el orden real de la cola, incluido el aleatorio. Precarga en disco y una transferencia de baja prioridad a la vez, sin esperar a completar la precarga para empezar a escuchar.
+- Retira únicamente copias temporales fuera de la ventana; conserva archivos en uso y descargas permanentes. Respeta modo offline, presión de memoria, otras transferencias y un límite de 32 MiB por pista temporal.
 
 ## 0.80.1 · Recuperación de cola
 - Persiste la fecha del último cambio de orden local y recupera cambios recientes tras cerrar la aplicación antes de una sincronización. El servidor conserva la prioridad de un dispositivo remoto activo.
