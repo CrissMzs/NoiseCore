@@ -1,4 +1,4 @@
-# NøiseCore · 0.83.5
+# NøiseCore · 0.83.6
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,11 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.83.6 · Ajuste de la cola nativa (macOS)
+
+- La tabla dimensiona su documento al número real de filas y al ancho del área visible; difiere la actualización al terminar de montar la ventana. Las portadas incrustadas/locales también usan la piscina de trabajo y memoria acotada.
+- Amplía la prueba nativa de 4096 filas a las dimensiones del documento y verifica que una cola restaurada con aleatorio acepte recomendaciones sin reiniciar la pista actual, manteniendo el límite por artista.
 
 ## 0.83.5 · Auditoría de cola, radio y carga de interfaz (macOS)
 

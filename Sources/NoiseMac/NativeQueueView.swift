@@ -40,6 +40,7 @@ final class NativeQueueTable:NSView,NSTableViewDataSource,NSTableViewDelegate{
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
         table.headerView=nil;table.rowHeight=58
+        table.autoresizingMask=[.width]
         table.intercellSpacing=NSSize(width:0,height:2)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.backgroundColor = .clear
@@ -69,15 +70,31 @@ final class NativeQueueTable:NSView,NSTableViewDataSource,NSTableViewDelegate{
     override func layout(){
         super.layout()
         scroll.frame=bounds
+        resizeDocument()
+    }
+    private func resizeDocument(){
+        let width=max(1,scroll.contentSize.width)
+        let height=max(scroll.contentSize.height,CGFloat(rows.count)*(table.rowHeight+table.intercellSpacing.height))
+        let size=NSSize(width:width,height:height)
+        if table.frame.size != size{
+            table.setFrameSize(size)
+            table.sizeLastColumnToFit()
+        }
+    }
+    private func refreshAfterAttachment(){
+        DispatchQueue.main.async{[weak self] in
+            guard let self,self.window != nil else{return}
+            self.refresh()
+        }
     }
     override func viewDidMoveToWindow(){
         super.viewDidMoveToWindow()
-        if window==nil{cancelCellArtwork()}else if visible{refresh()}
+        if window==nil{cancelCellArtwork()}else if visible{refreshAfterAttachment()}
     }
     func setVisible(_ active:Bool){
         guard active != visible,!closed else{return}
         visible=active
-        if active{refresh()}else{cancelCellArtwork()}
+        if active{refreshAfterAttachment()}else{cancelCellArtwork()}
     }
     func close(){
         guard !closed else{return}
@@ -103,12 +120,14 @@ final class NativeQueueTable:NSView,NSTableViewDataSource,NSTableViewDelegate{
         playing=player.playing
         revision &+= 1;orderRevision=player.queueRevision
         table.reloadData()
-        if firstReload,!rows.isEmpty{
+        resizeDocument()
+        if firstReload,!rows.isEmpty,window != nil,bounds.width>1,bounds.height>1{
             firstReload=false
             if let row=rows.firstIndex(where:{$0.id==currentIndex}){table.scrollRowToVisible(row)}
         }
     }
     var presentedRowCount:Int{rows.count}
+    var presentedDocumentSize:NSSize{table.frame.size}
     func numberOfRows(in tableView:NSTableView)->Int{presentedRowCount}
     func tableView(_ tableView:NSTableView,viewFor tableColumn:NSTableColumn?,row:Int)->NSView?{
         guard rows.indices.contains(row),let model else{return nil}

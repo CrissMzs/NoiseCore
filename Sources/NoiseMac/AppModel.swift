@@ -2889,12 +2889,19 @@ final class AppModel: ObservableObject {
     func artwork(_ track:Track,maxPixel:Int=1024)async->NSImage?{
         let epoch=generation
         if let cover=track.cover,cover.hasPrefix("data:"){
-            let decoded=await Task.detached(priority:.utility){()->DecodedCover? in
-                guard let comma=cover.firstIndex(of:","),let data=Data(base64Encoded:String(cover[cover.index(after:comma)...]))else{return nil}
-                return Self.decodeCover(data,maxPixel:maxPixel)
-            }.value
-            guard generation==epoch,!Task.isCancelled,let decoded else{return nil}
-            return coverImage(decoded)
+            // Embedded/local artwork uses the same bounded and cancellable
+            // decode pool as remote artwork, instead of one decoder per row.
+            let key=["embedded",track.id,String(track.metadataVersion ?? 0),String(cover.utf8.count),String(cover.suffix(48)),String(maxPixel)].joined(separator:"|")
+            if let image=imageMemory.object(forKey:key as NSString){return image}
+            return await imageWork.load(key){[weak self] in
+                let job=Task.detached(priority:.utility){()->DecodedCover? in
+                    guard !Task.isCancelled,let comma=cover.firstIndex(of:","),let data=Data(base64Encoded:String(cover[cover.index(after:comma)...]))else{return nil}
+                    return Self.decodeCover(data,maxPixel:maxPixel)
+                }
+                let decoded=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
+                guard let self,self.generation==epoch,!Task.isCancelled,let decoded else{return nil}
+                return self.coverImage(decoded,key:key)
+            }
         }
         guard let key=track.coverKey else{return nil}
         let currentStore=store,memoryKey=key+"|"+String(maxPixel)
