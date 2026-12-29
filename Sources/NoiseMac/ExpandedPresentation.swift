@@ -60,6 +60,22 @@ struct ExpandedPlayerLayout {
     }
 }
 
+/// The lyric columns use the cover's entry/hold/exit timing. Width changes
+/// are quantized to five steps at each edge to bound CoreText re-shaping;
+/// horizontal movement and opacity still follow the continuous PCM clock.
+struct ExpandedMixLyricLayout{
+    let outgoing:NSRect,incoming:NSRect
+    init(size:NSSize,edges:MixPresentationEdges){
+        let width=max(1,size.width),height=max(1,size.height)
+        let gap=min(20,width*0.045),half=(width-gap)/2
+        let a=CGFloat(edges.enter),b=CGFloat(edges.exit)
+        let qa=ceil(a*5)/5,qb=(b*5).rounded()/5
+        let oldWidth=width+(half-width)*qa,newWidth=half+(width-half)*qb
+        outgoing=NSRect(x: -half*b-gap*b,y:0,width:oldWidth,height:height)
+        incoming=NSRect(x:width-(width-half-gap)*a-(half+gap)*b,y:0,width:newWidth,height:height)
+    }
+}
+
 /// A tiny, precomputed color field, derived from the actual cover. No full
 /// window blur or readback. The texture is made off-main.
 enum ExpandedCoverAtmosphere {
@@ -209,7 +225,8 @@ final class ExpandedAtmosphereView:NSView{
 /// Only two cover-sized surfaces are composited; no window-size effects.
 @MainActor
 final class ExpandedCoverView:NSView {
-    private let front=CALayer(),outgoing=CALayer()
+    private let front=CALayer(),outgoing=CALayer(),mixIncoming=CALayer()
+    private var mixEdges:MixPresentationEdges?
     private let placeholder=NSImageView()
     private var hasArtwork=false
     private var revision=UUID()
@@ -218,7 +235,7 @@ final class ExpandedCoverView:NSView {
         wantsLayer=true
         layer?.backgroundColor=NSColor(white:0.16,alpha:1).cgColor
         layer?.cornerRadius=14
-        for face in [outgoing,front]{
+        for face in [outgoing,front,mixIncoming]{
             face.cornerRadius=14;face.masksToBounds=true
             face.contentsGravity = .resizeAspectFill
             face.isHidden=true
@@ -233,7 +250,8 @@ final class ExpandedCoverView:NSView {
     override func layout(){
         super.layout()
         CATransaction.begin();CATransaction.setDisableActions(true)
-        front.frame=bounds;outgoing.frame=bounds
+        front.frame=bounds;outgoing.frame=bounds;mixIncoming.frame=bounds
+        if let mixEdges{applyMix(mixEdges)}
         let side=min(bounds.width,bounds.height)*0.16
         placeholder.frame=NSRect(x:bounds.midX-side/2,y:bounds.midY-side/2,width:side,height:side)
         CATransaction.commit()
@@ -244,10 +262,68 @@ final class ExpandedCoverView:NSView {
         CATransaction.begin();CATransaction.setDisableActions(true)
         layer?.backgroundColor=NSColor(white:0.16,alpha:1).cgColor
         front.contents=nil;outgoing.contents=nil;front.isHidden=true;outgoing.isHidden=true
+        mixIncoming.contents=nil;mixIncoming.isHidden=true;mixEdges=nil
+        front.opacity=1;front.transform=CATransform3DIdentity;front.frame=bounds
         placeholder.isHidden=false;hasArtwork=false
         CATransaction.commit()
     }
+    func clearCurrentArtwork(){
+        if mixEdges==nil{clear();return}
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        front.contents=nil;hasArtwork=false
+        CATransaction.commit()
+    }
+    func setMixArtwork(_ image:CGImage?){
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        mixIncoming.contents=image
+        CATransaction.commit()
+    }
+    func showMix(_ edges:MixPresentationEdges){
+        guard mixEdges != edges else{return}
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        if mixEdges==nil{
+            revision=UUID()
+            front.removeAllAnimations();outgoing.removeAllAnimations()
+            front.transform=CATransform3DIdentity
+            outgoing.contents=nil;outgoing.isHidden=true
+            front.isHidden=false;mixIncoming.isHidden=false
+            front.backgroundColor=NSColor(white:0.16,alpha:1).cgColor
+            mixIncoming.backgroundColor=front.backgroundColor
+            placeholder.isHidden=true;layer?.backgroundColor=NSColor.clear.cgColor
+        }
+        mixEdges=edges;applyMix(edges)
+        CATransaction.commit()
+    }
+    private func applyMix(_ edges:MixPresentationEdges){
+        let width=max(1,bounds.width),height=max(1,bounds.height)
+        let gap=min(18,width*0.06),padding=width*0.045
+        let side=max(1,min(height*0.64,(width-2*padding-gap)/2))
+        let x=(side+gap)/2,a=CGFloat(edges.enter),b=CGFloat(edges.exit)
+        func rect(_ size:CGFloat,_ offset:CGFloat)->CGRect{
+            CGRect(x:bounds.midX+offset-size/2,y:bounds.midY-size/2,width:size,height:size)
+        }
+        let oldSide=min(width,height)
+        front.frame=rect(oldSide+(side-oldSide)*a,-x*a+(-width*0.72+x)*b)
+        mixIncoming.frame=rect(side+(oldSide-side)*b,width*0.72+(x-width*0.72)*a-x*b)
+        front.opacity=Float(1-b);mixIncoming.opacity=Float(a)
+    }
+    func finishMix(promote:Bool){
+        guard mixEdges != nil else{return}
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        mixEdges=nil
+        if promote{front.contents=mixIncoming.contents;hasArtwork=front.contents != nil}
+        mixIncoming.contents=nil;mixIncoming.isHidden=true
+        front.frame=bounds;front.opacity=1;front.isHidden = !hasArtwork
+        placeholder.isHidden=hasArtwork
+        layer?.backgroundColor=hasArtwork ? NSColor.clear.cgColor:NSColor(white:0.16,alpha:1).cgColor
+        CATransaction.commit()
+    }
     func install(_ image:CGImage,animated:Bool,back:Bool,duration:Double){
+        if mixEdges != nil{
+            CATransaction.begin();CATransaction.setDisableActions(true)
+            front.contents=image;hasArtwork=true
+            CATransaction.commit();return
+        }
         revision=UUID();let token=revision
         let old=front.contents
         front.removeAllAnimations();outgoing.removeAllAnimations()

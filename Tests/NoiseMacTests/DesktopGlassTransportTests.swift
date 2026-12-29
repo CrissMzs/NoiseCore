@@ -6,6 +6,20 @@ import NoiseCore
 @testable import NoiseMac
 
 final class DesktopGlassTransportTests:XCTestCase{
+    func testExpandedMixLyricsRemainInTheirOriginalColumn(){
+        let area=NSSize(width:640,height:600)
+        let start=ExpandedMixLyricLayout(size:area,edges:.init(progress:0,duration:8))
+        let hold=ExpandedMixLyricLayout(size:area,edges:.init(progress:0.5,duration:8))
+        let finish=ExpandedMixLyricLayout(size:area,edges:.init(progress:1,duration:8))
+        XCTAssertEqual(start.outgoing.width,area.width,accuracy:0.01)
+        XCTAssertEqual(start.incoming.minX,area.width,accuracy:0.01)
+        XCTAssertEqual(hold.outgoing.width,hold.incoming.width,accuracy:0.01)
+        XCTAssertLessThan(hold.outgoing.maxX,hold.incoming.minX)
+        XCTAssertEqual(hold.incoming.maxX,area.width,accuracy:0.01)
+        XCTAssertLessThanOrEqual(finish.outgoing.maxX,0)
+        XCTAssertEqual(finish.incoming.minX,0,accuracy:0.01)
+        XCTAssertEqual(finish.incoming.width,area.width,accuracy:0.01)
+    }
     @MainActor
     func testExplicitAirPlayModeUsesTheSameNativePlayer()throws{
         let player=NativePlayer()

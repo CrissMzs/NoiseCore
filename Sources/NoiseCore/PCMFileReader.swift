@@ -116,6 +116,10 @@ public struct PCMClockSpan: Sendable {
         public var rate:Double
         public var incomingIndex:Int?
         public var coverProgress:Double = 0
+        public var incomingSeconds:Double?
+        public var incomingRate:Double = 1
+        public var incomingDelayRemaining:Double = 0
+        public var transitionDuration:Double = 0
         public init(index:Int,segment:UUID,seconds:Double,duration:Double,rate:Double=1){self.index=index;self.segment=segment;self.seconds=seconds;self.duration=duration;self.rate=rate}
     }
     public enum Mapping:Sendable {
@@ -134,13 +138,17 @@ public struct PCMClockSpan: Sendable {
         case let .straight(index,segment,start,duration):
             return Position(index:index,segment:segment,seconds:min(duration,start+elapsed),duration:duration)
         case let .transition(outgoing,outgoingSegment,incoming,incomingSegment,frames):
+            let source=frames.window.inStart+MixPlan.sourceElapsed(rate:frames.plan.inRate,hold:max(0,frames.window.duration-frames.window.inDelay),recovery:frames.recovery,elapsed:max(0,elapsed-frames.window.inDelay))
             if relative<frames.boundaryFrame {
                 var current = Position(index:outgoing,segment:outgoingSegment,seconds:min(frames.outDuration,frames.window.outStart+elapsed*frames.plan.outRate),duration:frames.outDuration,rate:frames.plan.outRate)
                 current.incomingIndex = incoming
                 current.coverProgress = Double(relative) / Double(max(1,frames.boundaryFrame))
+                current.incomingSeconds=min(frames.inDuration,source)
+                current.incomingRate=frames.plan.inRate
+                current.incomingDelayRemaining=max(0,frames.window.inDelay-elapsed)
+                current.transitionDuration=Double(frames.boundaryFrame)/sampleRate
                 return current
             }
-            let source=frames.window.inStart+MixPlan.sourceElapsed(rate:frames.plan.inRate,hold:max(0,frames.window.duration-frames.window.inDelay),recovery:frames.recovery,elapsed:max(0,elapsed-frames.window.inDelay))
             let recoveryProgress=frames.recovery>0 ? MixPlan.clamp((elapsed-frames.window.duration)/frames.recovery,0,1):1
             let rate=frames.plan.inRate+(1-frames.plan.inRate)*recoveryProgress
             return Position(index:incoming,segment:incomingSegment,seconds:min(frames.inDuration,source),duration:frames.inDuration,rate:rate)

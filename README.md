@@ -1,4 +1,4 @@
-# NøiseCore · 0.84.3
+# NøiseCore · 0.84.4
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,12 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.84.4 — Mezclas en pantalla completa y editor de escritorio (macOS)
+- Las portadas comparten la animación de mezcla del miniplayer; el espacio original de letras se divide temporalmente y la letra entrante desplaza a la saliente. Los dos relojes se derivan de los frames PCM, con sus respectivos offsets, demoras y velocidades.
+- Se prepara como máximo la portada y la letra de una pista próxima; se cancelan al ocultar la vista. Se reutilizan los recursos de la pista entrante en el cambio, sin crear otro temporizador ni una segunda animación.
+- Editor en dos columnas: línea de tiempo y controles. Ondas estáticas ilustrativas; sin decodificación ni descarga al abrir. La muestra real se prepara únicamente al solicitarla; marcas y curvas siguen usando la duración del catálogo y las restricciones de mezcla.
+- Comprobación estática y regresiones de reloj/geometría; compilación, experiencia visual y consumo pendientes de prueba en macOS real.
 
 ## 0.84.3 — Energía en segundo plano y recuperación de conexión (macOS)
 - El reproductor simple abre archivos locales con AVPlayer, sin crear un grafo PCM; mezclas, gapless, crossfade, voz y normalización local conservan PCM. El lector compartido reutiliza ventanas de muestras sin reposicionar el decodificador en cada bloque; el tap de medición solo se instala si se necesita.

@@ -123,39 +123,34 @@ struct MixEditorView: View {
     @StateObject private var preview=MixPreview()
     @State private var plan:MixPlan
     @State private var lane:MixPlan.Lane = .outVolume
-    @State private var chosenLane:Bool?
-    @State private var modeSelected=false
+    @State private var chosenLane:Bool?=true
+    @State private var modeSelected=true
     @State private var pending=false
     @State private var dragOriginal:MixPlan?
-    @State private var preparingFiles=true
+    @State private var previewRequest:UUID?
+    @State private var previewFiles:(URL,URL)?
     @State private var workRoot=FileManager.default.temporaryDirectory.appendingPathComponent("noise-mix-"+UUID().uuidString,isDirectory:true)
-    @State private var waveStatus:String?
     @State private var pointTime=0.5
     @State private var pointValue=0.5
     @State private var selectedTime:Double?
     @State private var outgoingMark=""
     @State private var incomingMark=""
     @State private var error:String?
-    @State private var waveA:AudioWaveform.Envelope?
-    @State private var waveB:AudioWaveform.Envelope?
-    @State private var realDurationA:Double?
-    @State private var realDurationB:Double?
-    @State private var fileA:URL?
-    @State private var fileB:URL?
     @State private var confirmCopy=false
     @State private var confirmReset=false
     @State private var saving=false
     init(model:AppModel,context:MixEditorContext){
         self.model=model;self.context=context
         _plan=State(initialValue:context.initial)
+        _pointValue=State(initialValue:MixPlan.curveValue(context.initial.outVolume,at:0.5))
         let w=context.initial.window(outDuration:context.a.duration,inDuration:context.b.duration)
         _outgoingMark=State(initialValue:MixPlan.label(w.outStart))
         _incomingMark=State(initialValue:(w.inOffset<0 ? "-":"")+MixPlan.label(abs(w.inOffset)))
     }
     private var a:Track{context.a}
     private var b:Track{context.b}
-    private var outDuration:Double{realDurationA ?? a.duration}
-    private var inDuration:Double{realDurationB ?? b.duration}
+    private var outDuration:Double{a.duration}
+    private var inDuration:Double{b.duration}
     private var outColor:Color{Color(hex:0xff9284)}
     private var inColor:Color{Color(hex:0x9b92ff)}
     private var floor:Double{
@@ -169,103 +164,128 @@ struct MixEditorView: View {
     private var window:MixPlan.Window{plan.window(outDuration:outDuration,inDuration:inDuration)}
     var body:some View {
         VStack(spacing:0) {
-            HStack {
-                Button{preview.stop();dismiss()}label:{Image(systemName:"xmark").font(.headline)}.buttonStyle(.plain).help("Cerrar")
-                Spacer()
-                Text("Mezclas").font(.title2.bold())
-                Text("BETA").font(.caption2.bold()).foregroundStyle(.secondary)
-                Spacer()
-                Button{confirmReset=true}label:{Image(systemName:"trash")}.buttonStyle(.plain).help("Eliminar todos los puntos")
-                Button(saving ? "Guardando…":"Guardar"){save()}.buttonStyle(.borderedProminent).disabled(saving)
-            }.padding(18)
+            editorHeader
             Divider()
-            ScrollView {
-                VStack(alignment:.leading,spacing:14) {
-                    songRow(a,outgoing:true)
-                    VStack(spacing:8){
-                        graphLane(outgoing:true,bins:waveA)
-                        Button{
-                            if preview.playing || preview.preparing{preview.stop()}
-                            else if let fileA,let fileB{model.player.pauseForPreview();preview.start(outgoing:fileA,incoming:fileB,plan:plan)}
-                        }label:{
-                            Label(preview.playing ? "Pausar muestra":"Previsualizar mezcla",systemImage:preview.playing ? "pause.fill":"play.fill")
-                            if preview.preparing{ProgressView().controlSize(.small)}
-                        }.buttonStyle(.borderedProminent).disabled(fileA==nil || fileB==nil)
-                        graphLane(outgoing:false,bins:waveB)
-                        HStack{
-                            Text("Salida · "+MixPlan.label(window.outStart)).foregroundStyle(outColor)
-                            Spacer()
-                            Text("Entrada · "+signedLabel(window.inOffset)).foregroundStyle(inColor)
-                        }.font(.caption.monospacedDigit())
-                        Picker(selection:Binding(get:{plan.duration},set:{resize($0)})){
-                            ForEach(durationOptions,id:\.self){v in Text(String(format:"%g s",v)).tag(v)}
-                        }label:{Label("Duración de transición",systemImage:"clock")}.frame(maxWidth:300)
-                    }.padding(12).background(.secondary.opacity(0.08),in:RoundedRectangle(cornerRadius:16))
-                    songRow(b,outgoing:false)
-                    VStack(alignment:.leading,spacing:9){
-                        markControl(outgoing:true)
-                        markControl(outgoing:false)
-                        if floor>0 || ceiling.isFinite{
-                            Text("Las marcas respetan los límites de las mezclas anterior y siguiente.").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }.padding(12).background(.secondary.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
-                    if let waveStatus{Text(waveStatus).font(.caption).foregroundStyle(.secondary)}
-                    if let error{Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)}
-                    if let error=preview.error{Text(error).font(.caption).foregroundStyle(.red)}
-                    HStack(spacing:10){
-                        ForEach(["Auto","Fade","Crescendo"],id:\.self){name in
-                            Button{applyPreset(name)}label:{Label(name,systemImage:name=="Auto" ? "sparkles":name=="Fade" ? "shuffle":"waveform").frame(maxWidth:.infinity)}.buttonStyle(.bordered)
-                        }
-                    }
-                    VStack(alignment:.leading,spacing:12){
-                        if let outgoing=chosenLane{
-                            Text(outgoing ? "Audio 1 · Saliente":"Audio 2 · Entrante").font(.caption.bold()).foregroundStyle(outgoing ? outColor:inColor)
-                            HStack{
-                                Button{chooseMode(bass:false)}label:{Label("Volumen",systemImage:"speaker.wave.2").frame(maxWidth:.infinity)}.buttonStyle(.bordered).tint(modeSelected && !lane.bass ? (outgoing ? outColor:inColor):.secondary)
-                                Button{chooseMode(bass:true)}label:{Label("Bajos",systemImage:"waveform").frame(maxWidth:.infinity)}.buttonStyle(.bordered).tint(modeSelected && lane.bass ? .orange:.secondary)
-                            }
-                            if modeSelected{pointControls}
-                            Text("Velocidad durante transición").font(.headline)
-                            rateSlider(outgoing:outgoing)
-                            Text("Recupera 1× progresivamente después de la transición.").font(.caption).foregroundStyle(.secondary)
-                        }else{Text("Presiona una barra para comenzar").foregroundStyle(.secondary).frame(maxWidth:.infinity)}
-                    }.padding(14).background(.secondary.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
-                }.padding(18)
+            HStack(alignment:.top,spacing:0){
+                timelinePanel
+                Divider()
+                inspectorPanel
             }
-        }.disabled(saving).frame(minWidth:540,idealWidth:700,maxWidth:760,minHeight:480,idealHeight:760,maxHeight:820)
-        .task {
-            // Give the sheet its first frame before resolving local media.
-            do{try await Task.sleep(for:.milliseconds(70))}catch{return}
-            let cache=OfflineStore(root:workRoot)
-            defer{if Task.isCancelled{let root=cache.root;Task.detached(priority:.utility){try? FileManager.default.removeItem(at:root)}}}
-            fileA=try? await model.mixEditorAudio(a,cache:cache)
-            guard !Task.isCancelled else{return}
-            fileB=try? await model.mixEditorAudio(b,cache:cache)
-            guard !Task.isCancelled else{return}
-            let first=fileA,second=fileB
-            let job=Task.detached(priority:.utility){()->(AudioWaveform.Envelope?,AudioWaveform.Envelope?) in
-                let x=first.flatMap{try? AudioWaveform.envelope($0)}
-                guard !Task.isCancelled else{return (nil,nil)}
-                return (x,second.flatMap{try? AudioWaveform.envelope($0)})
+        }.disabled(saving).frame(minWidth:850,idealWidth:1060,maxWidth:1250,minHeight:560,idealHeight:740,maxHeight:900)
+        // Opening, dragging, saving and closing are metadata-only. Resolve the
+        // actual audio exclusively when the user explicitly requests a sample.
+        .task(id:previewRequest){
+            guard let request=previewRequest else{return}
+            let cache=OfflineStore(root:workRoot.appendingPathComponent(request.uuidString,isDirectory:true))
+            var transferred=false
+            defer{if !transferred{let root=cache.root;Task.detached(priority:.utility){try? FileManager.default.removeItem(at:root)}}}
+            do{
+                let first=try await model.mixEditorAudio(a,cache:cache)
+                try Task.checkCancellation()
+                let second=try await model.mixEditorAudio(b,cache:cache)
+                try Task.checkCancellation()
+                guard previewRequest==request else{return}
+                model.player.pauseForPreview()
+                preview.start(outgoing:first,incoming:second,plan:plan)
+                previewFiles=(first,second);transferred=true;previewRequest=nil
+            }catch{
+                guard !Task.isCancelled,previewRequest==request else{return}
+                previewRequest=nil;preview.error="No se pudo preparar la muestra. Puedes editar y guardar la mezcla."
             }
-            let result=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
-            guard !Task.isCancelled else{return}
-            let labelsWereCurrent=outgoingMark==MixPlan.label(window.outStart) && incomingMark==signedLabel(window.inOffset)
-            waveA=result.0;waveB=result.1
-            realDurationA=result.0?.duration;realDurationB=result.1?.duration
-            if labelsWereCurrent{updateLabels()}
-            preparingFiles=false
-            if fileA==nil || fileB==nil{waveStatus="No se pudo preparar el audio. Puedes editar y guardar las curvas."}
         }
-        .onReceive(model.$account){member in if member?.id != context.accountID{preview.stop();dismiss()}}
-        .onDisappear{preview.stop();let root=workRoot;Task.detached(priority:.utility){try? FileManager.default.removeItem(at:root)}}
+        .onReceive(model.$account){member in if member?.id != context.accountID{stopPreview();dismiss()}}
+        .onDisappear{stopPreview();let root=workRoot;Task.detached(priority:.utility){try? FileManager.default.removeItem(at:root)}}
         .confirmationDialog("¿Copiar layout en bajos?",isPresented:$confirmCopy,titleVisibility:.visible){
-            Button("Copiar"){preview.stop();plan.copyVolumeToBass(outgoing:lane.outgoing);pending=false;selectedTime=nil}
+            Button("Copiar"){stopPreview();plan.copyVolumeToBass(outgoing:lane.outgoing);pending=false;selectedTime=nil}
         }
         .confirmationDialog("¿Eliminar todos los puntos?",isPresented:$confirmReset,titleVisibility:.visible){
             Button("Eliminar",role:.destructive){applyPreset("Auto")}
         }message:{Text("Se restaurarán las curvas originales de ambos audios. Se conservarán la duración, los desplazamientos y las velocidades.")}
     }
+    private var editorHeader:some View{
+        HStack(spacing:14) {
+            Button{stopPreview();dismiss()}label:{Image(systemName:"xmark").font(.headline)}.buttonStyle(.plain).help("Cerrar")
+            VStack(alignment:.leading,spacing:3){
+                Text("Editor de mezclas").font(.title2.bold())
+                Text("Transición entre dos canciones").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button{togglePreview()}label:{
+                Label(preview.playing || preview.preparing || previewRequest != nil ? "Detener muestra":"Previsualizar mezcla",systemImage:preview.playing || preview.preparing || previewRequest != nil ? "stop.fill":"play.fill")
+                if preview.preparing || previewRequest != nil{ProgressView().controlSize(.small)}
+            }.buttonStyle(.bordered)
+            Button(saving ? "Guardando…":"Guardar"){save()}.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(saving)
+        }.padding(18)
+    }
+    private var timelinePanel:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:16){
+                HStack{
+                    VStack(alignment:.leading,spacing:3){
+                        Text("Línea de tiempo").font(.headline)
+                        Text("Ondas ilustrativas · arrastra para ajustar las marcas").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("Duración",selection:Binding(get:{plan.duration},set:{resize($0)})){
+                        ForEach(durationOptions,id:\.self){v in Text(String(format:"%g s",v)).tag(v)}
+                    }.frame(width:168)
+                }
+                songRow(a,outgoing:true)
+                graphLane(outgoing:true)
+                markControl(outgoing:true)
+                Divider()
+                songRow(b,outgoing:false)
+                graphLane(outgoing:false)
+                markControl(outgoing:false)
+                if floor>0 || ceiling.isFinite{
+                    Text("Las marcas respetan las mezclas anterior y siguiente.").font(.caption).foregroundStyle(.secondary)
+                }
+                if let error{Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)}
+                if let error=preview.error{Text(error).font(.caption).foregroundStyle(.red)}
+            }.padding(20)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+    private var inspectorPanel:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:16){
+                Text("Ajustes de transición").font(.headline)
+                HStack(spacing:6){
+                    ForEach(["Auto","Fade","Crescendo"],id:\.self){name in
+                        Button(name){applyPreset(name)}.buttonStyle(.bordered).frame(maxWidth:.infinity)
+                    }
+                }
+                Divider()
+                Picker("Pista",selection:Binding(get:{chosenLane ?? true},set:{chooseLane($0)})){
+                    Text("Saliente").tag(true)
+                    Text("Entrante").tag(false)
+                }.pickerStyle(.segmented)
+                if let outgoing=chosenLane{
+                    Text(outgoing ? "Audio 1 · Saliente":"Audio 2 · Entrante").font(.subheadline.bold()).foregroundStyle(outgoing ? outColor:inColor)
+                    Picker("Curva",selection:Binding(get:{lane.bass},set:{chooseMode(bass:$0)})){
+                        Text("Volumen").tag(false);Text("Bajos").tag(true)
+                    }.pickerStyle(.segmented)
+                    if modeSelected{pointControls}
+                    else{Button("Editar puntos"){chooseMode(bass:false)}.buttonStyle(.bordered)}
+                    Divider()
+                    Text("Velocidad durante transición").font(.headline)
+                    rateSlider(outgoing:outgoing)
+                    Text("Recupera 1× progresivamente después de la transición.").font(.caption).foregroundStyle(.secondary)
+                }else{
+                    Text("Selecciona una pista o un punto en la línea de tiempo.").font(.callout).foregroundStyle(.secondary)
+                    Button("Editar pista saliente"){chooseLane(true);chooseMode(bass:false)}.buttonStyle(.bordered)
+                }
+                Divider()
+                Button("Restaurar curvas",role:.destructive){confirmReset=true}.buttonStyle(.bordered)
+            }.padding(18)
+        }.frame(width:320)
+    }
+    private func togglePreview(){
+        if previewRequest != nil || preview.playing || preview.preparing{stopPreview()}
+        else if let files=previewFiles,FileManager.default.fileExists(atPath:files.0.path),FileManager.default.fileExists(atPath:files.1.path){
+            model.player.pauseForPreview();preview.start(outgoing:files.0,incoming:files.1,plan:plan)
+        }else{previewFiles=nil;preview.error=nil;previewRequest=UUID()}
+    }
+    private func stopPreview(){previewRequest=nil;preview.stop()}
     private var durationOptions:[Double]{
         let values=(0..<49).map{1+Double($0)*0.5}
         return values.contains(plan.duration) ? values:(values+[plan.duration]).sorted()
@@ -282,10 +302,9 @@ struct MixEditorView: View {
             Spacer();Text(durationLabel(track.duration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
     }
-    private func graphLane(outgoing:Bool,bins envelope:AudioWaveform.Envelope?)->some View{
+    private func graphLane(outgoing:Bool)->some View{
         let w=window
-        let bins=envelope?.slice(start:outgoing ? w.outStart:w.inStart,
-            length:outgoing ? w.outLength*plan.outRate:max(0,w.duration-w.inDelay)*plan.inRate) ?? []
+        let bins=IllustrativeMixWave.bars
         let delay=outgoing ? 0:CGFloat(w.inDelay/max(0.001,w.duration))
         let length=outgoing ? CGFloat(w.outLength/max(0.001,w.duration)):1-delay
         let color=outgoing ? outColor:inColor
@@ -305,15 +324,12 @@ struct MixEditorView: View {
                     let step=width*length/CGFloat(max(1,bins.count))
                     var bars=Path()
                     for (i,bin) in bins.enumerated(){
-                        let amplitude=max(1,min(height,CGFloat(bin.peak*0.65+bin.rms)*height))
+                        let amplitude=max(1,min(height,bin*height))
                         let rect=CGRect(x:width*delay+CGFloat(i)*step,y:(height-amplitude)/2,width:max(0.6,step*0.72),height:amplitude)
                         bars.addRect(rect)
                     }
                     context.fill(bars,with:.color(color.opacity(0.38)))
                 }.padding(8)
-                if bins.isEmpty{
-                    Text(preparingFiles ? "Cargando ondas…":"Ondas no disponibles").font(.caption2).foregroundStyle(.secondary).frame(maxWidth:.infinity,maxHeight:.infinity)
-                }
                 ForEach([volume,bass]){curve in
                     let curveColor=curve.bass ? Color.orange:color
                     let points=displayPoints(curve)
@@ -331,7 +347,7 @@ struct MixEditorView: View {
                     }
                 }
                 if preview.playing{
-                    TimelineView(.animation(minimumInterval:1.0/30)){
+                    TimelineView(.animation(minimumInterval:1.0/12)){
                         _ in Rectangle().fill(.white.opacity(0.9)).frame(width:1.5,height:h).position(x:8+w*CGFloat(preview.progress),y:8+h/2)
                     }.allowsHitTesting(false)
                 }
@@ -346,7 +362,7 @@ struct MixEditorView: View {
                     accept(draft)
                 }.onEnded{_ in dragOriginal=nil}
             ).onTapGesture{chooseLane(outgoing)}
-        }.frame(height:146)
+        }.frame(height:132)
     }
     private func graphPoint(_ p:MixPoint,lane:MixPlan.Lane,w:CGFloat,h:CGFloat)->CGPoint{
         let normalized=lane.bass ? (p.v+18)/24:p.v
@@ -360,8 +376,9 @@ struct MixEditorView: View {
     }
     private func chooseLane(_ outgoing:Bool){
         guard chosenLane != outgoing else{return}
-        chosenLane=outgoing;modeSelected=false;pending=false;selectedTime=nil
+        chosenLane=outgoing;modeSelected=true;pending=false;selectedTime=nil
         lane=outgoing ? .outVolume:.inVolume
+        pointTime=0.5;pointValue=MixPlan.curveValue(plan.points(lane),at:pointTime)
     }
     private func chooseMode(bass:Bool){
         guard let outgoing=chosenLane else{return}
@@ -389,22 +406,22 @@ struct MixEditorView: View {
             }
             HStack{
                 Button("Fijar punto"){_ = commitPoint()}.buttonStyle(.borderedProminent)
-                Button("Eliminar punto"){if let selectedTime{preview.stop();plan.removePoint(lane,time:selectedTime);self.selectedTime=nil;pending=false}}.disabled(selectedTime==nil || selectedTime==0 || selectedTime==1)
+                Button("Eliminar punto"){if let selectedTime{stopPreview();plan.removePoint(lane,time:selectedTime);self.selectedTime=nil;pending=false}}.disabled(selectedTime==nil || selectedTime==0 || selectedTime==1)
             }
             if !lane.bass{Button("Copiar layout en bajos"){confirmCopy=true}}
             Button("Eliminar todos los puntos",role:.destructive){confirmReset=true}
         }
     }
     private func selectEndpoint(_ time:Double){selectedTime=time;pointTime=time;pointValue=MixPlan.curveValue(plan.points(lane),at:time);pending=false}
-    private func changePointTime(_ value:Double){guard selectedTime != 0,selectedTime != 1 else{return};preview.stop();pointTime=MixPlan.clamp(value,0,1);pending=true}
-    private func changePointValue(_ value:Double){preview.stop();pointValue=MixPlan.clamp(value,lane.bass ? -18:0,lane.bass ? 6:1);pending=true}
+    private func changePointTime(_ value:Double){guard selectedTime != 0,selectedTime != 1 else{return};stopPreview();pointTime=MixPlan.clamp(value,0,1);pending=true}
+    private func changePointValue(_ value:Double){stopPreview();pointValue=MixPlan.clamp(value,lane.bass ? -18:0,lane.bass ? 6:1);pending=true}
     private func commitPoint()->Bool{
-        preview.stop()
+        stopPreview()
         guard plan.setPoint(lane,time:pointTime,value:pointValue,old:selectedTime) else{error="Máximo 24 puntos por curva.";return false}
         selectedTime=pointTime;pending=false;error=nil;return true
     }
     private func applyPreset(_ name:String){
-        preview.stop()
+        stopPreview()
         var fresh=MixPlan();fresh.duration=plan.duration;fresh.outOffset=plan.outOffset;fresh.inOffset=plan.inOffset;fresh.outRate=plan.outRate;fresh.inRate=plan.inRate
         if name=="Crescendo"{fresh.outVolume=[.init(t:0,v:1),.init(t:0.55,v:0.8),.init(t:1,v:0)];fresh.inVolume=[.init(t:0,v:0),.init(t:0.55,v:0.12),.init(t:1,v:1)]}
         plan=fresh;pending=false;selectedTime=nil;pointTime=0.5;pointValue=MixPlan.curveValue(plan.points(lane),at:pointTime);error=nil;updateLabels()
@@ -458,7 +475,7 @@ struct MixEditorView: View {
     }
     private func shift(out:Bool,by:Double){setMark(out,out ? max(0,window.outStart+by):window.inOffset+by)}
     private func accept(_ proposed:MixPlan,strict:Bool=false){
-        preview.stop()
+        stopPreview()
         do{
             let candidate=try proposed.constrainedMarks(outDuration:outDuration,inDuration:inDuration,outgoingFloor:floor,followingStart:ceiling)
             if strict && (abs(candidate.outOffset-proposed.outOffset)>1e-5 || abs(candidate.inOffset-proposed.inOffset)>1e-5){throw MixPlan.ConstraintError.movesSourceMark}
@@ -468,7 +485,7 @@ struct MixEditorView: View {
         updateLabels()
     }
     private func resize(_ value:Double){
-        preview.stop()
+        stopPreview()
         do{plan=try plan.resized(to:value,outDuration:outDuration,inDuration:inDuration,outgoingFloor:floor,followingStart:ceiling);error=nil}
         catch{self.error=error.localizedDescription}
         updateLabels()
@@ -501,11 +518,19 @@ struct MixEditorView: View {
                 currentCeiling=mix.plan(b.id,following.id).window(outDuration:inDuration,inDuration:following.duration).outStart
             }else if index+2>=ids.count{currentCeiling = .infinity}
             let final=try plan.constrained(outDuration:outDuration,inDuration:inDuration,outgoingFloor:currentFloor,followingStart:currentCeiling)
-            saving=true;preview.stop()
+            saving=true;stopPreview()
             model.edit(LibraryOperation(.mixPair,target:context.playlistID,text:context.pairKey,mixPlan:final)){ok in
                 saving=false
                 if ok{dismiss()}else{error="No se pudo guardar la mezcla localmente. Inténtalo otra vez."}
             }
         }catch{self.error=error.localizedDescription}
+    }
+}
+
+/// Fixed visual guide, independent of every audio file and playback position.
+private enum IllustrativeMixWave {
+    static let bars:[CGFloat]=(0..<96).map{i in
+        let x=Double(i)
+        return CGFloat(0.11+0.77*abs(sin(x*0.79)*cos(x*0.31)+0.22*sin(x*0.15))/1.22)
     }
 }

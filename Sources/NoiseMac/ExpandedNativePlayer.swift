@@ -33,7 +33,19 @@ final class ExpandedNativePlayerView:NSView {
     private let previous=NSButton(),playPause=NSButton(),next=NSButton()
     private let elapsed=NSTextField(labelWithString:"0:00"),remaining=NSTextField(labelWithString:"0:00")
     private let slider=NSSlider(value:0,minValue:0,maxValue:1,target:nil,action:nil)
-    private let lyricPane=ExpandedNativeLyricView()
+    private let lyricHost=NSView()
+    private var lyricPane=ExpandedNativeLyricView()
+    private var mixPane=ExpandedNativeLyricView()
+    private var mixEdges:MixPresentationEdges?
+    private var mixIndex:Int?
+    private var mixArtKey:String?
+    private var mixLyricKey:String?
+    private var mixToken=UUID()
+    private var mixArtwork:CGImage?
+    private var mixTexture:CGImage?
+    private var mixArtTask:Task<Void,Never>?
+    private var mixLyricTask:Task<Void,Never>?
+    private var mixDeadline:TimeInterval?
     private let retry=NSButton(title:"Reintentar",target:nil,action:nil)
     private var timer:Timer?
     private var artworkTask:Task<Void,Never>?
@@ -86,8 +98,10 @@ final class ExpandedNativePlayerView:NSView {
         slider.setAccessibilityLabel("Progreso de reproducción")
         retry.target=self;retry.action=#selector(retryLyrics);retry.isHidden=true
         lyricPane.seek={[weak self] time in self?.player.seek(time)}
+        lyricHost.wantsLayer=true;lyricHost.layer?.masksToBounds=true
+        lyricHost.addSubview(lyricPane);lyricHost.addSubview(mixPane);mixPane.isHidden=true
         // No auxiliary layers cover the exit button.
-        let views:[NSView]=[atmosphere,cover,title,artist,favorite,elapsed,slider,remaining,previous,playPause,next,lyricPane,retry,closeButton]
+        let views:[NSView]=[atmosphere,cover,title,artist,favorite,elapsed,slider,remaining,previous,playPause,next,lyricHost,retry,closeButton]
         for view in views{addSubview(view)}
         log.debug("mounted expanded player")
     }
@@ -117,7 +131,7 @@ final class ExpandedNativePlayerView:NSView {
         artist.font=NSFont.systemFont(ofSize:layout.artistSize,weight:.medium)
         slider.frame=layout.progress;elapsed.frame=layout.elapsed;remaining.frame=layout.remaining
         previous.frame=layout.previous;playPause.frame=layout.play;next.frame=layout.next
-        lyricPane.frame=layout.lyrics;retry.frame=layout.retry
+        lyricHost.frame=layout.lyrics;layoutLyricPanes();retry.frame=layout.retry
 
     }
     override func viewDidMoveToWindow(){
@@ -141,7 +155,7 @@ final class ExpandedNativePlayerView:NSView {
         // The first native layout is allowed to finish before touching playback
         // or requesting artwork/lyrics. Timer callbacks never enter SwiftUI.
         motionAllowed = animationsActive && !UserDefaults.standard.bool(forKey:"noiseDisableMotion") && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        lyricPane.reduceMotion = !motionAllowed
+        lyricPane.reduceMotion = !motionAllowed;mixPane.reduceMotion = !motionAllowed
         atmosphere.setMotionEnabled(motionAllowed)
         let clock=Timer(timeInterval:animationsActive ? 1.0/30:0.25,repeats:true){[weak self] _ in
             MainActor.assumeIsolated{if let self{self.tick()}}
@@ -152,12 +166,12 @@ final class ExpandedNativePlayerView:NSView {
         timer?.invalidate();timer=nil
         atmosphere.setMotionEnabled(false)
         artworkTask?.cancel();artworkTask=nil
-        cancelLyrics()
+        cancelLyrics();discardMixPreview()
         if clear{artKey=nil;lyricKey=nil;didRenderInitialFrame=false;lastControlClock=0}
     }
     func stop(){
         stopped=true;pauseUpdates(clear:true)
-        lyricPane.seek=nil
+        lyricPane.seek=nil;mixPane.seek=nil
     }
     private func cancelLyrics(){
         lyricTask?.cancel();lyricTask=nil;lyricToken=UUID();deadline=nil
@@ -178,8 +192,25 @@ final class ExpandedNativePlayerView:NSView {
         }
         let song=player.track
         let account=model.account?.id ?? "local"
-        let artworkKey=account+"|"+(song?.id ?? "")+"|"+(song?.coverKey ?? "")+"|"+String(model.isOffline)
-        if artKey != artworkKey{
+        let artworkKey=artworkIdentity(song,model:model)
+        let key=lyricIdentity(song,model:model)
+        // The rendered incoming face becomes the primary face, without a
+        // redundant flip or clearing a lyric page that is already prepared.
+        let handoff=mixIndex==player.index && mixIndex != nil && (mixArtKey==artworkKey || mixLyricKey==key)
+        let prefetchedArtwork=handoff && mixArtKey==artworkKey ? mixArtwork:nil
+        let prefetchedTexture=handoff && mixArtKey==artworkKey ? mixTexture:nil
+        if handoff{
+            cover.finishMix(promote:mixArtKey==artworkKey)
+            if mixLyricKey==key,mixPane.hasPage{
+                let upgrade=mixLyricTask != nil
+                cancelLyrics();let previous=lyricPane;lyricPane=mixPane;mixPane=previous
+                lyricPane.seek={[weak self] time in self?.player.seek(time)}
+                mixPane.seek=nil;lyricKey=key;retry.isHidden=true
+                if upgrade,let song{beginLyrics(model.expandedLyricsRequest(for:song))}
+            }
+            discardMixPreview()
+        }
+        if artKey != artworkKey || handoff{
             artKey=artworkKey;current=song
             lastLiked=nil;lastPosition = -1;lastLyricPosition = -1
             title.title=song?.title ?? "Sin canción";artist.title=song?.artistLabel ?? ""
@@ -190,17 +221,28 @@ final class ExpandedNativePlayerView:NSView {
                 cover.clear();setAtmosphere(nil,animated:false)
                 artAccount=account
             }
-            if let song{
+            if let prefetchedArtwork{
+                cover.install(prefetchedArtwork,animated:false,back:false,duration:0)
+                if let prefetchedTexture{setAtmosphere(prefetchedTexture,animated:motionAllowed)}
+                else{
+                    artworkTask=Task{[weak self] in
+                        let work=Task.detached(priority:.utility){ExpandedCoverAtmosphere.texture(from:prefetchedArtwork)}
+                        let texture=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
+                        guard let self,!Task.isCancelled,self.artKey==artworkKey,!self.stopped else{return}
+                        self.setAtmosphere(texture,animated:self.motionAllowed)
+                    }
+                }
+            }else if let song{
                 artworkTask=Task{[weak self,weak model] in
                     let image=await model?.artwork(song,maxPixel:1024)
                     guard let self,!Task.isCancelled,self.artKey==artworkKey,!self.stopped,
                           self.player.track?.id==song.id else{return}
                     guard let cg=image?.cgImage(forProposedRect:nil,context:nil,hints:nil)else{
-                        self.cover.clear();self.setAtmosphere(nil,animated:self.motionAllowed);return
+                        self.cover.clearCurrentArtwork();self.setAtmosphere(nil,animated:self.motionAllowed);return
                     }
                     let raw=UserDefaults.standard.double(forKey:"coverDuration")
                     let seconds=max(0.48,min(2,raw>0 ? raw/1000:0.82))
-                    self.cover.install(cg,animated:self.motionAllowed,back:back,duration:seconds)
+                    self.cover.install(cg,animated:self.motionAllowed && !handoff,back:back,duration:seconds)
                     let work=Task.detached(priority:.utility){ExpandedCoverAtmosphere.texture(from:cg)}
                     let texture=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
                     guard !Task.isCancelled,self.artKey==artworkKey,!self.stopped,self.player.track?.id==song.id else{return}
@@ -208,12 +250,12 @@ final class ExpandedNativePlayerView:NSView {
                 }
             }
         }
-        let key=[account,song?.id ?? "",String(model.isOffline),model.lyricPrefs.effectiveProvider.rawValue,String(model.lyricPrefs.wordSync),String(model.lyricPrefs.preferKanji)].joined(separator:"|")
         if lyricKey != key{
             lyricKey=key;cancelLyrics();retry.isHidden=true
             lyricPane.reset(message:song==nil ? "Sin canción":"Buscando letra…")
             if let song{beginLyrics(model.expandedLyricsRequest(for:song))}
         }
+        updateMixPreview(model:model,now:now)
         if let deadline,now>=deadline{
             cancelLyrics()
             if !lyricPane.hasPage{lyricPane.reset(message:"No se pudo obtener la letra");retry.isHidden=false}
@@ -245,8 +287,97 @@ final class ExpandedNativePlayerView:NSView {
             lastLyricPosition=sample;lastLyricClock=now
         }
         let interpolation=player.playing && !player.loading ? min(0.25,max(0,now-lastLyricClock)):0
-        lyricPane.advance(to:sample+interpolation,clock:now)
-
+        if let clock=player.expandedMixClock,clock.index==player.index,
+           let incoming=clock.incomingIndex,incoming==mixIndex,
+           let position=clock.incomingSeconds,clock.transitionDuration>0{
+            let delta=player.playing && !player.loading ? min(0.25,max(0,now-player.expandedMixSampleTime)):0
+            let progress=min(1,clock.coverProgress+delta/clock.transitionDuration)
+            let edges=MixPresentationEdges(progress:progress,duration:clock.transitionDuration,motion:motionAllowed)
+            if mixEdges != edges{
+                mixEdges=edges;cover.showMix(edges);layoutLyricPanes()
+            }
+            lyricPane.advance(to:min(clock.duration,clock.seconds+delta*clock.rate),clock:now)
+            mixPane.advance(to:position+max(0,delta-clock.incomingDelayRemaining)*clock.incomingRate,clock:now)
+        }else{
+            if mixEdges != nil{
+                mixEdges=nil;cover.finishMix(promote:false);layoutLyricPanes()
+                cover.setMixArtwork(mixArtwork)
+                retry.isHidden=lyricPane.hasPage || deadline != nil || current==nil
+            }
+            lyricPane.advance(to:sample+interpolation,clock:now)
+        }
+    }
+    private func artworkIdentity(_ song:Track?,model:AppModel)->String{
+        (model.account?.id ?? "local")+"|"+(song?.id ?? "")+"|"+(song?.coverKey ?? "")+"|"+String(model.isOffline)
+    }
+    private func lyricIdentity(_ song:Track?,model:AppModel)->String{
+        [model.account?.id ?? "local",song?.id ?? "",String(model.isOffline),model.lyricPrefs.effectiveProvider.rawValue,String(model.lyricPrefs.wordSync),String(model.lyricPrefs.preferKanji)].joined(separator:"|")
+    }
+    private func layoutLyricPanes(){
+        let area=lyricHost.bounds
+        if let edges=mixEdges{
+            retry.isHidden=true
+            let pair=ExpandedMixLyricLayout(size:area.size,edges:edges)
+            lyricPane.frame=pair.outgoing;mixPane.frame=pair.incoming
+            lyricPane.alphaValue=CGFloat(1-edges.exit);mixPane.alphaValue=CGFloat(edges.enter)
+            mixPane.isHidden=false
+        }else{
+            lyricPane.frame=area;lyricPane.alphaValue=1
+            mixPane.isHidden=true;mixPane.alphaValue=1
+        }
+    }
+    private func discardMixPreview(){
+        mixToken=UUID();mixArtTask?.cancel();mixLyricTask?.cancel()
+        mixArtTask=nil;mixLyricTask=nil;mixDeadline=nil
+        mixIndex=nil;mixArtKey=nil;mixLyricKey=nil;mixArtwork=nil;mixTexture=nil
+        mixEdges=nil;cover.finishMix(promote:false);cover.setMixArtwork(nil)
+        mixPane.reset(message:"Buscando letra…");layoutLyricPanes()
+    }
+    private func updateMixPreview(model:AppModel,now:TimeInterval){
+        guard let candidate=player.expandedMixCandidate else{
+            if mixIndex != nil{discardMixPreview()}
+            return
+        }
+        let art=artworkIdentity(candidate.track,model:model),lyrics=lyricIdentity(candidate.track,model:model)
+        if mixIndex==candidate.index,mixArtKey==art,mixLyricKey==lyrics{
+            if let mixDeadline,now>=mixDeadline{
+                mixLyricTask?.cancel();mixLyricTask=nil;self.mixDeadline=nil
+                if !mixPane.hasPage{mixPane.reset(message:"No se pudo obtener la letra")}
+            }
+            return
+        }
+        discardMixPreview();mixIndex=candidate.index;mixArtKey=art;mixLyricKey=lyrics
+        let token=mixToken,song=candidate.track
+        // At most one extra cover and lyric document, exclusively in the
+        // visible expanded player. No additional animation timers.
+        mixArtTask=Task{[weak self,weak model] in
+            let image=await model?.artwork(song,maxPixel:1024)
+            guard let self,!Task.isCancelled,self.mixToken==token,!self.stopped,
+                  let cg=image?.cgImage(forProposedRect:nil,context:nil,hints:nil) else{return}
+            self.mixArtwork=cg;self.cover.setMixArtwork(cg)
+            let work=Task.detached(priority:.utility){ExpandedCoverAtmosphere.texture(from:cg)}
+            let texture=await withTaskCancellationHandler(operation:{await work.value},onCancel:{work.cancel()})
+            guard !Task.isCancelled,self.mixToken==token,!self.stopped else{return}
+            self.mixTexture=texture
+        }
+        let request=model.expandedLyricsRequest(for:song)
+        mixDeadline=now+12
+        mixLyricTask=Task.detached(priority:.utility){[weak self] in
+            await request.run{[weak self] page in
+                await MainActor.run{[weak self] in
+                    guard let self,self.mixToken==token,!self.stopped,self.model?.expandedPlayer==true,
+                          self.model?.account?.id==request.accountID,
+                          let deadline=self.mixDeadline,ProcessInfo.processInfo.systemUptime<deadline else{return}
+                    self.mixPane.install(page)
+                }
+            }
+            guard !Task.isCancelled else{return}
+            await MainActor.run{[weak self] in
+                guard let self,self.mixToken==token,!self.stopped else{return}
+                self.mixDeadline=nil;self.mixLyricTask=nil
+                if !self.mixPane.hasPage{self.mixPane.reset(message:"Sin letra disponible")}
+            }
+        }
     }
     private func setAtmosphere(_ image:CGImage?,animated:Bool){
         atmosphere.setImage(image,animated:animated)

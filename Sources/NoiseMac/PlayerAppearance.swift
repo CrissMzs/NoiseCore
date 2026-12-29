@@ -132,8 +132,8 @@ struct TransportCover:View {
         let scale=side/max(1,min(width,height)),x=(side+gap)/2
         // The central hold follows the audio transition, not an independent timer.
         let seconds=max(0.1,player.coverTransitionDuration)
-        let edge=min(0.24,0.65/seconds),enter=min(1,p/edge),exit=max(0,min(1,(p-(1-edge))/edge))
-        let a=enter*enter*(3-2*enter),b=exit*exit*(3-2*exit)
+        let edges=MixPresentationEdges(progress:p,duration:seconds)
+        let a=edges.enter,b=edges.exit
         return ZStack{
             SongArt(model:model,track:current,radius:radius)
                 .scaleEffect(1+(scale-1)*a).offset(x:-x*a+(-width*0.72+x)*b).opacity(1-b)

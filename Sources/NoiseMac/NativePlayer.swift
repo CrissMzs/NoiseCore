@@ -12,6 +12,16 @@ final class NativePlayer: ObservableObject {
         let progress:Double
     }
     @Published private(set) var coverBlend: CoverBlend?
+    // Private transport sample: no ObservableObject invalidations for the
+    // second lyric clock. Fullscreen reads it on its existing visible timer.
+    private(set) var expandedMixClock:PCMClockSpan.Position?
+    private(set) var expandedMixSampleTime:TimeInterval=0
+    var expandedMixCandidate:(index:Int,track:Track)?{
+        if let blend=coverBlend,queue.indices.contains(blend.index){return (blend.index,queue[blend.index])}
+        guard !remoteDisplay,let mix=activeMix,queue.indices.contains(mix.next),
+              let window=mixPlaybackWindow,position>=max(0,window.outStart-25) else{return nil}
+        return (mix.next,queue[mix.next])
+    }
     @Published private(set) var queue: [Track] = [] {
         didSet{
             let ids=queue.map(\.id)
@@ -523,7 +533,7 @@ final class NativePlayer: ObservableObject {
         promotionTask?.cancel();promotionTask=nil;promotionAttempt=nil
         recoveryTask?.cancel();recoveryTask=nil
         streamEffectTask?.cancel();streamEffectTask=nil;streamEffects=nil
-        coverBlend=nil;usingPCM=false;pcm.stop();resolvedLocal=nil;audibleSegment=nil;seeking=false;currentLocal=false
+        coverBlend=nil;expandedMixClock=nil;usingPCM=false;pcm.stop();resolvedLocal=nil;audibleSegment=nil;seeking=false;currentLocal=false
         player.pause(); playing = false; itemObservation?.invalidate(); itemObservation = nil
         if let finished { NotificationCenter.default.removeObserver(finished) }; finished = nil
         player.replaceCurrentItem(with: nil)
@@ -760,6 +770,8 @@ final class NativePlayer: ObservableObject {
     private func pcmPosition(_ value:PCMClockSpan.Position,playing:Bool,loading:Bool) {
         guard usingPCM,queue.indices.contains(value.index) else{return}
         let blend = value.incomingIndex.map { CoverBlend(index:$0,progress:value.coverProgress) }
+        expandedMixClock = blend == nil ? nil:value
+        if blend != nil{expandedMixSampleTime=ProcessInfo.processInfo.systemUptime}
         let changed=audibleSegment != value.segment
         // The PCM engine retains its 80 ms clock and precise scheduling.
         // Only the published visual interpolation is coalesced while hidden.

@@ -130,7 +130,14 @@ assert 'downloadProgressUpdate' in model
 assert 'MacWindowHost' in (sources/'NoiseMacApp.swift').read_text()
 assert 'model.objectWillChange' not in settings
 assert 'model.objectWillChange' not in main
-assert 'AudioWaveform.envelope' in mix and 'AudioWaveform.read(' not in mix
+assert 'AudioWaveform.envelope' not in mix and 'AudioWaveform.read(' not in mix
+assert 'IllustrativeMixWave.bars' in mix and '.task(id:previewRequest)' in mix
+assert mix.count('model.mixEditorAudio(')==2 and 'guard let request=previewRequest else{return}' in mix
+assert 'timelinePanel' in mix and 'inspectorPanel' in mix
+assert 'ExpandedMixLyricLayout' in presentation and 'MixPresentationEdges' in presentation
+assert 'expandedMixClock' in full and 'clock.incomingSeconds' in full and 'clock.incomingDelayRemaining' in full
+assert 'mixPane.advance' in full and 'cover.showMix(edges)' in full and 'lyricPane=mixPane' in full
+assert 'mixArtTask?.cancel()' in full and 'mixLyricTask?.cancel()' in full
 assert 'private actor MixPreviewOutput' in mix and 'constrainedMarks' in mix
 assert 'libraryWriteQueue.async' in model and 'persistLibrary(updated,completion:completion)' in model
 assert 'Task.detached(priority:.utility)' in settings

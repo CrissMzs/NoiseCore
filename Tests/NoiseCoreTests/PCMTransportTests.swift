@@ -10,12 +10,41 @@ final class PCMTransportTests:XCTestCase {
         let middle = span.position(at:1000+Int64(frames.boundaryFrame/2))
         XCTAssertEqual(middle.incomingIndex,1)
         XCTAssertEqual(middle.coverProgress,0.5,accuracy:0.0001)
+        let elapsed=Double(frames.boundaryFrame/2)/48000
+        XCTAssertEqual(try XCTUnwrap(middle.incomingSeconds),12+elapsed*1.15,accuracy:0.00001)
+        XCTAssertEqual(middle.incomingRate,1.15,accuracy:0.00001)
+        XCTAssertEqual(middle.transitionDuration,Double(frames.boundaryFrame)/48000,accuracy:0.00001)
         XCTAssertNil(span.position(at:1000+Int64(frames.boundaryFrame)).incomingIndex)
         XCTAssertEqual(span.position(at:999+Int64(frames.boundaryFrame)).segment,old)
         XCTAssertEqual(span.position(at:1000+Int64(frames.boundaryFrame)).segment,new)
         XCTAssertEqual(span.position(at:span.end).seconds,frames.incomingContinuation,accuracy:0.000001)
         let next=PCMClockSpan(first:span.end,count:1000,sampleRate:48000,mapping:.straight(index:1,segment:new,start:frames.incomingContinuation,duration:frames.inDuration))
         XCTAssertEqual(next.position(at:next.first).seconds,span.position(at:span.end).seconds,accuracy:0.000001)
+    }
+    func testIncomingLyricClockHonorsDelayedEntryAndHandoff()throws{
+        var plan=MixPlan();plan.duration=8;plan.inOffset = -2;plan.inRate=1.2;plan.outRate=0.9
+        let frames=try TransitionFrames(plan:plan,outDuration:60,inDuration:90,sampleRate:48000)
+        let span=PCMClockSpan(first:0,count:frames.frameCount,sampleRate:48000,mapping:.transition(outgoing:0,outgoingSegment:UUID(),incoming:1,incomingSegment:UUID(),frames:frames))
+        let before=span.position(at:48000)
+        XCTAssertEqual(try XCTUnwrap(before.incomingSeconds),0,accuracy:0.00001)
+        XCTAssertEqual(before.incomingDelayRemaining,1,accuracy:0.00001)
+        let during=span.position(at:3*48000)
+        XCTAssertEqual(try XCTUnwrap(during.incomingSeconds),1.2,accuracy:0.00001)
+        XCTAssertEqual(during.incomingDelayRemaining,0)
+        XCTAssertEqual(during.seconds,frames.window.outStart+3*0.9,accuracy:0.00001)
+        let last=span.position(at:Int64(frames.boundaryFrame-1))
+        let handoff=span.position(at:Int64(frames.boundaryFrame))
+        XCTAssertEqual(try XCTUnwrap(last.incomingSeconds)+plan.inRate/48000,handoff.seconds,accuracy:0.0001)
+        XCTAssertNil(handoff.incomingSeconds)
+    }
+    func testMixPresentationEdgesFollowAudioProgress(){
+        let start=MixPresentationEdges(progress:0,duration:15)
+        let middle=MixPresentationEdges(progress:0.5,duration:15)
+        let end=MixPresentationEdges(progress:1,duration:15)
+        XCTAssertEqual(start.enter,0);XCTAssertEqual(start.exit,0)
+        XCTAssertEqual(middle.enter,1);XCTAssertEqual(middle.exit,0)
+        XCTAssertEqual(end.enter,1);XCTAssertEqual(end.exit,1)
+        XCTAssertEqual(MixPresentationEdges(progress:0.01,duration:15,motion:false),middle)
     }
     func testReaderChunkMatchesWholeRange() async throws {
         let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".caf")
