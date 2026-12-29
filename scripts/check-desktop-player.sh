@@ -178,5 +178,19 @@ assert 'systemNowPlaying.update' in native and 'systemNowPlaying.update' in ios
 assert 'systemNowPlaying.stop()' in native and 'systemNowPlaying.stop()' in ios
 assert 'self.token==request' in system and 'artworkTask?.cancel()' in system
 print('System media: cancellable current-track artwork and native playback metadata (macOS/iOS).')
+assert 'if presentation.contentSuspended{' in host and 'suspendContent(closed:closed)' in model
+assert 'setWindowVisibility(false,parked:true,closed:true)' in window and 'recoverForegroundConnectivity(reopened:wasParked)' in model
+assert 'verifyMembership()' in model and 'artworkRecoveryRevision' in model and 'if self.missingNetwork{self.updateNetwork(false)}' in model
+assert 'epoch=UUID()' in pool and 'for (_,continuation) in abandoned' in pool and 'if epoch==generation{active-=1;drain()}' in pool
+assert 'requiresPCM(preferences:audioPreferences' in native and 'url.isFileURL,needsPCM' in native
+assert 'setBackgroundMode(background)' in native and 'background ? 0.5:0.25' in native and 'backgroundClock ? 0.20:0.08' in pcm
+assert 'let needsTap=enabled' in pcm and 'if meterTapInstalled' in pcm and 'if backgroundClock{engine?.pause()}' in pcm
+reader=(Path('Sources/NoiseCore')/'PCMFileReader.swift').read_text()
+assert 'sourceWindow(first:first,end:end)' in reader and 'if file.framePosition != readFirst' in reader
+assert 'cachedInput=result' in reader and 'max(required,32768)' in reader
+cloud=(Path('Sources/NoiseCore')/'CloudClient.swift').read_text()
+assert 'sign(source,forceRefresh:attempt>0)' in cloud and 'http.statusCode==401 || http.statusCode==403' in cloud
+assert 'guard integrated else{statsStatus="Cambios pendientes";return}' in model and 'persistListeningState(force:true)' in model
+print('Background energy and resume: unloaded window, decoder reuse, conditional PCM, scoped cover requests, bounded network recovery.')
 print('Desktop player: explicit-only expansion, fixed top transport and in-window immersive view.')
 PY

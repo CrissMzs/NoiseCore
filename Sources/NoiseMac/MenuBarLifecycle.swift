@@ -54,7 +54,7 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
         guard let window = notification.object as? NSWindow, window === mainWindow else { return }
         mainWindow = nil
         restoreToken=nil
-        model?.setWindowVisibility(false,parked:true)
+        model?.setWindowVisibility(false,parked:true,closed:true)
         guard !terminating else { return }
         closingToTray = true
         // Let SwiftUI finish closing this window before removing the Dock icon.
@@ -105,7 +105,8 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
     }
     private static let visibilityNotifications:[Notification.Name]=[
         NSWindow.didChangeOcclusionStateNotification,NSWindow.didMiniaturizeNotification,
-        NSWindow.didDeminiaturizeNotification,NSWindow.didBecomeKeyNotification,NSWindow.didBecomeMainNotification
+        NSWindow.didDeminiaturizeNotification,NSWindow.didBecomeKeyNotification,NSWindow.didBecomeMainNotification,
+        NSWindow.didResignKeyNotification
     ]
     @objc private func windowVisibilityChanged(_ notification:Notification){
         if notification.name==NSWindow.didMiniaturizeNotification{restoreToken=nil}
@@ -127,6 +128,7 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
     }
     func applicationDidUnhide(_ notification:Notification){refreshVisibility()}
     func applicationDidBecomeActive(_ notification:Notification){refreshVisibility()}
+    func applicationDidResignActive(_ notification:Notification){refreshVisibility()}
 
     func quit() {
         // Same termination path as Cmd-Q, including the existing offline

@@ -278,6 +278,8 @@ final class AppModel: ObservableObject {
     private var automaticWantedCache:[Track]?
     @Published private(set) var listening=ListeningJournal()
     private var listeningRevision:UInt=0
+    private var listeningWritePending=false
+    private var lastListeningWrite=Date.distantPast
     private var listeningCutoff:String?
     @Published private(set) var capsule:WrappedSummary?
     @Published var annualPreview=false
@@ -489,6 +491,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var recentIDs: [String] = []
     @Published private(set) var homeRecents=HomeRecents()
     @Published private(set) var online = false
+    @Published private(set) var artworkRecoveryRevision:UInt=0
     @Published private(set) var busy = false
     @Published private(set) var syncStatus = "Modo local"
     @Published private(set) var playlistCoverBusy=Set<String>()
@@ -568,6 +571,8 @@ final class AppModel: ObservableObject {
     private let imageMemory = NSCache<NSString, NSImage>()
     private let imageWork=ArtworkWorkPool()
     private(set) var windowVisible=true
+    private var resumeConnectivityTask:Task<Void,Never>?
+    private var lastResumeCheck=Date.distantPast
     private var idleTrimTask:Task<Void,Never>?
     private var generation = UUID()
     @Published private(set) var librarySyncWorking=false
@@ -664,7 +669,7 @@ final class AppModel: ObservableObject {
         }
         player.onListenBoundary={[weak self] reason in
             guard let self else{return}
-            let deltas=self.listenTracker.boundary(reason);self.recordListening(deltas)
+            let deltas=self.listenTracker.boundary(reason);self.recordListening(deltas);self.persistListeningState(force:true)
         }
         player.onMixPreparationRequested={[weak self] in self?.prepareNextAudio()}
         player.onPlaybackCacheCheck={[weak self] in self?.prepareNextAudio()}
@@ -686,34 +691,96 @@ final class AppModel: ObservableObject {
         }
     }
     func prepareWindowPresentation(rebuild:Bool){
-        let wasParked=presentation.windowParked
-        // Closing the native window is not an instruction to open the
-        // expanded player again. Preserve the actual browsing route and audio.
+        let wasParked=presentation.windowParked,wasSuspended=presentation.contentSuspended
+        // Explicit Show is authoritative even if SwiftUI attaches later.
         if rebuild && expandedPlayer{closeExpandedPlayer()}
         setWindowVisibility(true,parked:false)
-        if wasParked || rebuild{presentation.windowContentRevision &+= 1}
+        if (wasParked || rebuild) && !wasSuspended{presentation.windowContentRevision &+= 1}
     }
     private func applyPowerPolicy(){
         let active=ProcessInfo.processInfo.isLowPowerModeEnabled
         if presentation.lowPower != active{presentation.lowPower=active}
         player.setVisualsActive(windowVisible && !active)
     }
-    func setWindowVisibility(_ visible:Bool,parked:Bool){
-        if presentation.windowParked != parked{presentation.windowParked=parked}
-        guard windowVisible != visible else{return}
-        windowVisible=visible;presentation.visualsActive=visible
+    private func suspendContent(closed:Bool){
+        guard !windowVisible,!presentation.contentSuspended else{return}
+        // Keep active edit sheets when the user simply hides/minimizes.
+        // Closing the window explicitly discards its transient presentations.
+        if !closed && (presentation.settings || presentation.mix != nil){return}
+        if closed{presentation.settings=false;presentation.mix=nil}
+        presentation.contentSuspended=true
+    }
+    func setWindowVisibility(_ visible:Bool,parked:Bool,closed:Bool=false){
+        let wasParked=presentation.windowParked,wasVisible=windowVisible
+        if wasParked != parked{presentation.windowParked=parked}
+        // A window that was already occluded may subsequently close. Parking
+        // must still retire its entire SwiftUI tree, even if visibility is unchanged.
+        windowVisible=visible
+        if presentation.visualsActive != visible{presentation.visualsActive=visible}
+        if visible{
+            if presentation.contentSuspended{
+                // Retire canceled artwork jobs/slots from the old window before
+                // a new view can ask for its local and remote covers.
+                imageWork.cancelAll()
+                presentation.contentSuspended=false
+                presentation.windowContentRevision &+= 1
+            }
+            if !wasVisible || wasParked{persistListeningState(force:true);recoverForegroundConnectivity(reopened:wasParked)}
+        }else if parked{
+            suspendContent(closed:closed)
+        }
+        guard wasVisible != visible || wasParked != parked else{return}
         player.setVisualsActive(visible && !presentation.lowPower)
         idleTrimTask?.cancel();idleTrimTask=nil
         adjustArtworkBudget()
-        if visible{
-            // Bring remote state up to date promptly after an idle interval.
-            wakeDeviceSnapshot();accountQueueReplica.wake();roomQueueReplica.wake();share.signal()
-        }else{
-            // The lyrics are a visual request, not part of the audio stream.
+        if !visible{
             if lyricsLoading || lyricsTask != nil{lyricsTask?.cancel();lyricsTask=nil;lyricEpoch=UUID();lyricsLoading=false;lyricsTrackID=nil}
             scheduleIdleTrim()
         }
         pumpDownloads()
+    }
+    /// A network path event is not guaranteed when returning from a long
+    /// tray session or sleep. Read the monitor again and validate the existing
+    /// authenticated session without resetting the player or signing out.
+    private func recoverForegroundConnectivity(reopened:Bool){
+        if missingNetwork && networkMonitor.currentPath.status == .satisfied{updateNetwork(false)}
+        guard !offlinePrefs.offlineOnly,let client,let uid=account?.id else{return}
+        if !isOffline{
+            wakeDeviceSnapshot();accountQueueReplica.wake();roomQueueReplica.wake()
+            startDeviceLoop();share.start();share.signal();inbox.start();friendActivity.start();friendActivity.refresh()
+        }
+        guard resumeConnectivityTask==nil,Date().timeIntervalSince(lastResumeCheck)>=10 else{return}
+        lastResumeCheck=Date()
+        let epoch=generation
+        resumeConnectivityTask=Task{[weak self] in
+            guard let self else{return}
+            defer{if self.generation==epoch{self.resumeConnectivityTask=nil}}
+            for attempt in 0..<2{
+                guard self.generation==epoch,self.account?.id==uid,!Task.isCancelled,!self.offlinePrefs.offlineOnly else{return}
+                do{
+                    _=try await client.verifyMembership()
+                    guard self.generation==epoch,self.account?.id==uid,!Task.isCancelled,!self.offlinePrefs.offlineOnly else{return}
+                    let hadConnection=self.online && !self.missingNetwork
+                    // A successful authenticated request is stronger evidence
+                    // than a stale path notification received during sleep.
+                    if self.missingNetwork{self.updateNetwork(false)}
+                    self.online=true
+                    self.wakeDeviceSnapshot();self.accountQueueReplica.wake();self.roomQueueReplica.wake()
+                    self.share.signal();self.friendActivity.refresh()
+                    if reopened || !hadConnection{self.artworkRecoveryRevision &+= 1}
+                    self.sync();self.syncStats();self.scheduleSocialRefresh()
+                    if self.catalog.isEmpty || self.catalogNeedsFullRefresh{self.refresh()}
+                    else{self.applyCatalogApprovals()}
+                    return
+                }catch{
+                    guard self.generation==epoch,!Task.isCancelled,!self.offlinePrefs.offlineOnly else{return}
+                    self.online=false
+                    if attempt==0,self.windowVisible{
+                        do{try await Task.sleep(for:.seconds(2))}catch{return}
+                    }else{return}
+                }
+            }
+        }
     }
     private func scheduleIdleTrim(){
         guard !windowVisible,idleTrimTask==nil else{return}
@@ -736,7 +803,7 @@ final class AppModel: ObservableObject {
         paletteCache.removeAll();albumCache.removeAll();artistCache.removeAll()
         rankedSearchCache.removeAll();groupedSearchCache.removeAll();featuredSearchCache.removeAll()
         automaticWantedCache=nil;playlistMixIndexes.removeAll();lyricsSession.removeAll()
-        if !recommendationWorking{graphCache=nil;graphCacheOffline=nil}
+        if !recommendationWorking && (constrainedMemory || !player.wantsLocalPlayback){graphCache=nil;graphCacheOffline=nil}
     }
     @Published private(set) var socialDirectory:SocialDirectory?
     @Published private(set) var socialBusy=false
@@ -883,7 +950,8 @@ final class AppModel: ObservableObject {
     lazy var artworkChanges:AnyPublisher<Void,Never> = Publishers.MergeMany([
         signal($account.map{$0?.id}.removeDuplicates()),signal($theme.removeDuplicates()),
         signal($paletteID.removeDuplicates()),signal($coverColors.removeDuplicates()),
-        signal($offlinePrefs.map{$0.offlineOnly}.removeDuplicates()),signal($missingNetwork.removeDuplicates())
+        signal($offlinePrefs.map{$0.offlineOnly}.removeDuplicates()),signal($missingNetwork.removeDuplicates()),
+        signal($artworkRecoveryRevision.removeDuplicates())
     ]).receive(on:RunLoop.main).eraseToAnyPublisher()
     lazy var settingsChanges:AnyPublisher<Void,Never> = Publishers.MergeMany([
         signal($account.removeDuplicates()),signal($config.removeDuplicates()),signal($approvals),
@@ -1069,6 +1137,8 @@ final class AppModel: ObservableObject {
         share.stop(markHost:true);friendActivity.stop();inbox.stop();importer.stop();importGenres.stop();telegram.suspend();karaokeRelay.stop()
         socialRefreshTask?.cancel();socialRefreshTask=nil;socialDirectory=nil;socialBusy=false;socialError=nil;socialFetched = .distantPast;socialPending=false
         generation = UUID()
+        listeningWritePending=false;lastListeningWrite = .distantPast
+        resumeConnectivityTask?.cancel();resumeConnectivityTask=nil;lastResumeCheck = .distantPast
         deltaTask?.cancel();deltaTask=nil;approvedIDs=[];catalogNeedsFullRefresh=false;catalogMutation=false
         selections=[:];selectionBusy=[];selectionSaving=[];selectionOrder=[];searchIndex=MusicSearchIndex([]);rankedSearchCache=[:];groupedSearchCache=[:];featuredSearchCache=[:]
         homeRecents=HomeRecents();searchHistoryTask?.cancel();searchHistoryTask=nil;searchHistory=SearchHistory();search=""
@@ -1722,12 +1792,17 @@ final class AppModel: ObservableObject {
         let cutoff=AnnualWindow.cutoff()
         if listeningCutoff != cutoff{stats.retainCurrentCycles();listeningCutoff=cutoff}
         listening=stats;listeningRevision &+= 1;sessions=localSessions
-        enqueueState(stats,name:"listening")
-        enqueueState(localSessions,name:"sessions")
+        listeningWritePending=true;persistListeningState(force:false)
         let status=localOnly ? "Estadísticas locales":"Cambios pendientes"
         if statsStatus != status{statsStatus=status}
     }
-    func flushListening(){let deltas=listenTracker.flush();recordListening(deltas)}
+    private func persistListeningState(force:Bool){
+        guard listeningWritePending,force || windowVisible || Date().timeIntervalSince(lastListeningWrite)>=15 else{return}
+        listeningWritePending=false;lastListeningWrite=Date()
+        enqueueState(listening,name:"listening")
+        enqueueState(sessions,name:"sessions")
+    }
+    func flushListening(){let deltas=listenTracker.flush();recordListening(deltas);persistListeningState(force:true)}
     func syncStats(){
         guard !isOffline,let client,let uid=account?.id,statsTask==nil else{return}
         let epoch=generation,currentStore=store
@@ -1744,7 +1819,8 @@ final class AppModel: ObservableObject {
                     guard generation==epoch,account?.id==uid,!Task.isCancelled,!isOffline else{return}
                     // Merge arbitrarily large histories off-main. Rebase if a
                     // listening tick arrived while the worker was integrating.
-                    while true{
+                    var integrated=false
+                    for _ in 0..<3{
                         let base=listening,serial=listeningRevision
                         let job=Task.detached(priority:.utility){()->ListeningJournal in
                             var updated=base
@@ -1756,8 +1832,11 @@ final class AppModel: ObservableObject {
                         guard generation==epoch,account?.id==uid,!Task.isCancelled,!isOffline else{return}
                         if serial != listeningRevision{continue}
                         listening=updated;listeningRevision &+= 1;listeningCutoff=AnnualWindow.cutoff()
-                        enqueueState(updated,name:"listening",store:currentStore);break
+                        enqueueState(updated,name:"listening",store:currentStore);integrated=true;break
                     }
+                    // Keep cumulative local counters intact. The next regular
+                    // sync can merge them; never spin a full-history rebase.
+                    guard integrated else{statsStatus="Cambios pendientes";return}
                     if listening.dirty.isEmpty || (answer.snapshot==nil && sent.count<250){break}
                 }
                 statsStatus=listening.dirty.isEmpty ? "Sincronizado":"Cambios pendientes"

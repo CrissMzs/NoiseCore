@@ -29,13 +29,14 @@ final class LocalPCMTransport {
     private var eq:AVAudioUnitEQ?
     private var normalizerUnit:AVAudioUnitEQ?
     private var meter:PCMAudioMeter?
+    private var meterTapInstalled=false
     private var normalizer=AudioNormalizer()
     private var normalizationEnabled=false
     private var visualEnabled=false
     func setVisualMeter(_ value:Bool) {
         guard value != visualEnabled else { return }
         visualEnabled=value
-        meter?.setEnabled(normalizationEnabled || visualEnabled)
+        updateMeter()
     }
     var visualAmplitude:Double { meter?.latestAmplitude() ?? 0 }
     private var normalizerSegment:UUID?
@@ -57,6 +58,7 @@ final class LocalPCMTransport {
     private var pumpTask:Task<Void,Never>?
     private var prepareTask:Task<Void,Never>?
     private var timer:Timer?
+    private var backgroundClock=false
     private var routeObserver:NSObjectProtocol?
     private var ended=false
     private var finishing=false
@@ -99,10 +101,12 @@ final class LocalPCMTransport {
         graph.connect(normalizer,to:graph.mainMixerNode,format:format)
         #endif
         self.meter=meter;normalizerUnit=normalizer
-        meter.setEnabled(normalizationEnabled || visualEnabled)
-        p.installTap(onBus:0,bufferSize:2048,format:format){buffer,_ in meter.capture(buffer)}
         graph.mainMixerNode.outputVolume=level
         engine=graph;node=p
+        #if os(macOS)
+        normalizer.bypass = !normalizationEnabled
+        #endif
+        updateMeter()
         #if os(iOS)
         eq=filter;applyEQ(eqState)
         #endif
@@ -129,14 +133,35 @@ final class LocalPCMTransport {
         setNext(url:nextURL,index:nextIndex,plan:nextPlan,boundaryStart:mixBoundary ? start:nil)
         pump()
     }
+    /// The Mac has no visual meter consumer. Avoid installing a realtime
+    /// audio tap at all unless normalization (or an explicit meter) needs it.
+    private func updateMeter(){
+        let enabled=normalizationEnabled || visualEnabled
+        meter?.setEnabled(enabled)
+        guard let node,let meter else{return}
+        #if os(macOS)
+        let needsTap=enabled
+        #else
+        let needsTap=true
+        #endif
+        guard needsTap != meterTapInstalled else{return}
+        if needsTap{
+            node.installTap(onBus:0,bufferSize:2048,format:node.outputFormat(forBus:0)){buffer,_ in meter.capture(buffer)}
+        }else{node.removeTap(onBus:0)}
+        meterTapInstalled=needsTap
+    }
     func setNormalization(_ enabled:Bool){
         guard normalizationEnabled != enabled else{return}
-        normalizationEnabled=enabled;meter?.setEnabled(enabled || visualEnabled)
+        normalizationEnabled=enabled;updateMeter()
+        #if os(macOS)
+        normalizerUnit?.bypass = !enabled
+        #endif
         normalizer.reset();normalizerSegment=nil;meterClock=0;lastMeasurement=0
         normalizerUnit?.globalGain=0
     }
     private func normalize(segment:UUID,transition:Bool){
-        guard normalizationEnabled,playing,!transition else{
+        guard normalizationEnabled else{return}
+        guard playing,!transition else{
             _=meter?.read();meterClock=0;return
         }
         let now=ProcessInfo.processInfo.systemUptime
@@ -165,30 +190,58 @@ final class LocalPCMTransport {
         }
         eq.bypass = !eqState.enabled
     }
+    func setBackgroundMode(_ enabled:Bool){
+        #if os(macOS)
+        guard backgroundClock != enabled else{return}
+        backgroundClock=enabled
+        timer?.invalidate();timer=nil
+        if active && (wantsPlay || !ready){startClock()}
+        else if active{suspendIdleClock()}
+        #endif
+    }
     private func startClock(){
         guard timer==nil,active else{return}
-        let t=Timer(timeInterval:0.08,repeats:true){[weak self] _ in Task{@MainActor in self?.tick()}}
         #if os(macOS)
-        t.tolerance=0.008
+        // Refill is also driven by played-back buffer completions. A slower
+        // clock in the background does not change scheduled sample boundaries.
+        let t=Timer(timeInterval:backgroundClock ? 0.20:0.08,repeats:true){[weak self] _ in
+            MainActor.assumeIsolated{if let self{self.tick()}}
+        }
+        t.tolerance=backgroundClock ? 0.025:0.008
+        #else
+        let t=Timer(timeInterval:0.08,repeats:true){[weak self] _ in Task{@MainActor in self?.tick()}}
         #endif
         RunLoop.main.add(t,forMode:.common);timer=t
     }
     private func suspendIdleClock(){
         #if os(macOS)
-        if ready && !wantsPlay{timer?.invalidate();timer=nil}
+        if ready && !wantsPlay{
+            timer?.invalidate();timer=nil
+            if backgroundClock{engine?.pause()}
+        }
         #endif
+    }
+    private func playNode(){
+        #if os(macOS)
+        if let engine,!engine.isRunning{
+            do{try engine.start()}catch{fail(error);return}
+        }
+        #endif
+        node?.play()
     }
     func setPlaying(_ play:Bool){
         wantsPlay=play
         if play{startClock()}
-        if play && ready{node?.play()}else{node?.pause()}
+        if play && ready{playNode()}else{node?.pause()}
         tick();suspendIdleClock()
     }
     func stop(){
         epoch=UUID();lookaheadEpoch=UUID()
         timer?.invalidate();timer=nil;prepareTask?.cancel();prepareTask=nil;pumpTask?.cancel();pumpTask=nil
         if let routeObserver{NotificationCenter.default.removeObserver(routeObserver)};routeObserver=nil
-        node?.stop();engine?.stop();node?.removeTap(onBus:0);engine=nil;node=nil;eq=nil
+        node?.stop();engine?.stop()
+        if meterTapInstalled{node?.removeTap(onBus:0);meterTapInstalled=false}
+        engine=nil;node=nil;eq=nil
         normalizerUnit=nil;meter=nil;normalizer.reset();normalizerSegment=nil;meterClock=0;lastMeasurement=0
         source=nil;candidate=nil;nextRequest=nil;pendingMark=nil;queue=[];scheduled=0;completed=0;rendered=0;audibleSegment=nil
         wantsPlay=false;ready=false;ended=false;finishing=false;failed=false
@@ -317,7 +370,7 @@ final class LocalPCMTransport {
                     current.position=min(current.duration,oldPosition+Double(block.frames)/self.rate);self.source=current
                 }
                 if self.epoch==generation,!self.ready,self.scheduled>0 {
-                    self.ready=true;if self.wantsPlay{self.node?.play()}else{
+                    self.ready=true;if self.wantsPlay{self.playNode()}else{
                         #if os(macOS)
                         self.tick();self.suspendIdleClock()
                         #endif

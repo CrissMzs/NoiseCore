@@ -367,12 +367,27 @@ public actor CloudClient {
         return try ArtistPhotoResponse.decode(status:h.statusCode,mime:h.mimeType,cached:h.value(forHTTPHeaderField:"X-Sonora-Photo-Cached")=="1",etag:h.value(forHTTPHeaderField:"ETag"),data:data,previousVersion:automatic ? version:nil)
     }
     public func artwork(_ key: String) async throws -> Data {
-        let url = try await sign("r2:" + key)
-        let (data, response) = try await network.data(from: url)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.mimeType?.hasPrefix("image/") == true,
-              !data.isEmpty, data.count <= 8*1024*1024 else { throw NoiseError.invalidFile }
-        return data
+        let epoch=generation
+        let source="r2:"+key
+        for attempt in 0..<2{
+            try Task.checkCancellation()
+            let url=try await sign(source,forceRefresh:attempt>0)
+            guard epoch==generation else{throw NoiseError.changedAccount}
+            var request=URLRequest(url:url)
+            // A signed cover URL may have expired while the application slept.
+            // Avoid caching a stale HTTP response, and renew it once on denial.
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.timeoutInterval=15
+            let (data,response)=try await network.data(for:request)
+            try Task.checkCancellation()
+            guard epoch==generation else{throw NoiseError.changedAccount}
+            guard let http=response as? HTTPURLResponse else{throw NoiseError.invalidResponse}
+            if attempt==0 && (http.statusCode==401 || http.statusCode==403){continue}
+            guard http.statusCode==200,http.mimeType?.hasPrefix("image/")==true,
+                  !data.isEmpty,data.count<=8*1024*1024 else{throw NoiseError.invalidFile}
+            return data
+        }
+        throw NoiseError.invalidFile
     }
     private func personalCoverRequest(ref:String?,payload:Data?,expectedUID:String)async throws->(Data,HTTPURLResponse){
         let epoch=generation

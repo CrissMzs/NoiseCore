@@ -65,4 +65,31 @@ final class PCMTransportTests:XCTestCase {
         XCTAssertTrue(loud.allSatisfy{abs($0.peak-0.5)<0.01})
     }
 
+    func testSequentialDecoderWindowRefillAndBackwardSeek()async throws{
+        let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".caf")
+        defer{try? FileManager.default.removeItem(at:url)}
+        let rate=44100.0,count=100000
+        let format=try XCTUnwrap(AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:rate,channels:1,interleaved:false))
+        let buffer=try XCTUnwrap(AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(count)))
+        buffer.frameLength=AVAudioFrameCount(count)
+        for i in 0..<count{buffer.floatChannelData![0][i]=Float(sin(Double(i)*0.031)*0.4)}
+        do{let file=try AVAudioFile(forWriting:url,settings:format.settings);try file.write(from:buffer)}
+        let reader=try PCMFileReader(url:url)
+        // Cross several decoder windows, then explicitly seek backwards.
+        let starts=Array(stride(from:0,to:100000,by:8192))+[1000,37013,105000]
+        for offset in starts{
+            let result=try await reader.read(at:Double(offset)/48000,maxFrames:8192)
+            let block=try XCTUnwrap(result)
+            for i in stride(from:0,to:block.frames,by:31){
+                let x=min(Double(count-1),Double(offset+i)*rate/48000)
+                let j=Int(x),k=min(count-1,j+1),t=Float(x-Double(j))
+                let expected=buffer.floatChannelData![0][j]*(1-t)+buffer.floatChannelData![0][k]*t
+                XCTAssertEqual(block.buffer.floatChannelData![0][i],expected,accuracy:0.000002)
+                XCTAssertEqual(block.buffer.floatChannelData![1][i],expected,accuracy:0.000002)
+            }
+        }
+        let unity=try await reader.read(at:1000/rate,maxFrames:1024,outputRate:rate)
+        let block=try XCTUnwrap(unity)
+        for i in 0..<block.frames{XCTAssertEqual(block.buffer.floatChannelData![0][i],buffer.floatChannelData![0][1000+i],accuracy:0.000002)}
+    }
 }

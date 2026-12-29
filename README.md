@@ -1,4 +1,4 @@
-# NøiseCore · 0.84.2
+# NøiseCore · 0.84.3
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,12 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.84.3 — Energía en segundo plano y recuperación de conexión (macOS)
+- El reproductor simple abre archivos locales con AVPlayer, sin crear un grafo PCM; mezclas, gapless, crossfade, voz y normalización local conservan PCM. El lector compartido reutiliza ventanas de muestras sin reposicionar el decodificador en cada bloque; el tap de medición solo se instala si se necesita.
+- Al cerrar la ventana se desmontan sus vistas y tareas; los relojes de presentación son más lentos sin ventana (Share activo conserva su cadencia), se acotan las recomputaciones de estadísticas, se agrupa su escritura en segundo plano y se mantiene la cola.
+- Mostrar vuelve a montar las vistas, libera los slots de solicitudes de portadas canceladas y verifica la sesión y conectividad. Las portadas mantienen el caché en disco y renuevan una vez una URL firmada rechazada. El modo sin conexión elegido por el usuario se respeta.
+- Pruebas de regresión añadidas; falta medir CPU/energía y verificar audio, mezclas y reapertura en una Mac real. Sin cambios de servidor ni de versiones iOS; los lectores y la red de portadas compartidos incorporan las correcciones de bajo nivel.
 
 ## 0.84.2 — Corrección de compilación
 

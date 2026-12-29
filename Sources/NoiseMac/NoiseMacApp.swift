@@ -51,6 +51,7 @@ final class MacPresentationState:ObservableObject {
     @Published var visualsActive=true
     @Published var lowPower=ProcessInfo.processInfo.isLowPowerModeEnabled
     @Published var windowParked=false
+    @Published var contentSuspended=false
     @Published var windowContentRevision:UInt=0
     @Published var settings=false
     @Published var mix:MixEditorContext?
@@ -62,19 +63,25 @@ private struct MacWindowHost:View{
     @State private var themeRevision=0
     var body:some View{
         let _=themeRevision
-        // A parked/occluded window is not an empty view. SwiftUI may retain
-        // this host across close/reopen; the content must be mountable even
-        // before the native window has reported its first visible frame.
-        MainView(model:model).equatable()
-            .id(presentation.windowContentRevision)
-            .preferredColorScheme(.dark)
-            .tint(model.color)
-            .sheet(isPresented:$presentation.settings){SettingsView(model:model)}
-            .sheet(item:$presentation.mix){context in MixEditorView(model:model,context:context)}
-            .onReceive(model.artworkChanges){_ in themeRevision+=1}
-            .environment(\.noiseVisualsActive,presentation.visualsActive && !presentation.lowPower)
-            .environment(\.noiseWindowVisible,presentation.visualsActive)
-            .environment(\.noiseWindowContentActive,!presentation.windowParked)
+        // The native window/probe stays alive outside this host. Remove the
+        // expensive tree, its subscriptions, sheets and view-owned tasks when
+        // there is no audience. Show restores the model-backed route.
+        Group{
+            if presentation.contentSuspended{
+                Color.black
+            }else{
+                MainView(model:model).equatable()
+                    .id(presentation.windowContentRevision)
+                    .sheet(isPresented:$presentation.settings){SettingsView(model:model)}
+                    .sheet(item:$presentation.mix){context in MixEditorView(model:model,context:context)}
+                    .onReceive(model.artworkChanges){_ in themeRevision+=1}
+            }
+        }
+        .preferredColorScheme(.dark)
+        .tint(model.color)
+        .environment(\.noiseVisualsActive,presentation.visualsActive && !presentation.lowPower)
+        .environment(\.noiseWindowVisible,presentation.visualsActive)
+        .environment(\.noiseWindowContentActive,!presentation.contentSuspended)
     }
 }
 

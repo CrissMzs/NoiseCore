@@ -81,4 +81,39 @@ final class DesktopGlassTransportTests:XCTestCase{
         XCTAssertEqual(DesktopSidecarSizing.clamp(420,available:400),28)
         XCTAssertEqual(DesktopSidecarSizing.clamp(420,available:1000),420)
     }
+    @MainActor
+    func testClosingAlreadyOccludedWindowSuspendsContentAndShowKeepsPlayback(){
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        let model=AppModel(rootOverride:root)
+        defer{model.player.stop();model.finishPendingStateWrites();try? FileManager.default.removeItem(at:root)}
+        var prefs=OfflinePreferences();prefs.offlineOnly=true;model.setOfflinePreferences(prefs)
+        let track=Track(id:UUID().uuidString,title:"Fixture",artist:"Fixture",duration:240)
+        model.player.restore(PlaybackSnapshot(trackIDs:[track.id],index:0,position:17,shuffle:false,repeatMode:"off",volume:0.5),tracks:[track.id:track])
+        model.navigate(.album("fixture"))
+        model.setWindowVisibility(false,parked:false)
+        XCTAssertFalse(model.presentation.contentSuspended)
+        model.setWindowVisibility(false,parked:true,closed:true)
+        XCTAssertTrue(model.presentation.contentSuspended)
+        let revision=model.presentation.windowContentRevision
+        model.prepareWindowPresentation(rebuild:true)
+        XCTAssertFalse(model.presentation.contentSuspended)
+        XCTAssertGreaterThan(model.presentation.windowContentRevision,revision)
+        XCTAssertEqual(model.player.track?.id,track.id)
+        XCTAssertEqual(model.player.position,17)
+        XCTAssertEqual(model.route,.album("fixture"))
+    }
+    @MainActor
+    func testOrdinaryPlaybackDoesNotRequireCustomPCMGraph(){
+        var preferences=NativeAudioPreferences()
+        XCTAssertFalse(NativePlayer.requiresPCM(preferences:preferences,hasMix:false,hasVocalBacking:false,mixBoundary:false))
+        XCTAssertTrue(NativePlayer.requiresPCM(preferences:preferences,hasMix:true,hasVocalBacking:false,mixBoundary:false))
+        XCTAssertTrue(NativePlayer.requiresPCM(preferences:preferences,hasMix:false,hasVocalBacking:true,mixBoundary:false))
+        XCTAssertTrue(NativePlayer.requiresPCM(preferences:preferences,hasMix:false,hasVocalBacking:false,mixBoundary:true))
+        preferences.gapless=true
+        XCTAssertTrue(NativePlayer.requiresPCM(preferences:preferences,hasMix:false,hasVocalBacking:false,mixBoundary:false))
+        preferences.gapless=false;preferences.crossfade=6
+        XCTAssertTrue(NativePlayer.requiresPCM(preferences:preferences,hasMix:false,hasVocalBacking:false,mixBoundary:false))
+        preferences.crossfade=0;preferences.normalization=true
+        XCTAssertTrue(NativePlayer.requiresPCM(preferences:preferences,hasMix:false,hasVocalBacking:false,mixBoundary:false))
+    }
 }

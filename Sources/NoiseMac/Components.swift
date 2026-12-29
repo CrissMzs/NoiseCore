@@ -83,7 +83,7 @@ struct ArtistPortrait:View{
             }else{SongArt(model:model,track:fallback,radius:radius)}
         }.clipShape(RoundedRectangle(cornerRadius:radius))
         .aspectRatio(1,contentMode:.fit)
-        .task(id:(model.account?.id ?? "local")+"|"+name+"|"+String(profile)+"|"+model.artistPhotoRevision.uuidString+"|"+String(artworkActive)){
+        .task(id:(model.account?.id ?? "local")+"|"+name+"|"+String(profile)+"|"+model.artistPhotoRevision.uuidString+"|"+String(artworkActive)+"|"+String(model.isOffline)+"|"+String(model.artworkRecoveryRevision)){
             guard !Task.isCancelled else{return}
             image=nil
             guard artworkActive else{return}
@@ -118,7 +118,7 @@ struct SongArt: View {
         let cover=personalCover ?? ""
         return [account,trackID,key,cover].joined(separator:"|")
     }
-    private var taskKey:String{artworkKey+"|"+String(model.isOffline)+"|"+String(pixelSize)+"|"+String(artworkActive)}
+    private var taskKey:String{artworkKey+"|"+String(model.isOffline)+"|"+String(pixelSize)+"|"+String(artworkActive)+"|"+String(model.artworkRecoveryRevision)}
     private func measure(_ size:CGSize){
         let pixels=max(size.width,size.height)*displayScale
         guard pixels.isFinite,pixels>0 else{return}
@@ -131,8 +131,14 @@ struct SongArt: View {
         let key=artworkKey+"|"+String(pixelSize),size=pixelSize
         if loadedKey != key { image=nil;loadedKey=nil }
         var result:NSImage?
-        if let personalCover{result=await model.personalArtwork(personalCover,maxPixel:size)}
-        if result == nil,let track{result=await model.artwork(track,maxPixel:size)}
+        if loadedKey==key,image != nil{return}
+        for attempt in 0..<2{
+            if let personalCover{result=await model.personalArtwork(personalCover,maxPixel:size)}
+            if result == nil,let track{result=await model.artwork(track,maxPixel:size)}
+            if result != nil || model.isOffline || Task.isCancelled || attempt==1 || (track?.coverKey==nil && personalCover==nil){break}
+            do{try await Task.sleep(for:.seconds(1.5))}catch{return}
+            guard artworkActive,artworkKey+"|"+String(pixelSize)==key else{return}
+        }
         guard !Task.isCancelled,artworkActive,artworkKey+"|"+String(pixelSize)==key else{return}
         if let result{
             withAnimation(reduceMotion ? nil:.easeOut(duration:0.20)){image=result;loadedKey=key}

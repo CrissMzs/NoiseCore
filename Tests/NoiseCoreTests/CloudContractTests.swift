@@ -11,10 +11,19 @@ private final class TestVault: SessionVault, @unchecked Sendable {
 }
 private final class FixtureProtocol: URLProtocol {
     static var handler: ((URLRequest) throws -> (Int, JSONValue))?
+    static var imageHandler:((URLRequest)throws->(Int,Data))?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         do {
+            if let handler=Self.imageHandler,let url=request.url,url.path=="/audio"{
+                let (status,bytes)=try handler(request)
+                let response=HTTPURLResponse(url:url,statusCode:status,httpVersion:"HTTP/1.1",headerFields:["Content-Type":"image/png"])!
+                client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+                client?.urlProtocol(self,didLoad:bytes)
+                client?.urlProtocolDidFinishLoading(self)
+                return
+            }
             guard let handler = Self.handler, let url = request.url else { throw NoiseError.invalidResponse }
             let (status, value) = try handler(request)
             let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type":"application/json"])!
@@ -191,4 +200,36 @@ final class CloudContractTests: XCTestCase {
         XCTAssertEqual(result.playlists.first?.id,"remote")
         XCTAssertEqual(result.favorites, ["other",uid])
     }
+    func testArtworkRenewsRejectedSignedURLOnce() async throws{
+        let vault=TestVault(),auth=try authFixture(),uid=uid
+        let worker=deployment.workerUrl,expires=Int(Date().timeIntervalSince1970+3600)
+        let bytes=Data([0x89,0x50,0x4e,0x47]),signatures=TestSignatures()
+        FixtureProtocol.handler={req in
+            switch req.url?.path{
+            case "/auth/v1/token":return (200,auth)
+            case "/me":return (200,.object(["id":.string(uid)]))
+            case "/sign":
+                let attempt=signatures.next()
+                return (200,.object(["url":.string(worker+"/audio?sig=fixture"+String(attempt)+"&expires="+String(expires))]))
+            default:throw NoiseError.invalidResponse
+            }
+        }
+        FixtureProtocol.imageHandler={request in
+            let fresh=request.url?.absoluteString.contains("sig=fixture2")==true
+            return fresh ? (200,bytes):(403,Data())
+        }
+        defer{FixtureProtocol.handler=nil;FixtureProtocol.imageHandler=nil}
+        let cloud=try CloudClient(config:deployment,vault:vault,network:session())
+        _=try await cloud.signIn(email:"test@example.invalid",password:"fake")
+        let result=try await cloud.artwork("fixture.png")
+        XCTAssertEqual(result,bytes)
+        XCTAssertEqual(signatures.count,2)
+    }
+}
+
+private final class TestSignatures:@unchecked Sendable{
+    private let lock=NSLock()
+    private var value=0
+    var count:Int{lock.lock();defer{lock.unlock()};return value}
+    func next()->Int{lock.lock();defer{lock.unlock()};value+=1;return value}
 }

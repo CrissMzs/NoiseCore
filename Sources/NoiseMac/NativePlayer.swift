@@ -55,6 +55,7 @@ final class NativePlayer: ObservableObject {
     func configureShare(active:Bool,both:Bool,guest:Bool){
         let changed=shareSession != active || shareBarrier != both || shareGuest != guest
         shareSession=active;shareBarrier=both;shareGuest=guest
+        if changed{updateBackgroundClocks()}
         if !active{partyNext=nil}
         if changed{updateLookahead(resetCommitted:true);checkPlaybackCache(force:true)}
     }
@@ -223,7 +224,14 @@ final class NativePlayer: ObservableObject {
     private var visualsActive=true
     func setVisualsActive(_ active:Bool){
         // Visual presentation is independent from the audio graph.
+        guard visualsActive != active else{return}
         visualsActive=active
+        updateBackgroundClocks()
+    }
+    private func updateBackgroundClocks(){
+        let background = !visualsActive && !shareSession
+        pcm.setBackgroundMode(background)
+        installTimeObserver(interval:background ? 0.5:0.25)
     }
     var visualAmplitude:Double { playing ? (usingPCM ? pcm.visualAmplitude:streamEffects?.amplitude ?? 0) : 0 }
     private var streamEffects:StreamAudioEffects?
@@ -232,6 +240,8 @@ final class NativePlayer: ObservableObject {
     private var audibleSegment:UUID?
     private var resolvedLocal:URL?
     private var timer: Any?
+    private var timeObserverInterval:Double=0
+    private var timeObserverEpoch=UUID()
     private var finished: NSObjectProtocol?
     private var itemObservation: NSKeyValueObservation?
     private var statusObservation: NSKeyValueObservation?
@@ -251,19 +261,7 @@ final class NativePlayer: ObservableObject {
     init() {
         player.volume = Float(volume)
         player.automaticallyWaitsToMinimizeStalling = true
-        timer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
-            Task { @MainActor in
-                guard let self,!self.usingPCM,self.player.currentItem != nil else { return }
-                if time.seconds.isFinite,abs(self.position-max(0,time.seconds))>=0.01 { self.position = max(0, time.seconds) }
-                if abs(self.position-self.lastProgressPosition)>0.45{self.lastProgressAt=Date();self.lastProgressPosition=self.position;self.recoveryAttempts=0}
-                if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, self.duration != d { self.duration = d }
-                if self.playing,!self.seeking,let song=self.track{
-                    self.onListenSample?(song,self.listenEntry,self.position,self.duration,1,self.currentLocal)
-                }
-                self.publishNowPlaying()
-                self.saveSnapshot()
-            }
-        }
+        installTimeObserver(interval:0.25)
         statusObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self,!self.usingPCM,!self.remoteDisplay else { return }
@@ -293,6 +291,25 @@ final class NativePlayer: ObservableObject {
             self.load(song,offset:self.position,play:self.wantsPlay,preferPCM:false,continuation:true)
         }
         setupRemoteCommands()
+    }
+    private func installTimeObserver(interval:Double){
+        guard timer==nil || interval != timeObserverInterval else{return}
+        if let timer{player.removeTimeObserver(timer)}
+        timeObserverInterval=interval
+        let epoch=UUID();timeObserverEpoch=epoch
+        timer = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: interval, preferredTimescale: 600), queue: .main) { [weak self] time in
+            Task { @MainActor in
+                guard let self,self.timeObserverEpoch==epoch,!self.usingPCM,self.player.currentItem != nil else { return }
+                if time.seconds.isFinite,abs(self.position-max(0,time.seconds))>=0.01 { self.position = max(0, time.seconds) }
+                if abs(self.position-self.lastProgressPosition)>0.45{self.lastProgressAt=Date();self.lastProgressPosition=self.position;self.recoveryAttempts=0}
+                if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, self.duration != d { self.duration = d }
+                if self.playing,!self.seeking,let song=self.track{
+                    self.onListenSample?(song,self.listenEntry,self.position,self.duration,1,self.currentLocal)
+                }
+                self.publishNowPlaying()
+                self.saveSnapshot()
+            }
+        }
     }
     func restore(_ saved: PlaybackSnapshot, tracks: [String: Track]) {
         guard saved.trackIDs.indices.contains(saved.index), let song = tracks[saved.trackIDs[saved.index]] else { return }
@@ -340,6 +357,11 @@ final class NativePlayer: ObservableObject {
         load(tracks[initial],offset:offset,play:play)
         onNeedRecommendations?()
     }
+    /// Ordinary local music can use Apple's optimized AVPlayer decoder.
+    /// Reserve the custom 48 kHz PCM graph for features that actually need it.
+    static func requiresPCM(preferences:NativeAudioPreferences,hasMix:Bool,hasVocalBacking:Bool,mixBoundary:Bool)->Bool{
+        hasMix || hasVocalBacking || mixBoundary || preferences.gapless || preferences.crossfade>0 || preferences.normalization
+    }
     func load(_ song: Track, offset: Double = 0, play: Bool = true, preferPCM:Bool=true,continuation:Bool=false,recovering:Bool=false,mixBoundary:Bool=false) {
         if !recovering{recoveryAttempts=0}
         recoveryTask?.cancel();recoveryTask=nil
@@ -371,7 +393,9 @@ final class NativePlayer: ObservableObject {
                 try Task.checkCancellation()
                 guard generation == epoch else { return }
                 currentLocal=url.isFileURL;streamOpenedAt=Date()
-                if preferPCM,!airPlayMode,url.isFileURL {
+                let needsPCM=Self.requiresPCM(preferences:audioPreferences,hasMix:activeMix != nil,
+                    hasVocalBacking:url.isFileURL && vocals?(url) != nil,mixBoundary:mixBoundary)
+                if preferPCM,!airPlayMode,url.isFileURL,needsPCM {
                     usingPCM=true;resolvedLocal=url
                     do {
                         let actualMix=mixForCurrent;if activeMix != actualMix{activeMix=actualMix}
@@ -466,6 +490,11 @@ final class NativePlayer: ObservableObject {
         var prefs=audioPreferences;prefs.equalizer.enabled=false;return prefs
     }
     private func updateStreamEffects(){
+        if !audioPreferences.normalization{
+            streamEffectTask?.cancel();streamEffectTask=nil
+            if streamEffects != nil{player.currentItem?.audioMix=nil;streamEffects=nil}
+            return
+        }
         if let streamEffects{streamEffects.configure(macAudioPreferences,visual:false)}
         else if !usingPCM,let item=player.currentItem,item.status == .readyToPlay{
             prepareStreamEffects(item,epoch:generation)
@@ -645,7 +674,7 @@ final class NativePlayer: ObservableObject {
     /// A slow graph or cache never stops the stream to wait for a mix.
     func refreshPreparedAudio(){
         updateLookahead(resetCommitted:false)
-        guard !airPlayMode,!usingPCM,!currentLocal,wantsLocalPlayback,playing,!loading,!seeking,flight==nil,
+        guard !airPlayMode,!usingPCM,wantsLocalPlayback,playing,!loading,!seeking,flight==nil,
               promotionTask==nil,promotionAttempt != generation,let song=track,let mix=activeMix,
               queue.indices.contains(mix.next),let current=localURL?(song),let next=localURL?(queue[mix.next]),
               let window=mixPlaybackWindow,window.outStart-position>4 else{return}
@@ -724,7 +753,7 @@ final class NativePlayer: ObservableObject {
     }
     func refreshMix(){
         if let id=originPlaylist,shuffle,let next=sequentialNext(),mixPlanProvider?(id,queue,index,next) != nil {shuffle=false}
-        updateLookahead(resetCommitted:false)
+        refreshPreparedAudio()
         onMixPreparationRequested?()
     }
     var onMixPreparationRequested:(()->Void)?

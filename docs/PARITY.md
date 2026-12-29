@@ -359,3 +359,10 @@ Código implementado: presencia por instalación con caducidad de 45 s, control 
 ## 0.84.2 — Compilación
 
 Centro de actividades: usa ImportGenreIndexer del núcleo compartido. Capturas explícitas para las tareas de letras y subida en Swift. Sin cambios en el flujo de descargas.
+
+## 0.84.3 — Energía y recuperación de ventana (macOS)
+- AVPlayer para reproducción local ordinaria; PCM reservado a funciones de mezcla, gapless, crossfade, voz, normalización o seek explícito de mezcla. Sin cambio en resolución local-first ni precarga ±2. Los cambios de audio que requieran PCM se aplican a la siguiente pista si no hay preparación actual compatible; las mezclas explícitas pueden usar la promoción existente durante reproducción.
+- Ventanas PCM de lectura secuencial, bypass de normalizador sin activar, tap condicional y reloj de audio de presentación reducido sin ventana, con cadencia original en Share activo. Pausa el grafo PCM de fondo cuando está listo y pausado.
+- La ventana cerrada libera jerarquía; Mostrar remonta con ruta y estado de audio del modelo. En ocultación/minimización se conserva una hoja de edición activa. Slot de portadas por generación; recuperación autenticada de red y reintento acotado de portada firmada rechazada. Se respeta modo sin conexión explícito.
+- Se limita a tres rebases de historial por respuesta de estadísticas; no se descartan acumulados. Escritura de sesiones/escuchas cada 15 s aproximadamente sin ventana y al pausar, cambiar de canción, volver a la ventana o salir.
+- Comprobación estática local y casos de regresión nuevos para política PCM, continuidad de muestras, cancelación de portadas, renovación de firma y cierre/reapertura. Compilación y medición de consumo real pendientes. No se tocó el backend, la PWA ni las pantallas iOS.

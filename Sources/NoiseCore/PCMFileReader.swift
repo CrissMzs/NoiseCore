@@ -16,12 +16,18 @@ public actor PCMFileReader {
     public nonisolated let sampleRate:Double
     public nonisolated let duration:Double
     private let file:AVAudioFile
+    private let sourceLength:AVAudioFramePosition
+    // One bounded decoder window. Adjacent requests reuse interpolation
+    // samples, and read the next PCM frames without resetting MP3/AAC decode.
+    private var cachedInput:AVAudioPCMBuffer?
+    private var cachedFirst:AVAudioFramePosition=0
     public init(url:URL) throws {
         guard url.isFileURL else{throw NoiseError.invalidFile}
         file=try AVAudioFile(forReading:url,commonFormat:.pcmFormatFloat32,interleaved:false)
         sampleRate=file.processingFormat.sampleRate
-        guard (8000...192000).contains(sampleRate),(1...2).contains(file.processingFormat.channelCount),file.length>0 else{throw NoiseError.invalidFile}
-        duration=Double(file.length)/sampleRate
+        sourceLength=file.length
+        guard (8000...192000).contains(sampleRate),(1...2).contains(file.processingFormat.channelCount),sourceLength>0 else{throw NoiseError.invalidFile}
+        duration=Double(sourceLength)/sampleRate
     }
     public func read(at seconds:Double,maxFrames:Int,outputRate:Double=48000) throws -> PCMBlock? {
         try Task.checkCancellation()
@@ -33,22 +39,70 @@ public actor PCMFileReader {
               let output=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(frames)),
               let out=output.floatChannelData else{throw NoiseError.invalidFile}
         let start=seconds*sampleRate, step=sampleRate/outputRate
-        let first=Int64(start.rounded(.down)), end=min(file.length, Int64((start+Double(frames-1)*step).rounded(.down))+2)
-        let n=end-first
-        guard n>0,n<=Int64(UInt32.max),let input=AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:AVAudioFrameCount(n)) else{throw NoiseError.invalidFile}
-        file.framePosition=first;try file.read(into:input,frameCount:AVAudioFrameCount(n))
+        let first=Int64(start.rounded(.down)),end=min(sourceLength,Int64((start+Double(frames-1)*step).rounded(.down))+2)
+        guard first<end else{return nil}
+        let (input,inputFirst)=try sourceWindow(first:first,end:end)
         guard input.frameLength>0,let samples=input.floatChannelData else{throw NoiseError.invalidFile}
-        let channels=Int(file.processingFormat.channelCount),maxIndex=Int(input.frameLength)-1
-        for i in 0..<frames {
-            let source=min(Double(maxIndex),max(0,start-Double(first)+Double(i)*step))
-            let j=Int(source),k=min(maxIndex,j+1),t=Float(source-Double(j))
-            for channel in 0..<2 {
-                let data=samples[min(channel,channels-1)]
-                out[channel][i]=data[j]*(1-t)+data[k]*t
+        let maxIndex=Int(input.frameLength)-1,channels=Int(file.processingFormat.channelCount)
+        let left=samples[0],right=samples[channels-1]
+        let relative=start-Double(inputFirst)
+        // The unity-rate, sample-aligned case needs no interpolation at all.
+        let aligned=Int(relative.rounded())
+        if sampleRate==outputRate,abs(relative-Double(aligned))<0.000001,
+           aligned>=0,aligned+frames<=Int(input.frameLength){
+            out[0].update(from:left.advanced(by:aligned),count:frames)
+            out[1].update(from:right.advanced(by:aligned),count:frames)
+        }else{
+            for i in 0..<frames{
+                let source=min(Double(maxIndex),max(0,relative+Double(i)*step))
+                let j=Int(source),k=min(maxIndex,j+1),t=Float(source-Double(j))
+                out[0][i]=left[j]*(1-t)+left[k]*t
+                out[1][i]=right[j]*(1-t)+right[k]*t
             }
         }
         output.frameLength=AVAudioFrameCount(frames)
         return PCMBlock(output)
+    }
+    /// Keep streaming decoder state between sequential calls. A real seek
+    /// still resets AVAudioFile; the overlapping interpolation endpoint does
+    /// not. Cache at most one read-ahead window, never a whole song.
+    private func sourceWindow(first:AVAudioFramePosition,end:AVAudioFramePosition)throws->(AVAudioPCMBuffer,AVAudioFramePosition){
+        let previous=cachedInput
+        let previousEnd=cachedFirst+Int64(previous?.frameLength ?? 0)
+        if let previous,first>=cachedFirst,end<=previousEnd{return (previous,cachedFirst)}
+        let required=end-first
+        let capacity=min(sourceLength-first,max(required,32768))
+        guard capacity>0,capacity<=Int64(UInt32.max),
+              let result=AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:AVAudioFrameCount(capacity)),
+              let output=result.floatChannelData else{throw NoiseError.invalidFile}
+        let overlap=first>=cachedFirst && first<previousEnd ? min(capacity,previousEnd-first):0
+        let channels=Int(file.processingFormat.channelCount)
+        if overlap>0,let input=previous?.floatChannelData{
+            let offset=Int(first-cachedFirst)
+            for channel in 0..<channels{output[channel].update(from:input[channel].advanced(by:offset),count:Int(overlap))}
+        }
+        let readFirst=first+overlap,left=capacity-overlap
+        var length=overlap
+        if left>0{
+            try Task.checkCancellation()
+            if file.framePosition != readFirst{file.framePosition=readFirst}
+            if overlap==0{
+                try file.read(into:result,frameCount:AVAudioFrameCount(left))
+                guard result.frameLength>0 else{throw NoiseError.invalidFile}
+                cachedInput=result;cachedFirst=first
+                return (result,first)
+            }
+            guard let tail=AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:AVAudioFrameCount(left)) else{throw NoiseError.invalidFile}
+            try file.read(into:tail,frameCount:AVAudioFrameCount(left))
+            if let input=tail.floatChannelData,tail.frameLength>0{
+                for channel in 0..<channels{output[channel].advanced(by:Int(overlap)).update(from:input[channel],count:Int(tail.frameLength))}
+                length+=Int64(tail.frameLength)
+            }
+        }
+        guard length>0 else{throw NoiseError.invalidFile}
+        result.frameLength=AVAudioFrameCount(length)
+        cachedInput=result;cachedFirst=first
+        return (result,first)
     }
 }
 /// A render timeline, not the wall clock, controls what song is presented.
