@@ -122,6 +122,7 @@ struct MixEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var preview=MixPreview()
     @State private var plan:MixPlan
+    @State private var basePlan:MixPlan
     @State private var lane:MixPlan.Lane = .outVolume
     @State private var chosenLane:Bool?=true
     @State private var modeSelected=true
@@ -142,6 +143,7 @@ struct MixEditorView: View {
     init(model:AppModel,context:MixEditorContext){
         self.model=model;self.context=context
         _plan=State(initialValue:context.initial)
+        _basePlan=State(initialValue:context.initial)
         _pointValue=State(initialValue:MixPlan.curveValue(context.initial.outVolume,at:0.5))
         let w=context.initial.window(outDuration:context.a.duration,inDuration:context.b.duration)
         _outgoingMark=State(initialValue:MixPlan.label(w.outStart))
@@ -194,6 +196,14 @@ struct MixEditorView: View {
             }
         }
         .onReceive(model.$account){member in if member?.id != context.accountID{stopPreview();dismiss()}}
+        .onReceive(model.$libraryRevision.dropFirst().receive(on:RunLoop.main)){_ in
+            guard !saving,let p=model.playlist(context.playlistID)else{return}
+            let latest=model.mixIndex(p).storedPlan(key:context.pairKey) ?? MixPlan()
+            guard latest != basePlan else{return}
+            if plan==basePlan,!pending{
+                stopPreview();plan=latest;basePlan=latest;selectedTime=nil;updateLabels();pointValue=MixPlan.curveValue(plan.points(lane),at:pointTime)
+            }else{error="La transición cambió en otro dispositivo. Cierra y abre para revisar la versión nueva antes de guardar."}
+        }
         .onDisappear{stopPreview();let root=workRoot;Task.detached(priority:.utility){try? FileManager.default.removeItem(at:root)}}
         .confirmationDialog("¿Copiar layout en bajos?",isPresented:$confirmCopy,titleVisibility:.visible){
             Button("Copiar"){stopPreview();plan.copyVolumeToBass(outgoing:lane.outgoing);pending=false;selectedTime=nil}
@@ -510,6 +520,7 @@ struct MixEditorView: View {
                   let index=playlist.trackIDs.firstIndex(of:a.id),playlist.trackIDs.indices.contains(index+1),
                   playlist.trackIDs[index+1]==b.id else{error="La playlist cambió.";return}
             let ids=playlist.trackIDs,mix=model.mixIndex(playlist)
+            guard (mix.storedPlan(key:context.pairKey) ?? MixPlan())==basePlan else{error="La transición cambió en otro dispositivo. Cierra y abre antes de guardar.";return}
             var currentFloor=floor,currentCeiling=ceiling
             if index>0,let previous=model.track(ids[index-1]){
                 let p=mix.plan(previous.id,a.id);currentFloor=p.incomingFloor(p.window(outDuration:previous.duration,inDuration:outDuration))

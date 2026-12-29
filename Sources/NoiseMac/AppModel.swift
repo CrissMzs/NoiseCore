@@ -597,6 +597,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var karaokeSourceID:String?
     private var karaokeSourceEpoch=UUID()
     private var autoSync: Task<Void, Never>?
+    private var libraryPoll:Task<Void,Never>?
     private var history: [Route] = []
 
     init(rootOverride:URL?=nil) {
@@ -725,7 +726,7 @@ final class AppModel: ObservableObject {
                 presentation.contentSuspended=false
                 presentation.windowContentRevision &+= 1
             }
-            if !wasVisible || wasParked{persistListeningState(force:true);recoverForegroundConnectivity(reopened:wasParked)}
+            if !wasVisible || wasParked{persistListeningState(force:true);sync();recoverForegroundConnectivity(reopened:wasParked)}
         }else if parked{
             suspendContent(closed:closed)
         }
@@ -985,16 +986,16 @@ final class AppModel: ObservableObject {
     lazy var layoutChanges:AnyPublisher<Void,Never> = Publishers.MergeMany([
         signal($catalog),signal($local),signal($libraryRevision),signal($downloadIDs),
         signal($automaticDownloads.removeDuplicates()),signal($recentIDs),signal($homeRecents),
-        signal($account),signal($config),signal($online.removeDuplicates()),signal($syncStatus.removeDuplicates()),
+        signal($account.removeDuplicates()),signal($config.removeDuplicates()),signal($online.removeDuplicates()),
         signal($busy.removeDuplicates()),signal($catalogMutation.removeDuplicates()),signal($playlistCoverBusy),
         signal($homeLayout),signal($linked),signal($linkedBusy),signal($searchHistory),
         signal($folderName),signal($scanningFolder),signal($provider),signal($spotify),signal($spotifyID),
         signal($storeEnabled),signal($theme),signal($paletteID),signal($coverColors),
         signal($offlinePrefs.map{$0.offlineOnly}.removeDuplicates()),signal($missingNetwork.removeDuplicates()),
-        signal($shareTarget),signal($bookmarkTrack),signal($socialDirectory),signal($selections),
+        signal($shareTarget),signal($bookmarkTrack),signal($socialDirectory.removeDuplicates()),signal($selections),
         signal(share.$snapshot.map{$0?.room?.party != nil}.removeDuplicates()),signal($unreadChats),signal($approvals),
         signal($discoveryRevision),signal($listening.map{$0.rows.count}.removeDuplicates())
-    ]).throttle(for:.milliseconds(60),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main).eraseToAnyPublisher()
+    ]).throttle(for:.milliseconds(180),scheduler:RunLoop.main,latest:true).receive(on:RunLoop.main).eraseToAnyPublisher()
     lazy var navigationChanges:AnyPublisher<Void,Never> = Publishers.MergeMany([
         signal($route.removeDuplicates()),signal($search.removeDuplicates())
     ]).receive(on:RunLoop.main).eraseToAnyPublisher()
@@ -1085,7 +1086,19 @@ final class AppModel: ObservableObject {
         scheduleAutoSync()
     }
     private func scheduleAutoSync() {
-        autoSync?.cancel()
+        autoSync?.cancel();libraryPoll?.cancel()
+        libraryPoll=Task{[weak self] in
+            while !Task.isCancelled{
+                guard let self else{return}
+                if self.account != nil,!self.isOffline,self.syncTask==nil,let client=self.client,
+                   self.windowVisible || self.player.wantsLocalPlayback{
+                    let epoch=self.generation
+                    if !self.journal.pending.isEmpty{self.sync()}
+                    else if (try? await client.libraryHasChanges())==true,self.generation==epoch,!self.isOffline{self.sync()}
+                }
+                do{try await Task.sleep(for:.seconds(8),tolerance:.seconds(1))}catch{return}
+            }
+        }
         autoSync = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(300))

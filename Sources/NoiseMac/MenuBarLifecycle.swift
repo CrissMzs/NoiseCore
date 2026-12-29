@@ -43,7 +43,8 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
         window.backgroundColor = .clear
         window.titlebarAppearsTransparent=false
         window.titleVisibility = .visible
-        NSApp.setActivationPolicy(.regular)
+        if NSApp.activationPolicy() != .regular{NSApp.setActivationPolicy(.regular)}
+        if restoreToken != nil{model?.prepareWindowPresentation(rebuild:false)}
         NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
                                                name: NSWindow.willCloseNotification, object: window)
         for name in Self.visibilityNotifications{NotificationCenter.default.addObserver(self,selector:#selector(windowVisibilityChanged(_:)),name:name,object:window)}
@@ -90,6 +91,10 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
         }
         DispatchQueue.main.asyncAfter(deadline:.now()+1.4){[weak self] in
             guard let self,self.restoreToken==token else{return}
+            if let window=self.mainWindow,!window.isMiniaturized,!NSApp.isHidden{
+                window.makeKeyAndOrderFront(nil)
+                self.model?.prepareWindowPresentation(rebuild:false)
+            }
             self.restoreToken=nil
             self.refreshVisibility()
         }
@@ -116,10 +121,15 @@ final class MenuBarLifecycle: NSObject, NSApplicationDelegate {
         guard let model else{return}
         let visible=mainWindow.map{!NSApp.isHidden && !$0.isMiniaturized && $0.isVisible && ($0.isKeyWindow || $0.occlusionState.contains(.visible) || $0.attachedSheet?.occlusionState.contains(.visible)==true)} ?? false
         if restoreToken != nil{
-            if !visible{return}
-            restoreToken=nil
+            // AppKit emits transient visibility/occlusion notifications after
+            // switching activation policy. Keep the mounted tree for the
+            // entire restore transaction, even after the first visible frame.
+            if visible{model.setWindowVisibility(true,parked:false)}
+            return
         }
-        let parked=mainWindow.map{NSApp.isHidden || $0.isMiniaturized || !$0.isVisible} ?? true
+        // A transient isVisible=false is not a close or a minimize. Only
+        // explicit parking can replace the content with the suspended view.
+        let parked=mainWindow.map{NSApp.isHidden || $0.isMiniaturized} ?? closingToTray
         model.setWindowVisibility(visible,parked:parked)
     }
     func applicationDidHide(_ notification:Notification){

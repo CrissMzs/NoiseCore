@@ -40,6 +40,7 @@ public actor CloudClient {
     private let vault: SessionVault
     private var session: AuthSession?
     private var generation = UUID()
+    private var knownLibraryVersion:(epoch:UUID,value:String?)?
     private var importSnapshot:(epoch:UUID,uid:String,at:Date,rows:[Track])?
     private var importHealth:(epoch:UUID,at:Date)?
     private var refreshFlight: (UUID, Task<AuthSession, Error>)?
@@ -427,6 +428,18 @@ public actor CloudClient {
         guard (try JSONDecoder().decode(JSONValue.self,from:bytes))["ref"].string==ref else{throw NoiseError.invalidResponse}
         return ref
     }
+    /// Cheap revision check: never download the full library when unchanged.
+    public func libraryHasChanges() async throws -> Bool {
+        guard let uid=session?.user.id else{throw NoiseError.noSession}
+        let epoch=generation
+        let result=try await authorized(path:"/rest/v1/sonora_library",worker:false,
+            query:[URLQueryItem(name:"select",value:"updated_at"),URLQueryItem(name:"user_id",value:"eq."+uid)])
+        guard generation==epoch,session?.user.id==uid else{throw NoiseError.changedAccount}
+        guard let rows=result.array,rows.count<=1,rows.isEmpty || rows[0]["updated_at"].string != nil else{throw NoiseError.invalidResponse}
+        let version=rows.first?["updated_at"].string
+        guard let known=knownLibraryVersion,known.epoch==epoch else{return true}
+        return known.value != version
+    }
     public func readLibrary() async throws -> VersionedLibrary {
         guard let uid = session?.user.id else { throw NoiseError.noSession }
         let result = try await authorized(path: "/rest/v1/sonora_library", worker: false,
@@ -443,7 +456,7 @@ public actor CloudClient {
         guard let uid=session?.user.id else{throw NoiseError.noSession}
         var remote = try await readLibrary()
         var uploaded:[String:String]=[:]
-        if operations.isEmpty { return remote.snapshot }
+        if operations.isEmpty { guard generation==epoch,session?.user.id==uid else{throw NoiseError.changedAccount};knownLibraryVersion=(epoch,remote.version);return remote.snapshot }
         for _ in 0..<8 {
             try Task.checkCancellation()
             guard generation == epoch else { throw NoiseError.changedAccount }
@@ -476,9 +489,9 @@ public actor CloudClient {
                 guard generation==epoch,session?.user.id==uid else{throw NoiseError.changedAccount}
                 guard verified.snapshot.raw["bookmarks"].array != nil else{throw NoiseError.invalidConfiguration("El servidor no confirmó los marcadores. Se conservan sin sincronizar.")}
                 if verified.version==result["version"].string,verified.snapshot.bookmarks != merged.bookmarks.filter({!$0.track.hasPrefix("local-")}) {throw NoiseError.conflict}
-                return verified.snapshot
+                knownLibraryVersion=(epoch,verified.version);return verified.snapshot
             }
-            return merged
+            knownLibraryVersion=(epoch,result["version"].string);return merged
         }
         throw NoiseError.conflict
     }

@@ -109,7 +109,7 @@ struct AudioOrbit:View {
     var animate:Bool
     @Environment(\.noiseVisualsActive) private var visualsActive
     var body:some View {
-        TimelineView(.animation(minimumInterval:1.0/24,paused:!visualsActive || !animate || !player.playing || !player.usingPCM)) { clock in
+        TimelineView(.animation(minimumInterval:1.0/12,paused:!visualsActive || !animate || !player.playing || !player.usingPCM)) { clock in
             let amplitude=animate ? min(1,max(0,player.visualAmplitude*2.2)):0
             Canvas { context,size in
                 let center=CGPoint(x:size.width/2,y:size.height/2)

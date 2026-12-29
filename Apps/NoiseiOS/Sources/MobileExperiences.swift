@@ -291,15 +291,18 @@ struct MobileMixEditor:View{
     let playlist:Playlist
     @State private var selected=0
     @State private var plan=MixPlan()
+    @State private var basePlan=MixPlan()
     @State private var message=""
     @State private var waveA:[WaveformBin]=[]
     @State private var waveB:[WaveformBin]=[]
-    private var tracks:[Track]{model.rows(playlist.trackIDs)}
+    private var currentPlaylist:Playlist{model.playlists.first(where:{$0.id==playlist.id}) ?? playlist}
+    private var tracks:[Track]{model.rows(currentPlaylist.trackIDs)}
+    private var remotePlan:MixPlan?{guard tracks.indices.contains(selected+1),tracks.indices.contains(selected)else{return nil};return currentPlaylist.mix.plan(tracks[selected].id,tracks[selected+1].id)}
     var body:some View{
         if tracks.count>=2{
             DisclosureGroup("Modo mezclas"){
                 VStack(alignment:.leading,spacing:12){
-                    Toggle("Mezclas de playlist",isOn:Binding(get:{playlist.mix.enabled},set:{model.edit(.init(.mixEnabled,target:playlist.id,flag:$0))}))
+                    Toggle("Mezclas de playlist",isOn:Binding(get:{currentPlaylist.mix.enabled},set:{model.edit(.init(.mixEnabled,target:playlist.id,flag:$0))}))
                     Picker("Transición",selection:$selected){ForEach(0..<(tracks.count-1),id:\.self){i in Text(tracks[i].title+" → "+tracks[i+1].title).tag(i)}}
                     HStack{Text("Duración");Slider(value:$plan.duration,in:1...25,step:1);Text("\(Int(plan.duration)) s")}
                     if tracks.indices.contains(selected+1){
@@ -322,13 +325,16 @@ struct MobileMixEditor:View{
                     }
                     if !message.isEmpty{Text(message).font(.caption).foregroundStyle(.secondary)}
                 }.padding(.vertical,10)
-            }.padding(14).background(.secondary.opacity(0.10),in:RoundedRectangle(cornerRadius:14)).onAppear(perform:load).onChange(of:selected){_,_ in load()}
+            }.padding(14).background(.secondary.opacity(0.10),in:RoundedRectangle(cornerRadius:14)).onAppear(perform:load).onChange(of:selected){_,_ in load()}.onChange(of:remotePlan){_,latest in
+                guard let latest,latest != basePlan else{return}
+                if plan==basePlan{plan=latest;basePlan=latest;message="Mezcla actualizada"}else{message="La transición cambió en otro dispositivo; vuelve a seleccionarla antes de guardar."}
+            }
         }
     }
     private func load(){
         guard tracks.indices.contains(selected+1)else{return}
         let a=tracks[selected],b=tracks[selected+1],id=selected
-        plan=playlist.mix.plan(a.id,b.id);message="";waveA=[];waveB=[]
+        plan=currentPlaylist.mix.plan(a.id,b.id);basePlan=plan;message="";waveA=[];waveB=[]
         let first=model.localURL(a),second=model.localURL(b)
         Task{
             let values=await Task.detached(priority:.utility){((first.flatMap{try? AudioWaveform.read($0,count:96)}) ?? [],(second.flatMap{try? AudioWaveform.read($0,count:96)}) ?? [])}.value
@@ -355,9 +361,10 @@ struct MobileMixEditor:View{
         }
     }
     private func save(_ a:Track,_ b:Track){
-        if selected>0{let prior=tracks[selected-1],previous=playlist.mix.plan(prior.id,a.id);guard plan.canFollow(previous:previous,previousDuration:prior.duration,currentDuration:a.duration,nextDuration:b.duration)else{message="La transición se cruza con la anterior.";return}}
-        if tracks.indices.contains(selected+2){let c=tracks[selected+2],next=playlist.mix.plan(b.id,c.id);guard next.canFollow(previous:plan,previousDuration:a.duration,currentDuration:b.duration,nextDuration:c.duration)else{message="La transición se cruza con la siguiente.";return}}
-        model.edit(.init(.mixPair,target:playlist.id,text:PlaylistMix.key(a.id,b.id),mixPlan:plan));message="Transición guardada"
+        guard remotePlan==basePlan else{message="La transición cambió en otro dispositivo. Selecciona otra y vuelve a esta.";return}
+        if selected>0{let prior=tracks[selected-1],previous=currentPlaylist.mix.plan(prior.id,a.id);guard plan.canFollow(previous:previous,previousDuration:prior.duration,currentDuration:a.duration,nextDuration:b.duration)else{message="La transición se cruza con la anterior.";return}}
+        if tracks.indices.contains(selected+2){let c=tracks[selected+2],next=currentPlaylist.mix.plan(b.id,c.id);guard next.canFollow(previous:plan,previousDuration:a.duration,currentDuration:b.duration,nextDuration:c.duration)else{message="La transición se cruza con la siguiente.";return}}
+        model.edit(.init(.mixPair,target:playlist.id,text:PlaylistMix.key(a.id,b.id),mixPlan:plan));basePlan=plan;message="Transición guardada"
     }
 }
 @MainActor

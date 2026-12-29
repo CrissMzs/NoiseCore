@@ -16,14 +16,16 @@ struct PlayerAppearance:View {
     var section="Reproducción"
     @State private var expanded=false
     @AppStorage("noiseDisableMotion") private var disableMotion=false
+    @AppStorage("noiseLiveDesktopBlur") private var liveBlur=false
     var body:some View{
         VStack(alignment:.leading,spacing:14){
             if section=="Animaciones"{
                 Toggle("Reducir animaciones generales",isOn:$disableMotion)
+                Toggle("Desenfoque en vivo del escritorio (más consumo)",isOn:$liveBlur)
                 HStack{Text("Animación de portada");Spacer();Text("\(Int(duration)) ms").monospacedDigit()}
                 Slider(value:$duration,in:480...2000,step:20)
             }else{
-                Text("El diseño translúcido y la barra de progreso fina se aplican automáticamente.").font(.caption).foregroundStyle(.secondary)
+                Text("El diseño de cristal ligero conserva la barra de progreso fina. El desenfoque en vivo es opcional.").font(.caption).foregroundStyle(.secondary)
                 /*
                 Toggle("Color del reproductor según la portada",isOn:$dynamic)
                 // Toggle("Reloj de 24 horas en modo carro",isOn:$clock24)
@@ -86,7 +88,7 @@ struct TransportCover:View {
                 if visualsActive,!reduce,!disableMotion,let blend,player.queue.indices.contains(blend.index) {
                     mixPair(incoming:player.queue[blend.index],p:blend.progress,width:w,height:h)
                 }else if visualsActive,!reduce,!disableMotion,let flip{
-                    TimelineView(.animation(minimumInterval:1.0/30)){clock in
+                    TimelineView(.animation(minimumInterval:1.0/15)){clock in
                         let p=max(0,min(1,clock.date.timeIntervalSince(flip.start)/flip.seconds))
                         ZStack{
                             face(flip.old,frame:CoverFlipFrame.sample(p,incoming:false,back:flip.back,width:w),width:w)

@@ -46,6 +46,8 @@ final class ExpandedNativePlayerView:NSView {
     private var mixArtTask:Task<Void,Never>?
     private var mixLyricTask:Task<Void,Never>?
     private var mixDeadline:TimeInterval?
+    private var mixMissingSince:TimeInterval?
+    private var timerInterval:TimeInterval=0
     private let retry=NSButton(title:"Reintentar",target:nil,action:nil)
     private var timer:Timer?
     private var artworkTask:Task<Void,Never>?
@@ -156,10 +158,15 @@ final class ExpandedNativePlayerView:NSView {
         // or requesting artwork/lyrics. Timer callbacks never enter SwiftUI.
         motionAllowed = animationsActive && !UserDefaults.standard.bool(forKey:"noiseDisableMotion") && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         lyricPane.reduceMotion = !motionAllowed;mixPane.reduceMotion = !motionAllowed
-        atmosphere.setMotionEnabled(motionAllowed)
-        let clock=Timer(timeInterval:animationsActive ? 1.0/30:0.25,repeats:true){[weak self] _ in
+        // Keep the artwork-derived atmosphere static; perpetual full-window
+        // layer drift was expensive even with no lyrics or user interaction.
+        atmosphere.setMotionEnabled(false)
+        let interval:TimeInterval=motionAllowed && player.playing ? 1.0/15:0.25
+        timerInterval=interval
+        let clock=Timer(timeInterval:interval,repeats:true){[weak self] _ in
             MainActor.assumeIsolated{if let self{self.tick()}}
         }
+        clock.tolerance=interval*0.12
         timer=clock;RunLoop.main.add(clock,forMode:.default)
     }
     private func pauseUpdates(clear:Bool){
@@ -167,7 +174,7 @@ final class ExpandedNativePlayerView:NSView {
         atmosphere.setMotionEnabled(false)
         artworkTask?.cancel();artworkTask=nil
         cancelLyrics();discardMixPreview()
-        if clear{artKey=nil;lyricKey=nil;didRenderInitialFrame=false;lastControlClock=0}
+        if clear{artKey=nil;if !lyricPane.hasPage{lyricKey=nil};didRenderInitialFrame=false;lastControlClock=0}
     }
     func stop(){
         stopped=true;pauseUpdates(clear:true)
@@ -179,6 +186,8 @@ final class ExpandedNativePlayerView:NSView {
     private func tick(){
         guard visible,!stopped,window != nil,let model,model.expandedPlayer else{return}
         if !didRenderInitialFrame{didRenderInitialFrame=true;log.debug("first native frame");return}
+        let wantedInterval:TimeInterval=motionAllowed && player.playing ? 1.0/15:0.25
+        if timerInterval != wantedInterval{timer?.invalidate();timer=nil;startIfNeeded()}
         let now=ProcessInfo.processInfo.systemUptime
         // Frame-rate drawing is local to the lyric canvas. Model polling and
         // controls are rate-limited independently of rendering.
@@ -317,9 +326,12 @@ final class ExpandedNativePlayerView:NSView {
         let area=lyricHost.bounds
         if let edges=mixEdges{
             retry.isHidden=true
-            let pair=ExpandedMixLyricLayout(size:area.size,edges:edges)
+            // Don't animate the readable outgoing page away before the
+            // incoming document is ready. Once ready both use the same edges.
+            let displayEdges=mixPane.hasPage ? edges:MixPresentationEdges(progress:0.5,duration:100,motion:false)
+            let pair=ExpandedMixLyricLayout(size:area.size,edges:displayEdges)
             lyricPane.frame=pair.outgoing;mixPane.frame=pair.incoming
-            lyricPane.alphaValue=CGFloat(1-edges.exit);mixPane.alphaValue=CGFloat(edges.enter)
+            lyricPane.alphaValue=CGFloat(1-displayEdges.exit);mixPane.alphaValue=CGFloat(displayEdges.enter)
             mixPane.isHidden=false
         }else{
             lyricPane.frame=area;lyricPane.alphaValue=1
@@ -328,16 +340,22 @@ final class ExpandedNativePlayerView:NSView {
     }
     private func discardMixPreview(){
         mixToken=UUID();mixArtTask?.cancel();mixLyricTask?.cancel()
-        mixArtTask=nil;mixLyricTask=nil;mixDeadline=nil
+        mixArtTask=nil;mixLyricTask=nil;mixDeadline=nil;mixMissingSince=nil
         mixIndex=nil;mixArtKey=nil;mixLyricKey=nil;mixArtwork=nil;mixTexture=nil
         mixEdges=nil;cover.finishMix(promote:false);cover.setMixArtwork(nil)
         mixPane.reset(message:"Buscando letra…");layoutLyricPanes()
     }
     private func updateMixPreview(model:AppModel,now:TimeInterval){
         guard let candidate=player.expandedMixCandidate else{
-            if mixIndex != nil{discardMixPreview()}
+            if mixIndex != nil{
+                if mixMissingSince==nil{mixMissingSince=now}
+                // The PCM clock can report a boundary before the song index
+                // changes. Retain prefetched pages across that short gap.
+                if let since=mixMissingSince,now-since>2{discardMixPreview()}
+            }
             return
         }
+        mixMissingSince=nil
         let art=artworkIdentity(candidate.track,model:model),lyrics=lyricIdentity(candidate.track,model:model)
         if mixIndex==candidate.index,mixArtKey==art,mixLyricKey==lyrics{
             if let mixDeadline,now>=mixDeadline{
@@ -368,7 +386,7 @@ final class ExpandedNativePlayerView:NSView {
                     guard let self,self.mixToken==token,!self.stopped,self.model?.expandedPlayer==true,
                           self.model?.account?.id==request.accountID,
                           let deadline=self.mixDeadline,ProcessInfo.processInfo.systemUptime<deadline else{return}
-                    self.mixPane.install(page)
+                    self.mixPane.install(page);self.layoutLyricPanes()
                 }
             }
             guard !Task.isCancelled else{return}

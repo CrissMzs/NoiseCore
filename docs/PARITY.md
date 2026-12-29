@@ -372,3 +372,10 @@ Centro de actividades: usa ImportGenreIndexer del núcleo compartido. Capturas e
 - Precarga de una pista candidata en los últimos 25 segundos antes de una mezcla personalizada, o al detectar un crossfade activo; se cancelan las solicitudes al ocultar o cambiar de cuenta/pista.
 - Editor de escritorio con línea de tiempo a la izquierda e inspector a la derecha. Forma de onda ilustrativa fija y explícitamente etiquetada; no se analizan archivos ni se descargan para abrir/guardar. Previsualización real bajo demanda, reutilización de sus archivos de sesión y limpieza al cerrar. Los límites se calculan con las duraciones de catálogo; si faltan, se mantienen las validaciones existentes.
 - Pruebas de geometría y continuidad de las letras añadidas; sin compilación o medición de rendimiento en Mac en el entorno de edición.
+
+## 0.84.5 · iOS 0.5.2 — Sincronización y estabilidad visual
+
+- Revisión de biblioteca compartida consultada cada 8 s en clientes activos; mantiene el mismo CAS y los diarios offline.
+- Restauración del tray protegida contra eventos de oclusión transitorios; no desmonta la ventana hasta un cierre/ocultación real.
+- Letras de la mezcla conservadas durante el relevo; frecuencia de render adaptada, fondo estático y blur opcional.
+- Pendiente: comprobar el consumo con Instruments y la restauración con hardware macOS/iOS real.

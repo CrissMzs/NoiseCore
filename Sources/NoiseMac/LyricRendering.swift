@@ -51,7 +51,7 @@ struct TimedLyricText:View{
     var body:some View{
         let right=line.vocalRight==true
         if visualsActive,active,wordSync,let words=line.words,!words.isEmpty{
-            TimelineView(.animation(minimumInterval:lightweight ? 1.0/15:1.0/30,paused:!playing || !visualsActive)){clock in
+            TimelineView(.animation(minimumInterval:lightweight ? 1.0/10:1.0/15,paused:!playing || !visualsActive)){clock in
                 let time=position+(playing ? min(0.25,max(0,clock.date.timeIntervalSince(sampledAt))):0)
                 LyricWordWrap(right:right){
                 ForEach(Array(words.enumerated()),id:\.offset){_,word in

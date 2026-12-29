@@ -776,7 +776,7 @@ final class NativePlayer: ObservableObject {
         // The PCM engine retains its 80 ms clock and precise scheduling.
         // Only the published visual interpolation is coalesced while hidden.
         if blend != coverBlend,
-           visualsActive || blend==nil || coverBlend==nil || changed || abs((blend?.progress ?? 0)-(coverBlend?.progress ?? 0))>=0.04{
+           blend==nil || coverBlend==nil || changed || abs((blend?.progress ?? 0)-(coverBlend?.progress ?? 0)) >= (visualsActive ? 0.012:0.04){
             coverBlend=blend
         }
         if changed {
@@ -790,7 +790,7 @@ final class NativePlayer: ObservableObject {
         // One position update, not four unconditional ObservableObject sends
         // every 80 ms. Preserve the PCM clock and transition animation.
         if self.position != value.seconds,
-           visualsActive || changed || !playing || abs(self.position-value.seconds)>=0.24{
+           changed || !playing || abs(self.position-value.seconds)>=(visualsActive ? 0.16:0.24){
             self.position=value.seconds
         }
         if self.duration != value.duration { self.duration=value.duration }

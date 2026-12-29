@@ -154,6 +154,7 @@ final class ExpandedNativeLyricView:NSView {
         let oldPosition=position
         position=value
         guard let page,!page.rows.isEmpty else{return}
+        if value==oldPosition,browse==nil,let anchor,abs(anchor-Double(activeIndex ?? 0))<0.002{return}
         let oldIndex=activeIndex
         activeIndex=LyricPresentation.active(page.rows,position:value)
         let primary=activeIndex.map{page.rows[$0]}

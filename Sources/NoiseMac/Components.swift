@@ -48,7 +48,7 @@ struct PlayingNoiseMark: View {
     private var reduceMotion:Bool{systemReduceMotion || disableMotion}
     var body: some View {
         if visualsActive && playing && !reduceMotion {
-            TimelineView(.animation(minimumInterval: 1.0/24.0)) { context in
+            TimelineView(.animation(minimumInterval: 1.0/10.0)) { context in
                 GeometryReader { g in
                     let time=context.date.timeIntervalSinceReferenceDate
                     HStack(spacing:g.size.width*0.052) {

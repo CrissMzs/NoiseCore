@@ -13,10 +13,12 @@ struct DesktopGlassBackdrop:View{
     @Environment(\.noiseWindowContentActive) private var contentActive
     @Environment(\.noiseVisualsActive) private var visualsActive
     @State private var lowPower=ProcessInfo.processInfo.isLowPowerModeEnabled
+    @AppStorage("noiseLiveDesktopBlur") private var liveBlur=false
     var body:some View{
         ZStack {
-            if reduceTransparency || lowPower {
+            if reduceTransparency || lowPower || !liveBlur {
                 Color(hex:0x191b20)
+                LinearGradient(colors:[.white.opacity(0.035),.clear,.black.opacity(0.17)],startPoint:.topLeading,endPoint:.bottomTrailing)
             }else{
                 DesktopWindowMaterial(active:contentActive && visualsActive)
                 Color.black.opacity(0.48)

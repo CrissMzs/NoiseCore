@@ -46,6 +46,7 @@ final class MobileModel:ObservableObject{
     private var epoch=UUID()
     private var refreshTask:Task<Void,Never>?
     private var syncTask:Task<Void,Never>?
+    private var libraryPoll:Task<Void,Never>?
     private var downloadTask:Task<Void,Never>?
     private var downloadWake:Task<Void,Never>?
     private var activeDownload:DownloadJob?
@@ -261,7 +262,7 @@ final class MobileModel:ObservableObject{
         refresh();pump()
     }
     private func invalidate(){
-        epoch=UUID();refreshTask?.cancel();refreshTask=nil;syncTask?.cancel();syncTask=nil;downloadTask?.cancel();downloadTask=nil;downloadWake?.cancel();downloadWake=nil;activeDownload=nil;downloadRun=UUID();importer.reset();telegramLink.reset();lyricTask?.cancel()
+        epoch=UUID();libraryPoll?.cancel();libraryPoll=nil;refreshTask?.cancel();refreshTask=nil;syncTask?.cancel();syncTask=nil;downloadTask?.cancel();downloadTask=nil;downloadWake?.cancel();downloadWake=nil;activeDownload=nil;downloadRun=UUID();importer.reset();telegramLink.reset();lyricTask?.cancel()
         images.values.forEach{$0.cancel()};images=[:];memory.removeAllObjects();player.persist();player.stop()
         shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;playbackQueueLoop?.cancel();playbackQueueLoop=nil;shareBusy=false;deviceBusy=false;shareSnapshot=nil;deviceSnapshot=nil;outgoingHandoff=nil;deviceCommands=[];devicePublished=nil;devicePublishedAt = .distantPast;sharedPrepared=nil;sharedStarted=nil;sharedReadyKey=nil;sharedStartAttempt=nil;sharedCommands=[];partyRounds=[];approvals=nil;managedUsers=[];chatCache=[:]
         statsTask?.cancel();statsTask=nil;graphTask?.cancel();graph=nil;storeMatchIndex=StoreMatchIndex(catalog:[]);importRefreshPending=false;social=nil;spotify=nil;player.originPlaylist=nil;player.originAlbum=nil;motionCache=nil;tracker=ListeningTracker()
@@ -370,7 +371,7 @@ final class MobileModel:ObservableObject{
     func edit(_ operation:LibraryOperation){
         var next=journal
         if member==nil{next.base.apply(operation)}else{next.pending.append(operation)}
-        do{try store.write(next,name:"library");journal=next;flush();pump()}
+        do{try store.write(next,name:"library");journal=next;if operation.action == .mixPair || operation.action == .mixEnabled{player.refreshMix()};flush();pump()}
         catch{notice=error.localizedDescription}
     }
     private func flush(){
@@ -383,9 +384,14 @@ final class MobileModel:ObservableObject{
                 repeat{
                     let pending=self.journal.pending
                     let remote=try await client.flush(pending)
-                    guard self.epoch==token,!Task.isCancelled else{return}
+                    guard self.epoch==token,!Task.isCancelled,!self.offline else{return}
+                    let oldMix=self.player.originPlaylist.flatMap{id in self.playlists.first(where:{$0.id==id})?.raw["mix"]}
                     var next=self.journal;next.acknowledge(Set(pending.map(\.id)),remote:remote)
-                    try self.store.write(next,name:"library");self.journal=next;self.pump()
+                    if next.base != self.journal.base || next.pending != self.journal.pending{
+                        try self.store.write(next,name:"library");self.journal=next
+                        let newMix=self.player.originPlaylist.flatMap{id in self.playlists.first(where:{$0.id==id})?.raw["mix"]}
+                        if oldMix != newMix{self.player.refreshMix()};self.pump()
+                    }
                 }while !self.journal.pending.isEmpty
                 self.syncStatus="En línea"
             }catch{if self.epoch==token{self.syncStatus="Cambios pendientes";self.notice=error.localizedDescription}}
@@ -478,7 +484,7 @@ final class MobileModel:ObservableObject{
     }
     func transferScene(_ foreground:Bool){
         sceneForeground=foreground
-        if foreground{pump()}else{interruptTransfers()}
+        if foreground{flush();startSessionLoops();pump()}else{interruptTransfers()}
     }
     private func interruptTransfers(){
         downloadWake?.cancel();downloadWake=nil
@@ -831,6 +837,16 @@ extension MobileModel{
     private func startSessionLoops(){
         guard member != nil,online,!offline else{return}
         let token=epoch
+        if libraryPoll==nil{libraryPoll=Task{[weak self] in
+            while !Task.isCancelled{
+                guard let self,self.epoch==token else{return}
+                if self.sceneForeground,self.online,!self.offline,self.syncTask==nil,let client=self.client{
+                    if !self.journal.pending.isEmpty{self.flush()}
+                    else if (try? await client.libraryHasChanges())==true,self.epoch==token,!self.offline{self.flush()}
+                }
+                do{try await Task.sleep(for:.seconds(8),tolerance:.seconds(1))}catch{return}
+            }
+        }}
         if shareLoop==nil{shareLoop=Task{[weak self] in
             while !Task.isCancelled{
                 guard let self,self.epoch==token,!self.offline else{return}
