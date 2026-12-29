@@ -7,6 +7,10 @@ HTML, JavaScript ni una capa de navegación web.
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
 
+## iOS 0.4.5 · Vinculación de Telegram
+- Autenticación nativa TDLib opcional en iOS; API ID/hash y clave de base de datos en llavero por cuenta, recuperación de sesión, confirmación de identidad pública del bot seleccionado. No envía solicitudes al bot ni descarga medios.
+- El framework se prepara desde TDLib oficial según [la guía iOS](Apps/NoiseiOS/README.md); queda pendiente probar Xcode y la autenticación real. No se modifica macOS, PWA ni backend.
+
 ## iOS 0.4.4 · Descargas, importación y tienda
 - En iOS, cola de descarga persistente con pausa/reanudación, reintentos por archivo y calidad local, panel global y discografía por proveedor. Importación autorizada desde Archivos, preparación y subida por el contrato existente; encoder de iOS preparado con `bash scripts/prepare-ios-lame.sh`. Sin cambios en el cliente de Mac ni en el servidor.
 - El bot de Telegram de macOS no está integrado en iOS; hay instrucciones para importar archivos propios/autorizados desde Telegram. La cola se recupera al volver al primer plano.
@@ -597,5 +601,5 @@ Consulta [el avance por función](docs/PARITY.md) y [contratos y validación](do
 ## Cliente nativo iOS (desarrollo)
 
 Abre `NoiseCore.xcworkspace` desde la raíz del repositorio y selecciona el esquema **NoiseiOS**. También se admite abrir `Apps/NoiseiOS/NoiseiOS.xcodeproj` directamente.
-La versión iOS 0.4.4 es independiente de la versión macOS y comparte el paquete
+La versión iOS 0.4.5 es independiente de la versión macOS y comparte el paquete
 NoiseCore. Consulta [alcance y configuración](Apps/NoiseiOS/README.md).

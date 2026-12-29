@@ -335,3 +335,13 @@ Documento del NSTableView dimensionado explícitamente al área disponible y al 
 | Progreso global | Nube desde mini player/navegación; detalles de preparación, compresión, subida y descarga, fallos y reintentos. | Validación visual y energética pendiente en hardware real. |
 
 La versión Mac permanece en 0.83.11. No se modifican PWA, R2, Supabase, bot de Mac ni sincronización Connect. Se prepara el encoder de Apple Silicon en CI; en el entorno Linux no se ejecuta Xcode ni Swift.
+
+## iOS 0.4.5 · Vinculación de Telegram
+
+| Área | Implementación | Pendiente |
+| --- | --- | --- |
+| Cuenta Telegram | UI nativa de teléfono, códigos, 2FA y recuperación, TDLib opcional, llavero y base de datos cifrada por cuenta; no sondeo permanente de chat. | Preparar framework oficial iOS y probar autenticación, cierre y recuperación en dispositivo. |
+| Identidad del bot | Validación de username público, usuario de tipo bot y ID; identidad persistente y revalidación al recuperar sesión. | Pruebas de conexión real. No implementa automatización de descarga o solicitudes de medios. |
+| Importación | Se conserva el flujo de archivos propios/autorizados, compresión y subida de 0.4.4. | Prueba de backend y dispositivo. |
+
+Sin cambios de servicios, datos ni flujo macOS/PWA. Pruebas unitarias de identidad añadidas; compilación Xcode pendiente.

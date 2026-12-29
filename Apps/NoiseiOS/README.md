@@ -1,4 +1,19 @@
-# NøiseCore iOS · 0.4.4 (desarrollo)
+# NøiseCore iOS · 0.4.5 (desarrollo)
+
+## 0.4.5 · Telegram: cuenta y vinculación de identidad
+
+En Ajustes → Telegram (cuenta propietaria), introduce API ID y hash obtenidos en [my.telegram.org](https://my.telegram.org), después el teléfono y los códigos/contraseña que solicite Telegram. El llavero conserva las credenciales y la clave de base de datos; no se guardan códigos ni contraseña. Al volver a Telegram se intenta recuperar la sesión automáticamente; también puedes pulsar Recuperar sesión; selecciona un @usuario y verifica que es realmente un bot. La identidad se guarda por cuenta y se verifica al recuperar la conexión. La app cierra el cliente al salir de la pantalla, entrar en segundo plano o desconectarse, sin cerrar la sesión remota. El botón Eliminar vinculación local borra las credenciales y la base de datos local; revoca el dispositivo desde Telegram si deseas invalidar también la sesión remota.
+
+### Preparar TDLib (una vez)
+
+Requiere Xcode completo, espacio y tiempo de compilación. Sigue las [instrucciones oficiales de TDLib para iOS](https://github.com/tdlib/td/tree/master/example/ios) para generar los dylibs de dispositivo y simulador desde su código fuente. El ejemplo oficial construye también otros sistemas, por lo que puede tardar. Luego, desde la raíz de NoiseCore (reemplaza la ruta por la real):
+
+```bash
+bash scripts/prepare-ios-tdlib.sh /ruta/td/example/ios/tdjson
+open NoiseCore.xcworkspace
+```
+
+El script comprueba plataforma, arquitectura arm64, símbolos y dependencias antes de preparar los frameworks. Xcode los incorpora y firma para el SDK elegido; si no existen, la app compila sin TDLib y muestra un aviso. No accede a credenciales durante la compilación. La prueba en iPhone/simulador, la firma y el inicio de sesión real quedan pendientes. Vincular el bot verifica únicamente su identidad pública; no solicita mensajes, archivos ni descargas. Para archivos propios/autorizados continúa usando Añadir música → Archivos.
 
 ## 0.4.4 · Importación, descargas y tienda
 - Las descargas de la biblioteca de Nøise migran la cola anterior a un estado duradero por cuenta: calidad, pausa, reintentos acotados, retirada, reanudación de rangos, reglas de favoritos/álbum/artista/playlist, y mosaicos locales. Se prioriza el archivo local al reproducir. Durante el segundo plano, se guarda el avance y se reanuda al regresar; no se promete ejecución continua bajo suspensión de iOS.

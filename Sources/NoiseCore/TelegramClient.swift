@@ -96,6 +96,21 @@ public enum TelegramValue {
         guard let n=value.number,n.isFinite,n.rounded()==n,abs(n)<9_007_199_254_740_992 else{return nil}
         return Int64(n)
     }
+    /// Public identity only; no chat messages or files are requested.
+    public static func botUsername(_ raw:String)->String? {
+        var value=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        if value.hasPrefix("@"){value.removeFirst()}
+        guard value.range(of:"^[A-Za-z0-9_]{5,32}$",options:.regularExpression) != nil else{return nil}
+        return value.lowercased()
+    }
+    public static func verifiedBotID(chat:JSONValue,user:JSONValue,username:String)->Int64? {
+        let type=chat["type"]
+        guard let expected=botUsername(username),type["@type"].string=="chatTypePrivate",
+              let id=integer(type["user_id"]),id>0,integer(user["id"])==id,
+              user["type"]["@type"].string=="userTypeBot" else{return nil}
+        let names=(user["usernames"]["active_usernames"].array ?? []).compactMap(\.string) + [user["username"].string].compactMap{$0}
+        return names.contains(where:{$0.lowercased()==expected}) ? id:nil
+    }
     public static func link(_ raw:String)->String? {
         let text=raw.trimmingCharacters(in:.whitespacesAndNewlines)
         if text.hasPrefix("spotify:") {
@@ -128,8 +143,14 @@ private final class TDLibrary:@unchecked Sendable {
     typealias Execute=@convention(c) (UnsafePointer<CChar>)->UnsafePointer<CChar>?
     let handle:UnsafeMutableRawPointer,create:Create,send:Send,receive:Receive,execute:Execute
     init()throws {
+        #if os(iOS)
+        let paths=[Bundle.main.privateFrameworksURL?.appendingPathComponent("NoiseTDLib.framework/NoiseTDLib").path].compactMap{$0}
+        let missing="TDLib para iOS no está incorporado. Prepara el framework nativo antes de compilar."
+        #else
         let paths=[Bundle.main.privateFrameworksURL?.appendingPathComponent("libtdjson.dylib").path,"/opt/homebrew/opt/tdlib/lib/libtdjson.dylib"].compactMap{$0}
-        guard let handle=paths.lazy.compactMap({dlopen($0,RTLD_NOW|RTLD_LOCAL)}).first else {throw NoiseError.invalidConfiguration("TDLib no está instalado. Usa el paquete macOS de Nøise.")}
+        let missing="TDLib no está instalado. Usa el paquete macOS de Nøise."
+        #endif
+        guard let handle=paths.lazy.compactMap({dlopen($0,RTLD_NOW|RTLD_LOCAL)}).first else {throw NoiseError.invalidConfiguration(missing)}
         guard let c=dlsym(handle,"td_create_client_id"),let s=dlsym(handle,"td_send"),let r=dlsym(handle,"td_receive"),let e=dlsym(handle,"td_execute") else {
             dlclose(handle);throw NoiseError.invalidConfiguration("La versión instalada de TDLib no es compatible.")
         }
@@ -216,17 +237,23 @@ public actor TelegramClient {
         }
         throw TelegramFailure(code:408,message:"La operación excedió el tiempo de espera")
     }
+    public func isIdle()->Bool {client==nil && !closing}
     public func authorization(_ key:UUID)async throws->JSONValue {
         try await request(key,"getAuthorizationState")
     }
     public func initialize(_ key:UUID,credentials:TelegramCredentials,directory:URL)async throws {
         let database=directory.appendingPathComponent("database"),files=directory.appendingPathComponent("files")
         for path in [database,files] {try FileManager.default.createDirectory(at:path,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])}
+        #if os(iOS)
+        let deviceModel="Nøise para iOS"
+        #else
+        let deviceModel="Nøise para Mac"
+        #endif
         _ = try await request(key,"setTdlibParameters",[
             "use_test_dc":.bool(false),"database_directory":.string(database.path),"files_directory":.string(files.path),
             "database_encryption_key":.string(credentials.databaseKey),"use_file_database":.bool(true),"use_chat_info_database":.bool(true),
             "use_message_database":.bool(false),"use_secret_chats":.bool(false),"api_id":.number(Double(credentials.apiID)),
-            "api_hash":.string(credentials.apiHash),"system_language_code":.string("es"),"device_model":.string("Nøise para Mac"),
+            "api_hash":.string(credentials.apiHash),"system_language_code":.string("es"),"device_model":.string(deviceModel),
             "system_version":.string(ProcessInfo.processInfo.operatingSystemVersionString),"application_version":.string(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1")
         ])
     }

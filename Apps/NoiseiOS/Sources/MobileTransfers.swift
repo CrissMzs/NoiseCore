@@ -374,6 +374,7 @@ struct MobileDownloadJobs:View{
 @MainActor
 struct MobileImportPage:View{
     @ObservedObject var importer:MobileImporter
+    @ObservedObject var telegram:MobileTelegramLink
     @State private var picking=false
     @State private var authorized=false
     @State private var editing:ImportJob?
@@ -389,7 +390,7 @@ struct MobileImportPage:View{
                     if importer.adding{ProgressView("Preparando archivos…")}
                 }else{Button("Verificar permisos"){importer.check()}}
                 if MobileImporter.encoderURL==nil{Label("Codificador iOS no instalado · admite MP3 de 128 kbps ya preparado",systemImage:"info.circle").font(.caption).foregroundStyle(.secondary)}
-                NavigationLink("Importar desde Telegram"){MobileTelegramFilesInfo()}
+                NavigationLink("Telegram"){MobileTelegramFilesInfo(service:telegram)}
             }
             Section("Cola de subidas"){
                 HStack{
@@ -449,15 +450,281 @@ private struct MobileImportEdit:View{
     }
 }
 
+/// Local account authorization and public bot identity. No chat or media polling.
+@MainActor
+final class MobileTelegramLink:ObservableObject{
+    private struct Identity:Codable{
+        var account:Int64
+        var bot:String?
+        var botID:Int64?
+    }
+    @Published private(set) var allowed=false
+    @Published private(set) var available=false
+    @Published private(set) var saved=false
+    @Published private(set) var phase:TelegramAuthorizationPhase?
+    @Published private(set) var accountName=""
+    @Published private(set) var botName=""
+    @Published private(set) var botVerified=false
+    @Published private(set) var busy=false
+    @Published private(set) var status=""
+    static var nativeAvailable:Bool{
+        guard let url=Bundle.main.privateFrameworksURL?.appendingPathComponent("NoiseTDLib.framework/NoiseTDLib") else{return false}
+        return FileManager.default.fileExists(atPath:url.path)
+    }
+    private var disk:OfflineStore?
+    private var vault:TelegramVault?
+    private var identity:Identity?
+    private var generation=UUID()
+    private var key:UUID?
+    private var work:Task<Void,Never>?
+    private var closing:Task<Bool,Never>?
+    private let client=TelegramClient.shared
+
+    func configure(disk:OfflineStore,allowed:Bool){
+        reset()
+        self.allowed=allowed
+        guard allowed else{return}
+        self.disk=disk
+        let vault=TelegramVault(scope:"ios-"+disk.root.lastPathComponent)
+        self.vault=vault
+        do{
+            saved=try vault.read() != nil
+            identity=try disk.read(Identity.self,name:"telegram-identity")
+            botName=identity?.bot ?? ""
+        }catch{status="No se pudo recuperar la vinculación local."}
+    }
+    func setAvailable(_ value:Bool){
+        let next=value && allowed
+        guard next != available else{return}
+        available=next
+        if !next{suspend()}
+    }
+    func reset(){
+        suspend()
+        allowed=false;available=false;saved=false;disk=nil;vault=nil;identity=nil;botName="";status=""
+    }
+    func suspend(){
+        generation=UUID()
+        let previous=work,session=key,priorClose=closing,client=self.client
+        previous?.cancel();work=nil;key=nil
+        phase=nil;busy=false;accountName="";botVerified=false;status=""
+        // Serialize closure and handle a canceled begin before opening another client.
+        if previous != nil || session != nil{
+            closing=Task{
+                let priorSucceeded=await priorClose?.value ?? true
+                await previous?.value
+                guard let session else{return priorSucceeded}
+                do{try await client.close(session);return true}catch{return false}
+            }
+        }
+    }
+    private func current(_ id:UUID)throws{
+        try Task.checkCancellation()
+        guard generation==id,available else{throw NoiseError.changedAccount}
+    }
+    private func launch(_ operation:@escaping (UUID) async throws->Void){
+        guard allowed,available,!busy else{return}
+        let id=generation
+        busy=true;status=""
+        work=Task{[weak self] in
+            guard let self else{return}
+            defer{if self.generation==id{self.busy=false;self.work=nil}}
+            do{try await operation(id)}
+            catch{
+                guard self.generation==id,!Task.isCancelled else{return}
+                self.status=error.localizedDescription
+            }
+        }
+    }
+    func connect(apiID:String="",apiHash:String=""){
+        guard Self.nativeAvailable else{status="Falta incorporar TDLib para iOS al proyecto.";return}
+        guard key==nil,let vault,let disk else{return}
+        launch{[weak self] id in
+            guard let self else{return}
+            _ = await self.closing?.value
+            try self.current(id)
+            let credentials:TelegramCredentials
+            if let existing=try vault.read(){credentials=existing}
+            else{
+                guard let number=Int32(apiID.trimmingCharacters(in:.whitespacesAndNewlines)) else{throw NoiseError.invalidConfiguration("Introduce un API ID válido.")}
+                credentials=try TelegramCredentials.create(apiID:number,apiHash:apiHash.trimmingCharacters(in:.whitespacesAndNewlines))
+                try vault.save(credentials)
+                self.saved=true
+            }
+            let session=try await self.client.begin()
+            do{try self.current(id)}catch{try? await self.client.close(session);throw error}
+            self.key=session;self.closing=nil
+            do{
+                let state=try await self.client.authorization(session)
+                try self.current(id)
+                if state["@type"].string==TelegramAuthorizationPhase.parameters.rawValue{
+                    try await self.client.initialize(session,credentials:credentials,directory:disk.root.appendingPathComponent("telegram-ios",isDirectory:true))
+                }
+                try await self.advance(id,session:session,after:.parameters)
+            }catch{
+                if self.generation==id,self.key==session{self.key=nil;self.phase=nil;let client=self.client;self.closing=Task{do{try await client.close(session);return true}catch{return false}}}
+                throw error
+            }
+        }
+    }
+    func submit(_ value:String){
+        guard let key,let phase,let submission=phase.submission(value) else{return}
+        launch{[weak self] id in
+            guard let self else{return}
+            _ = try await self.client.request(key,submission.method,submission.body)
+            try await self.advance(id,session:key,after:phase)
+        }
+    }
+    func refresh(){
+        guard let key else{return}
+        launch{[weak self] id in guard let self else{return};try await self.advance(id,session:key,after:nil)}
+    }
+    private func advance(_ id:UUID,session:UUID,after:TelegramAuthorizationPhase?)async throws{
+        // TDLib state changes can arrive after its acknowledgement. Poll only briefly
+        // while an explicit authentication action is running, never in background.
+        for attempt in 0..<25{
+            try current(id)
+            let value=try await client.authorization(session)
+            try current(id)
+            guard let next=TelegramAuthorizationPhase(rawValue:value["@type"].string ?? "") else{
+                status="Estado de autenticación no compatible. Actualiza TDLib."
+                return
+            }
+            phase=next
+            if next == .ready{
+                do{try await confirmAccount(id,session:session)}
+                catch{if generation==id{accountName="";botVerified=false;phase=nil;key=nil;let client=self.client;closing=Task{do{try await client.close(session);return true}catch{return false}}};throw error}
+                return
+            }
+            if next == .closed{key=nil;phase=nil;status="Conexión cerrada.";let client=self.client;closing=Task{do{try await client.close(session);return true}catch{return false}};return}
+            if next != after || attempt==24{return}
+            try await Task.sleep(for:.milliseconds(200))
+        }
+    }
+    private func confirmAccount(_ id:UUID,session:UUID)async throws{
+        let user=try await client.request(session,"getMe")
+        try current(id)
+        guard let account=TelegramValue.integer(user["id"]),account>0 else{throw NoiseError.invalidResponse}
+        guard identity==nil || identity?.account==account else{throw NoiseError.invalidConfiguration("La cuenta no coincide con la vinculación guardada.")}
+        guard let disk else{throw NoiseError.changedAccount}
+        let stored=identity ?? Identity(account:account)
+        try disk.write(stored,name:"telegram-identity")
+        identity=stored
+        accountName=[user["first_name"].string,user["last_name"].string].compactMap{$0}.joined(separator:" ")
+        if accountName.isEmpty{accountName="Cuenta de Telegram"}
+        if let bot=stored.bot{
+            do{try await verify(id,session:session,name:bot,expected:stored.botID)}
+            catch{try current(id);status="Cuenta conectada; no se pudo comprobar el bot guardado."}
+        }
+    }
+    func verifyBot(_ value:String){
+        guard let session=key,phase == .ready,!accountName.isEmpty else{return}
+        guard let name=TelegramValue.botUsername(value) else{status="Introduce un @usuario de bot válido.";return}
+        launch{[weak self] id in guard let self else{return};try await self.verify(id,session:session,name:name,expected:nil)}
+    }
+    private func verify(_ id:UUID,session:UUID,name:String,expected:Int64?)async throws{
+        let chat=try await client.request(session,"searchPublicChat",["username":.string(name)])
+        try current(id)
+        guard chat["type"]["@type"].string=="chatTypePrivate",let number=TelegramValue.integer(chat["type"]["user_id"]),number>0 else{throw NoiseError.invalidConfiguration("El usuario no identifica un bot.")}
+        let user=try await client.request(session,"getUser",["user_id":.number(Double(number))])
+        try current(id)
+        guard let bot=TelegramValue.verifiedBotID(chat:chat,user:user,username:name),expected==nil || expected==bot else{throw NoiseError.invalidConfiguration("La identidad del bot no coincide.")}
+        guard var identity,let disk else{throw NoiseError.changedAccount}
+        identity.bot=name;identity.botID=bot
+        try disk.write(identity,name:"telegram-identity")
+        self.identity=identity;botName=name;botVerified=true;status="Bot identificado correctamente."
+    }
+    func forget(){
+        guard !busy,key==nil,let vault,let disk else{return}
+        // Delete locally only once the client has completely released its database.
+        launch{[weak self] id in
+            guard let self else{return}
+            let closed=await self.closing?.value ?? true
+            let idle=await self.client.isIdle()
+            try self.current(id)
+            guard closed,idle else{throw NoiseError.invalidConfiguration("Cierra y vuelve a abrir Nøise antes de eliminar la sesión.")}
+            let folder=disk.root.appendingPathComponent("telegram-ios",isDirectory:true)
+            if FileManager.default.fileExists(atPath:folder.path){try FileManager.default.removeItem(at:folder)}
+            try disk.removeState(name:"telegram-identity")
+            try vault.remove()
+            self.saved=false;self.identity=nil;self.botName="";self.status="Vinculación local eliminada."
+        }
+    }
+}
+
+@MainActor
 struct MobileTelegramFilesInfo:View{
+    @ObservedObject var service:MobileTelegramLink
+    @State private var apiID=""
+    @State private var apiHash=""
+    @State private var input=""
+    @State private var bot=""
+    @State private var confirmForget=false
+    private var prompt:String{
+        switch service.phase{
+        case .phone:return "Número con prefijo internacional"
+        case .code,.emailCode:return "Código de verificación"
+        case .password:return "Contraseña de dos pasos"
+        case .email:return "Correo electrónico"
+        default:return ""
+        }
+    }
     var body:some View{
         List{
-            Section("Telegram"){
-                Text("El cliente TDLib que se usa en macOS no está empaquetado para iOS. No se solicita ni almacena otra sesión de Telegram.")
-                Text("Para importar un archivo de audio propio o autorizado que te enviaron, ábrelo en Telegram, guárdalo en Archivos y selecciónalo en Añadir música.").font(.subheadline)
+            Section("Cuenta de Telegram"){
+                if !service.allowed{Text("Disponible para la cuenta propietaria de Nøise.").foregroundStyle(.secondary)}
+                else if !MobileTelegramLink.nativeAvailable{
+                    Label("Falta TDLib para iOS",systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
+                    Text("En el Mac, prepara el framework TDLib según Apps/NoiseiOS/README.md y vuelve a compilar.").font(.caption)
+                }else if !service.available{Text("Conecta a internet para vincular Telegram.")}
+                else if service.phase == .ready,!service.accountName.isEmpty{
+                    Label(service.accountName,systemImage:"checkmark.circle.fill").foregroundStyle(.green)
+                }else if !prompt.isEmpty{
+                    if service.phase == .password{SecureField(prompt,text:$input)}
+                    else{TextField(prompt,text:$input).textContentType(service.phase == .code ? .oneTimeCode:nil).textInputAutocapitalization(.never).autocorrectionDisabled()}
+                    Button("Continuar"){let value=input;input="";service.submit(value)}.disabled(input.isEmpty || service.busy)
+                }else if service.phase != nil{
+                    Text("Completa la verificación en Telegram si se solicita.").font(.subheadline)
+                    Button("Comprobar estado"){service.refresh()}.disabled(service.busy)
+                }else if service.saved{
+                    Button("Recuperar sesión"){service.connect()}.disabled(service.busy)
+                }else{
+                    TextField("API ID",text:$apiID).keyboardType(.numberPad)
+                    SecureField("API hash",text:$apiHash)
+                    Link("Obtener credenciales de Telegram",destination:URL(string:"https://my.telegram.org")!)
+                    Button("Vincular cuenta"){let hash=apiHash;apiHash="";service.connect(apiID:apiID,apiHash:hash)}.disabled(apiID.isEmpty || apiHash.isEmpty || service.busy)
+                }
+                if service.busy{ProgressView("Conectando…")}
+                if service.phase != nil || service.busy{Button("Cerrar conexión"){service.suspend();input=""}}
+                else if service.saved{Button("Eliminar vinculación local",role:.destructive){confirmForget=true}.disabled(!service.available)}
+            }
+            if service.allowed{
+                Section("Bot"){
+                    if !service.botName.isEmpty{
+                        Label("@"+service.botName,systemImage:service.botVerified ? "checkmark.seal.fill":"person.crop.circle.badge.checkmark")
+                        Text(service.botVerified ? "Identidad comprobada":"Identidad guardada · pendiente de comprobar").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if service.phase == .ready,!service.accountName.isEmpty{
+                        TextField("@usuario del bot",text:$bot).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("Verificar y vincular bot"){service.verifyBot(bot)}.disabled(bot.isEmpty || service.busy)
+                    }
+                    Text("Vinculación de identidad; no envía mensajes ni solicita archivos al bot.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !service.status.isEmpty{Section{Text(service.status).font(.caption)}}
+            Section("Archivos propios o autorizados"){
+                Text("Guarda el audio que recibiste en Telegram en Archivos, después selecciónalo en Añadir música.").font(.subheadline)
                 Link("Abrir Telegram",destination:URL(string:"https://t.me/")!)
             }
         }.navigationTitle("Telegram")
+            .onAppear{bot=service.botName;if service.saved,service.available,MobileTelegramLink.nativeAvailable{service.connect()}}
+            .onDisappear{service.suspend();input="";apiHash=""}
+            .onChange(of:service.phase){_,_ in input=""}
+            .onChange(of:service.available){_,active in if active,service.saved,MobileTelegramLink.nativeAvailable{service.connect()}}
+            .confirmationDialog("¿Eliminar la sesión local?",isPresented:$confirmForget,titleVisibility:.visible){
+                Button("Eliminar",role:.destructive){service.forget()}
+                Button("Cancelar",role:.cancel){}
+            }message:{Text("Puedes revocar la sesión del dispositivo desde Ajustes de Telegram.")}
     }
 }
 
@@ -474,7 +741,7 @@ struct MobileTransferDashboard:View{
                     Divider()
                     HStack{
                         Text("Subidas").font(.headline);Spacer()
-                        NavigationLink("Administrar"){MobileImportPage(importer:importer)}
+                        NavigationLink("Administrar"){MobileImportPage(importer:importer,telegram:model.telegramLink)}
                     }
                     if importer.queue.jobs.isEmpty{Text("Sin subidas pendientes").font(.caption).foregroundStyle(.secondary)}
                     ForEach(importer.queue.jobs.filter{$0.phase != .published}){job in
@@ -485,7 +752,7 @@ struct MobileTransferDashboard:View{
                             if job.phase == .active,let progress=importer.progress{ProgressView(value:progress).frame(width:50)}
                         }
                     }
-                    NavigationLink{MobileTelegramFilesInfo()}label:{Label("Importar archivos desde Telegram",systemImage:"paperplane")}
+                    NavigationLink{MobileTelegramFilesInfo(service:model.telegramLink)}label:{Label("Importar archivos desde Telegram",systemImage:"paperplane")}
                 }.padding(18)
             }.navigationTitle("Procesos").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
         }

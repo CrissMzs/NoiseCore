@@ -10,3 +10,6 @@ dist/
 
 # Locally built, platform-signed LAME frameworks (source pinned by script).
 Apps/NoiseiOS/Vendor/ios-lame/
+
+# Locally built iOS TDLib frameworks.
+Apps/NoiseiOS/Vendor/ios-tdlib/

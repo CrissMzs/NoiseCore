@@ -118,7 +118,7 @@ struct MobileRoot:View{
         .sheet(isPresented:$showSettings){MobileSettings(model:model)}
         .sheet(isPresented:$showShare){NavigationStack{MobileSharePage(model:model)}}
         .sheet(isPresented:$showTransfers){MobileTransferDashboard(model:model,importer:model.importer)}
-        .sheet(isPresented:$showCloudImport){NavigationStack{MobileImportPage(importer:model.importer).toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){showCloudImport=false}}}}}
+        .sheet(isPresented:$showCloudImport){NavigationStack{MobileImportPage(importer:model.importer,telegram:model.telegramLink).toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){showCloudImport=false}}}}}
         .fullScreenCover(item:$annual){summary in AnnualStoryDeck(summary:summary,artwork:{id in MobileArt(model:model,track:model.rows([id]).first)},close:{annual=nil},capsule:{model.edit(.init(.createCapsule,target:UUID().uuidString.lowercased(),text:summary.recap.capsuleName,trackIDs:summary.recap.capsule.map(\.trackID)));annual=nil;tab=2})}
         .fullScreenCover(isPresented:$monthly){MobileMonthlyStories(model:model,summary:WrappedSummary(rows:model.listening.rows))}
         .fullScreenCover(isPresented:$showPlayer){MobileNowPlaying(model:model,player:model.player,surface:colors,close:{showPlayer=false},openAlbum:{key in showPlayer=false;path.append(.album(key))},openArtist:{key in showPlayer=false;path.append(.artist(key))})}
@@ -1081,7 +1081,7 @@ struct MobileSettings:View{
                 Section("Servicios"){
                     Toggle("Tienda integrada",isOn:$model.storeIntegrated)
                     Picker("Proveedor de tienda",selection:$model.storeProvider){ForEach(MobileStoreProvider.allCases){Text($0.rawValue).tag($0)}}
-                    if model.member != nil{NavigationLink("Añadir música"){MobileImportPage(importer:model.importer)};NavigationLink("Telegram"){MobileTelegramFilesInfo()}}
+                    if model.member != nil{NavigationLink("Añadir música"){MobileImportPage(importer:model.importer,telegram:model.telegramLink)};NavigationLink("Telegram"){MobileTelegramFilesInfo(service:model.telegramLink)}}
                     NavigationLink("Nøise Share y dispositivos"){MobileSharePage(model:model)};NavigationLink("Inteligencia artificial"){MobileAISettings(model:model)};NavigationLink("Spotify"){MobileSpotifySettings(model:model)}}
                 Section("Letras"){
                     Toggle("Lyrics Sync",isOn:Binding(get:{model.lyricPrefs.wordSync},set:{var prefs=model.lyricPrefs;prefs.wordSync=$0;model.lyricPrefs=prefs}))
@@ -1089,7 +1089,7 @@ struct MobileSettings:View{
                     Picker("Proveedor",selection:Binding(get:{model.lyricPrefs.provider},set:{var prefs=model.lyricPrefs;prefs.provider=$0;model.lyricPrefs=prefs})){ForEach(LyricProvider.allCases){Text($0.label).tag($0)}}
                 }
                 if model.annualPreviewOwner && AnnualWindow.previewAllowed(){Section("Pruebas"){Toggle("Mostrar Wrapped anual",isOn:$model.annualPreview)}}
-                Section{Text("NøiseCore iOS · 0.4.4").foregroundStyle(.secondary)}
+                Section{Text("NøiseCore iOS · 0.4.5").foregroundStyle(.secondary)}
             }.navigationTitle("Ajustes").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
             .onAppear{
                 if !didPopulate{didPopulate=true;if let c=model.config{populate(c)}}

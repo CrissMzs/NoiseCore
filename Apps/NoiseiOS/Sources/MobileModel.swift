@@ -21,6 +21,7 @@ final class MobileModel:ObservableObject{
     var pendingDownloads:[Track]{downloadQueue.jobs.map(\.track)}
     private var restoringTransfers=false
     let importer=MobileImporter()
+    let telegramLink=MobileTelegramLink()
     @Published private(set) var automaticDownloads=AutomaticDownloads()
     @Published var annualPreview=false
     var annualPreviewOwner:Bool{member != nil && member?.id.lowercased()==config?.ownerId}
@@ -248,7 +249,7 @@ final class MobileModel:ObservableObject{
         refresh();pump()
     }
     private func invalidate(){
-        epoch=UUID();refreshTask?.cancel();refreshTask=nil;syncTask?.cancel();syncTask=nil;downloadTask?.cancel();downloadTask=nil;downloadWake?.cancel();downloadWake=nil;activeDownload=nil;downloadRun=UUID();importer.reset();lyricTask?.cancel()
+        epoch=UUID();refreshTask?.cancel();refreshTask=nil;syncTask?.cancel();syncTask=nil;downloadTask?.cancel();downloadTask=nil;downloadWake?.cancel();downloadWake=nil;activeDownload=nil;downloadRun=UUID();importer.reset();telegramLink.reset();lyricTask?.cancel()
         images.values.forEach{$0.cancel()};images=[:];memory.removeAllObjects();player.persist();player.stop()
         shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;playbackQueueLoop?.cancel();playbackQueueLoop=nil;shareBusy=false;deviceBusy=false;shareSnapshot=nil;deviceSnapshot=nil;sharedPrepared=nil;sharedStarted=nil;sharedReadyKey=nil;sharedStartAttempt=nil;sharedCommands=[];partyRounds=[];approvals=nil;managedUsers=[];chatCache=[:]
         statsTask?.cancel();statsTask=nil;graphTask?.cancel();graph=nil;storeMatchIndex=StoreMatchIndex(catalog:[]);importRefreshPending=false;social=nil;spotify=nil;player.originPlaylist=nil;player.originAlbum=nil;motionCache=nil;tracker=ListeningTracker()
@@ -294,6 +295,8 @@ final class MobileModel:ObservableObject{
         if let client,let uid=member?.id{
             importer.configure(disk:store,client:client,uid:uid,published:{[weak self] in self?.refreshAfterImport()},knownTracks:{[weak self] in self?.catalog ?? []})
         }
+        telegramLink.configure(disk:store,allowed:member != nil && member?.id.lowercased()==config?.ownerId.lowercased())
+        telegramLink.setAvailable(sceneForeground && !offline && online)
         lyricPrefs=(try? store.read(LyricPreferences.self,name:"lyric-preferences")) ?? LyricPreferences()
         audioPrefs=(try? store.read(NativeAudioPreferences.self,name:"audio-preferences")) ?? NativeAudioPreferences()
         listening=(try? store.read(ListeningJournal.self,name:"listening")) ?? ListeningJournal()
@@ -472,9 +475,11 @@ final class MobileModel:ObservableObject{
             downloadTask?.cancel()
         }
         importer.setAvailable(false)
+        telegramLink.setAvailable(false)
     }
     func pump(){
         importer.setAvailable(sceneForeground && !offline && online && member != nil)
+        telegramLink.setAvailable(sceneForeground && !offline && online)
         downloadWake?.cancel();downloadWake=nil
         reconcileAutomatic()
         guard sceneForeground,!offline,online,member != nil,let client,downloadTask==nil,!downloadQueue.paused else{return}
