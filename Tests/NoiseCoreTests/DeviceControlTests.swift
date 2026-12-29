@@ -11,6 +11,20 @@ final class DeviceControlTests:XCTestCase{
         XCTAssertTrue(snapshot.active(now:received.addingTimeInterval(89)));XCTAssertFalse(snapshot.active(now:received.addingTimeInterval(91)))
         XCTAssertEqual(snapshot.position(now:received.addingTimeInterval(200)),100,accuracy:0.00001)
     }
+    func testPresenceAndHandoffCompatibility()throws{
+        let device=UUID().uuidString.lowercased(),other=UUID().uuidString.lowercased()
+        let now=Date(timeIntervalSince1970:100)
+        let raw:JSONValue = .object(["server_ms":.number(1000),"session":.null,"devices":.array([
+            .object(["device":.string(device),"label":.string("Mac"),"expires_ms":.number(5000)]),
+            .object(["device":.string(other),"label":.string("iPhone"),"expires_ms":.number(900)])])])
+        let snapshot=try DeviceSnapshot(raw,receivedAt:now)
+        XCTAssertTrue(snapshot.supportsTransfer)
+        XCTAssertEqual(snapshot.connected(now:now).map(\.id),[device])
+        XCTAssertTrue(snapshot.connected(now:now.addingTimeInterval(5)).isEmpty)
+        XCTAssertFalse(try DeviceSnapshot(.object(["server_ms":.number(1000),"session":.null])).supportsTransfer)
+        let command=DeviceSessionState.Command(.object(["id":.string("handoff"),"type":.string("handoff"),"at":.number(1000),"playing":.bool(true),"position":.number(42)]))
+        XCTAssertEqual(command?.playing,true);XCTAssertEqual(command?.position,42)
+    }
     func testTransportPublishesChangesButNotNormalPlayback(){
         let old=DeviceTransport(track:"song",entry:"first",position:30,duration:200,playing:true)
         XCTAssertFalse(DeviceTransport(track:"song",entry:"first",position:35,duration:200,playing:true).changed(from:old,elapsed:5))

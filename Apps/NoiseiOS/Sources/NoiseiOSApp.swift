@@ -145,6 +145,9 @@ struct MobileRoot:View{
             if model.member != nil{
                 Button{showShare=true}label:{Image(systemName:"person.2.wave.2").font(.system(size:19)).frame(width:38,height:38).background(colors.soft,in:Circle())}
             }
+            if model.member != nil,featureCurrent==nil{
+                Button{showShare=true}label:{Image(systemName:"antenna.radiowaves.left.and.right").font(.system(size:20)).frame(width:32,height:35)}.accessibilityLabel("Transmitir")
+            }
             Menu{
                 Button("Ajustes",systemImage:"gearshape"){showSettings=true}
                 ForEach([MobileExperience.friends,.wrapped,.dna,.store,.sessions,.flow,.dj,.moments,.connections,.universe]){experience in
@@ -638,6 +641,7 @@ private struct MobileMiniPlayer:View{
     var surface:MobileSurface
     var expand:()->Void
     var transfers:()->Void
+    @State private var showConnect=false
     @State private var track:Track?
     @State private var playing=false
     @State private var loading=false
@@ -656,12 +660,12 @@ private struct MobileMiniPlayer:View{
                         Button(action:expand){
                             VStack(alignment:.leading,spacing:4){
                                 Text(track.title).font(.system(size:13,weight:.semibold)).lineLimit(1)
-                                Text(track.artistLabel).font(.system(size:11)).foregroundStyle(surface.muted).lineLimit(1)
+                                Text(model.activePlaybackDevice != nil && !model.ownsDevice ? "Escuchando en "+(model.deviceSnapshot?.session?.label ?? "otro dispositivo"):track.artistLabel).font(.system(size:11)).foregroundStyle(surface.muted).lineLimit(1)
                             }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                         Button{player.toggle()}label:{Group{if loading{ProgressView().controlSize(.small).tint(surface.accent)}else{Image(systemName:playing ? "pause.fill":"play.fill").font(.system(size:19,weight:.semibold))}}.frame(width:33,height:40)}
                         Button{player.next()}label:{Image(systemName:"forward.end.fill").font(.system(size:17,weight:.semibold)).frame(width:29,height:40)}
-                        if model.member != nil{MobileTransferButton(model:model,importer:model.importer,action:transfers)}
+                        if model.member != nil{Button{showConnect=true}label:{Image(systemName:"antenna.radiowaves.left.and.right").font(.system(size:17)).frame(width:28,height:40)}.accessibilityLabel("Transmitir");MobileTransferButton(model:model,importer:model.importer,action:transfers)}
                     }.padding(.horizontal,10).padding(.vertical,8)
                     GeometryReader{g in ZStack(alignment:.leading){Rectangle().fill(surface.line);Rectangle().fill(surface.accent).frame(width:g.size.width*CGFloat(progress))}}.frame(height:2)
                 }.frame(height:64).background(surface.raised,in:RoundedRectangle(cornerRadius:15)).clipShape(RoundedRectangle(cornerRadius:15))
@@ -670,6 +674,7 @@ private struct MobileMiniPlayer:View{
                     .buttonStyle(.plain)
             }
         }
+        .sheet(isPresented:$showConnect){NavigationStack{MobileConnectPage(model:model)}}
         .onReceive(player.$track.removeDuplicates()){track=$0}
         .onReceive(player.$playing.removeDuplicates()){playing=$0}
         .onReceive(player.$loading.removeDuplicates()){loading=$0}
@@ -691,6 +696,7 @@ private struct MobileNowPlaying:View{
     @State private var experience:MobileExperience?
     @State private var carMode=false
     @State private var showQueue=false
+    @State private var showConnect=false
     @State private var showShare=false
     @State private var showTransfers=false
     @State private var shareLyrics=false
@@ -759,6 +765,7 @@ private struct MobileNowPlaying:View{
         }
         .sheet(item:$experience){experience in NavigationStack{MobileExperiencePage(model:model,experience:experience)}}
         .sheet(isPresented:$showQueue){NavigationStack{MobileQueuePage(model:model)}}
+        .sheet(isPresented:$showConnect){NavigationStack{MobileConnectPage(model:model)}}
         .sheet(isPresented:$showShare){NavigationStack{MobileSharePage(model:model)}}
         .sheet(isPresented:$showTransfers){MobileTransferDashboard(model:model,importer:model.importer)}
         .sheet(isPresented:$shareLyrics){MobileLyricsShare(model:model)}
@@ -880,7 +887,8 @@ private struct MobileNowPlaying:View{
             tool("list.bullet",title:"Cola de reproducción",height:h){showQueue=true}
             tool("quote.bubble",title:lyricsOpen ? "Ocultar letras":"Mostrar letras",active:lyricsOpen,height:h){toggleLyrics()}
             if model.member != nil{
-                Button{showShare=true}label:{VStack(spacing:2){Text("Nøise Share").font(.system(size:11,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.75);Image(systemName:"person.2.wave.2").font(.system(size:15))}.frame(maxWidth:.infinity).frame(height:h).background(buttonFill,in:RoundedRectangle(cornerRadius:18))}
+                tool("antenna.radiowaves.left.and.right",title:"Transmitir",active:model.activePlaybackDevice != nil && !model.ownsDevice,height:h){showConnect=true}
+                Button{if model.activePlaybackDevice != nil && !model.ownsDevice{showConnect=true}else{showShare=true}}label:{VStack(spacing:2){Text("Nøise Share").font(.system(size:11,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.75);Image(systemName:"person.2.wave.2").font(.system(size:15))}.frame(maxWidth:.infinity).frame(height:h).background(buttonFill,in:RoundedRectangle(cornerRadius:18))}
             }else{
                 tool("arrow.down.to.line",title:"Descarga",height:h){if let song=player.track{model.enqueue([song])}}.disabled(player.track==nil || model.member==nil)
             }
@@ -1089,7 +1097,7 @@ struct MobileSettings:View{
                     Picker("Proveedor",selection:Binding(get:{model.lyricPrefs.provider},set:{var prefs=model.lyricPrefs;prefs.provider=$0;model.lyricPrefs=prefs})){ForEach(LyricProvider.allCases){Text($0.label).tag($0)}}
                 }
                 if model.annualPreviewOwner && AnnualWindow.previewAllowed(){Section("Pruebas"){Toggle("Mostrar Wrapped anual",isOn:$model.annualPreview)}}
-                Section{Text("NøiseCore iOS · 0.4.5").foregroundStyle(.secondary)}
+                Section{Text("NøiseCore iOS · 0.5.0").foregroundStyle(.secondary)}
             }.navigationTitle("Ajustes").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
             .onAppear{
                 if !didPopulate{didPopulate=true;if let c=model.config{populate(c)}}

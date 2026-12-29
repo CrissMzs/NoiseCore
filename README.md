@@ -1,4 +1,4 @@
-# NøiseCore · 0.83.11
+# NøiseCore · 0.84.0
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,12 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.84.0 · iOS 0.5.0 — Nøise Connect
+- El menú Transmitir muestra las instalaciones conectadas de la cuenta y permite transferir a este equipo o a otro.
+- El origen entrega la posición y se pausa antes de que el destinatario recupere la cola.
+- AirPlay continúa deshabilitado cuando la reproducción es remota; el menú Nøise Share/Transmitir sigue disponible.
+- Requiere desplegar el SQL idempotente del repositorio PWA: `cloud/noise-device-control.sql`. Pendiente validar con dispositivos reales y el servidor.
 
 ## iOS 0.4.5 · Vinculación de Telegram
 - Autenticación nativa TDLib opcional en iOS; API ID/hash y clave de base de datos en llavero por cuenta, recuperación de sesión, confirmación de identidad pública del bot seleccionado. No envía solicitudes al bot ni descarga medios.

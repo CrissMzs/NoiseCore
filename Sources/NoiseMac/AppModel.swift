@@ -301,6 +301,21 @@ final class AppModel: ObservableObject {
     @Published private(set) var storeEnabled=false
     @Published private(set) var remoteDeviceLabel:String?
     @Published private(set) var deviceStatus=""
+    @Published private(set) var connectedDevices:[ConnectedDevice]=[]
+    @Published private(set) var activePlaybackDevice:String?
+    private var outgoingHandoff:(String,DeviceTransport)?
+    var currentDeviceID:String{deviceID}
+    var canTransferDevices:Bool{account != nil && !isOffline && !share.active && deviceSnapshot?.active()==true && deviceSnapshot?.session?.transport.track != nil}
+    private var deviceLabel:String{(Host.current().localizedName ?? "Mac")+" · macOS"}
+    private var receivingHandoff:Bool{deviceSnapshot?.session?.device==deviceID && deviceSnapshot?.session?.commands.contains(where:{$0.type=="handoff"})==true}
+    func transferDevice(to target:String){
+        guard canTransferDevices,let snapshot=deviceSnapshot,let owner=snapshot.session?.device,owner != target,
+              !deviceCommands.contains(where:{$0.0=="transfer" || $0.0=="takeover"})else{return}
+        if target==deviceID && (!snapshot.supportsTransfer || !snapshot.connected().contains(where:{$0.id==owner})){transferDeviceHere();return}
+        guard connectedDevices.contains(where:{$0.id==target}) || target==deviceID else{return}
+        deviceCommands.append(("transfer",["p_command":.object(["device":.string(owner),"target":.string(target)])]))
+        deviceStatus="Transfiriendo…"
+    }
     private var deviceSnapshot:DeviceSnapshot?
     private var deviceLoop:Task<Void,Never>?
     private var playbackQueueLoop:Task<Void,Never>?
@@ -308,7 +323,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var displayedRemoteQueue:QueueState?
     private var queueRoomID:String?
     private var queueAccountID:String?
-    var queueReadOnly:Bool{remoteDeviceLabel != nil || share.guest}
+    var queueReadOnly:Bool{remoteDeviceLabel != nil || share.guest || receivingHandoff}
     func visibleQueue()->[VisibleQueueRow]{
         if queueReadOnly{
             guard let state=displayedRemoteQueue else{return []}
@@ -1816,6 +1831,7 @@ final class AppModel: ObservableObject {
         preview.start(item,main:player,canResume:{[weak self] in self?.account != nil && self?.remoteDeviceLabel==nil && self?.isOffline==false && self?.share.active==false})
     }
     private func gateDevice(_ action:String,track:Track?,position:Double)->Bool{
+        if outgoingHandoff != nil && deviceSnapshot?.session?.device==deviceID && action != "pause"{return true}
         guard !isOffline,let snap=deviceSnapshot,snap.active(),snap.session?.device != deviceID else{
             if remoteDeviceLabel != nil{remoteDeviceLabel=nil;player.leaveRemoteDisplay();deviceCommands=[]}
             return false
@@ -1827,13 +1843,14 @@ final class AppModel: ObservableObject {
         return true
     }
     func transferDeviceHere(){
+        if let snap=deviceSnapshot,snap.supportsTransfer,let owner=snap.session?.device,snap.connected().contains(where:{$0.id==owner}){transferDevice(to:deviceID);return}
         guard remoteDeviceLabel != nil,let owner=deviceSnapshot?.session?.device,!deviceCommands.contains(where:{$0.0=="takeover"})else{return}
         deviceCommands.append(("takeover",["p_label":.string(Host.current().localizedName ?? "Mac"),"p_command":.object(["device":.string(owner)])]))
         deviceStatus="Transfiriendo…"
     }
     private func stopDeviceLoop(){
         deviceLoop?.cancel();deviceLoop=nil;playbackQueueLoop?.cancel();playbackQueueLoop=nil;accountQueueReplica.reset();roomQueueReplica.reset();queueAccountID=nil;queueRoomID=nil;displayedRemoteQueue=nil;deviceSnapshot=nil;remoteDeviceLabel=nil;deviceCommands=[];deviceSeen=[];deviceLastTransport=nil
-        deviceLastPublish = .distantPast;deviceLastRead = .distantPast;deviceRetry = .distantPast;deviceStatus=""
+        deviceLastPublish = .distantPast;deviceLastRead = .distantPast;deviceRetry = .distantPast;deviceStatus="";connectedDevices=[];activePlaybackDevice=nil;outgoingHandoff=nil
         player.leaveRemoteDisplay()
     }
     private func startDeviceLoop(){
@@ -1857,6 +1874,10 @@ final class AppModel: ObservableObject {
         }
     }
     private func updateDeviceDisplay(now:Date=Date()){
+        let available=deviceSnapshot?.connected(now:now) ?? []
+        if connectedDevices != available{connectedDevices=available}
+        let active=deviceSnapshot?.active(now:now)==true ? deviceSnapshot?.session?.device:nil
+        if activePlaybackDevice != active{activePlaybackDevice=active}
         if let snapshot=deviceSnapshot,let state=snapshot.session,snapshot.active(now:now),state.device != deviceID{
             if remoteDeviceLabel==nil{
                 share.deviceTakenOver();preview.stop(resume:false);cancelRecommendations()
@@ -1865,7 +1886,7 @@ final class AppModel: ObservableObject {
             player.applyRemoteDisplay(song:state.transport.track.flatMap{track($0)},state:state.transport,position:snapshot.position(now:now))
         }else if remoteDeviceLabel != nil{
             remoteDeviceLabel=nil;player.leaveRemoteDisplay();deviceCommands=[]
-            if let state=accountQueueReplica.remote{restorePlayback(state.snapshot(volume:player.volume,updatedMS:accountQueueReplica.remoteUpdatedMS));player.saveSnapshot(force:true)}
+            if !receivingHandoff,let state=accountQueueReplica.remote{restorePlayback(state.snapshot(volume:player.volume,updatedMS:accountQueueReplica.remoteUpdatedMS));player.saveSnapshot(force:true)}
         }
     }
     private func deviceStep(epoch:UUID)async{
@@ -1877,6 +1898,24 @@ final class AppModel: ObservableObject {
         let local=player.deviceTransport,elapsed=now.timeIntervalSince(deviceLastPublish)
         if !deviceCommands.isEmpty{(action,args)=deviceCommands.removeFirst()}
         else if owner,let pending=snapshot?.session?.commands.first{
+            if pending.type=="transfer_out",(snapshot?.serverMS ?? 0)-pending.at<=30000{
+                if outgoingHandoff?.0 != pending.id{player.pauseCommand();outgoingHandoff=(pending.id,local)}
+                action="complete_transfer";args=["p_ack":.string(pending.id),"p_state":(outgoingHandoff?.1 ?? local).raw]
+            }else if pending.type=="handoff",(snapshot?.serverMS ?? 0)-pending.at<=30000{
+                if !deviceSeen.contains(pending.id){
+                    guard let song=pending.track.flatMap({track($0)})else{return}
+                    let pos=pending.position,start=song.duration>0 && pos>=song.duration-0.25 ? 0:pos
+                    let saved=(try? await client.queueSync(device:deviceID,room:nil,expectedUID:uid))?.state
+                    guard generation==epoch,!Task.isCancelled,deviceSnapshot?.session?.device==deviceID else{return}
+                    remoteDeviceLabel=nil;player.leaveRemoteDisplay()
+                    if let queue=saved?.aligned(to:song.id,position:start){
+                        restorePlayback(queue.snapshot(volume:player.volume,position:start,updatedMS:accountQueueReplica.remoteUpdatedMS))
+                        if pending.playing{player.playCommand()}
+                    }else{player.start([song],at:song.id,play:pending.playing,offset:start)}
+                    deviceSeen.insert(pending.id)
+                }
+                action="ack";args=["p_ack":.string(pending.id)]
+            }else{
             if deviceSeen.insert(pending.id).inserted{
                 if deviceSeen.count>128{deviceSeen=[pending.id]}
                 if (snapshot?.serverMS ?? 0)-pending.at<=30000{
@@ -1896,19 +1935,26 @@ final class AppModel: ObservableObject {
                 }
             }
             action="ack";args=["p_ack":.string(pending.id)]
+            }
         }else if owner && local.changed(from:deviceLastTransport,elapsed:elapsed) && !player.loading{
             action="publish";args=["p_state":local.raw]
         }else if owner && player.wantsLocalPlayback && elapsed>=30{
             action="heartbeat";args=["p_state":local.raw]
         }else if !owner && remoteDeviceLabel==nil && player.wantsLocalPlayback{
             action="claim";args=["p_label":.string(Host.current().localizedName ?? "Mac")]
-        }else if now.timeIntervalSince(deviceLastRead)>=(remoteDeviceLabel==nil && !owner ? 120:30){
+        }else if now.timeIntervalSince(deviceLastRead)>=10{
             action="snapshot"
         }else{return}
         do{
+            args["p_label"] = .string(deviceLabel)
             let next=try await client.deviceControl(action:action,device:deviceID,args:args,expectedUID:uid)
             guard generation==epoch,!Task.isCancelled,!isOffline else{return}
             deviceSnapshot=next;deviceLastRead=Date();deviceStatus="";updateDeviceDisplay()
+            if action=="ack",let sent=outgoingHandoff, next.session?.commands.contains(where:{$0.id==sent.0}) != true{outgoingHandoff=nil}
+            if action=="complete_transfer",let sent=outgoingHandoff{
+                outgoingHandoff=nil
+                if next.session?.device==deviceID{if sent.1.playing{player.playCommand()};notification="El otro dispositivo ya no está conectado."}
+            }
             if action=="publish" || action=="heartbeat"{deviceLastTransport=local;deviceLastPublish=now}
             if action=="takeover",let state=next.session,state.device==deviceID,next.active(){
                 remoteDeviceLabel=nil;player.leaveRemoteDisplay()
@@ -1924,7 +1970,7 @@ final class AppModel: ObservableObject {
         }catch{
             guard generation==epoch,!Task.isCancelled else{return}
             deviceRetry=Date().addingTimeInterval(5);deviceStatus="Control remoto sin conexión"
-            if action=="command" || action=="takeover"{notification="No se pudo enviar el control al otro dispositivo."}
+            if action=="command" || action=="takeover" || action=="transfer" || action=="complete_transfer"{notification="No se pudo enviar el control al otro dispositivo."}
         }
     }
     func chooseFolder() {

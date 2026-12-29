@@ -99,10 +99,22 @@ final class MobileModel:ObservableObject{
     private var sharedCommands=Set<String>()
     private var partyRounds=Set<String>()
     private var deviceID=UUID().uuidString.lowercased()
+    private var outgoingHandoff:(String,DeviceTransport)?
+    var currentDeviceID:String{deviceID}
+    var connectedDevices:[ConnectedDevice]{deviceSnapshot?.connected() ?? []}
+    var activePlaybackDevice:String?{deviceSnapshot?.active()==true ? deviceSnapshot?.session?.device:nil}
+    var canTransferDevices:Bool{online && !offline && shareSnapshot?.room==nil && activePlaybackDevice != nil && deviceSnapshot?.session?.transport.track != nil}
+    private var receivingHandoff:Bool{deviceSnapshot?.session?.device==deviceID && deviceSnapshot?.session?.commands.contains(where:{$0.type=="handoff"})==true}
+    func transferDevice(to target:String)async throws{
+        guard canTransferDevices,let snapshot=deviceSnapshot,let owner=snapshot.session?.device,target != owner else{return}
+        if target==deviceID && (!snapshot.supportsTransfer || !snapshot.connected().contains(where:{$0.id==owner})){try await takeDevice();return}
+        guard target==deviceID || connectedDevices.contains(where:{$0.id==target})else{return}
+        _ = try await deviceRequest("transfer",args:["p_command":.object(["device":.string(owner),"target":.string(target)])])
+    }
     private let accountQueueReplica=QueueReplica(),roomQueueReplica=QueueReplica()
     @Published private(set) var displayedRemoteQueue:QueueState?
     private var queueScope:String?,queueRoom:String?
-    var queueReadOnly:Bool{((shareSnapshot?.room).map{$0.host != member?.id} ?? false) || (deviceSnapshot?.active()==true && !ownsDevice)}
+    var queueReadOnly:Bool{((shareSnapshot?.room).map{$0.host != member?.id} ?? false) || (deviceSnapshot?.active()==true && !ownsDevice) || receivingHandoff}
     func visibleQueue()->[VisibleQueueRow]{
         if queueReadOnly{
             guard let state=displayedRemoteQueue else{return []}
@@ -251,7 +263,7 @@ final class MobileModel:ObservableObject{
     private func invalidate(){
         epoch=UUID();refreshTask?.cancel();refreshTask=nil;syncTask?.cancel();syncTask=nil;downloadTask?.cancel();downloadTask=nil;downloadWake?.cancel();downloadWake=nil;activeDownload=nil;downloadRun=UUID();importer.reset();telegramLink.reset();lyricTask?.cancel()
         images.values.forEach{$0.cancel()};images=[:];memory.removeAllObjects();player.persist();player.stop()
-        shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;playbackQueueLoop?.cancel();playbackQueueLoop=nil;shareBusy=false;deviceBusy=false;shareSnapshot=nil;deviceSnapshot=nil;sharedPrepared=nil;sharedStarted=nil;sharedReadyKey=nil;sharedStartAttempt=nil;sharedCommands=[];partyRounds=[];approvals=nil;managedUsers=[];chatCache=[:]
+        shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;playbackQueueLoop?.cancel();playbackQueueLoop=nil;shareBusy=false;deviceBusy=false;shareSnapshot=nil;deviceSnapshot=nil;outgoingHandoff=nil;deviceCommands=[];devicePublished=nil;devicePublishedAt = .distantPast;sharedPrepared=nil;sharedStarted=nil;sharedReadyKey=nil;sharedStartAttempt=nil;sharedCommands=[];partyRounds=[];approvals=nil;managedUsers=[];chatCache=[:]
         statsTask?.cancel();statsTask=nil;graphTask?.cancel();graph=nil;storeMatchIndex=StoreMatchIndex(catalog:[]);importRefreshPending=false;social=nil;spotify=nil;player.originPlaylist=nil;player.originAlbum=nil;motionCache=nil;tracker=ListeningTracker()
         annualPreview=false;busy=false;downloadActive=nil;progress=nil;lyrics=nil;lyricsSaved=false
     }
@@ -913,7 +925,8 @@ extension MobileModel{
     func deviceRequest(_ action:String,args:[String:JSONValue]=[:])async throws->DeviceSnapshot{
         guard let client,let uid=member?.id,!offline,online,!deviceBusy else{throw NoiseError.noSession}
         let token=epoch;deviceBusy=true;defer{if epoch==token{deviceBusy=false}}
-        let result=try await client.deviceControl(action:action,device:deviceID,args:args,expectedUID:uid)
+        var requestArgs=args;requestArgs["p_label"] = .string(UIDevice.current.name+" · iOS")
+        let result=try await client.deviceControl(action:action,device:deviceID,args:requestArgs,expectedUID:uid)
         guard epoch==token else{throw NoiseError.changedAccount};deviceSnapshot=result;return result
     }
     var ownsDevice:Bool{deviceSnapshot?.session?.device==deviceID && deviceSnapshot?.active()==true}
@@ -923,7 +936,30 @@ extension MobileModel{
             let snapshot=try await deviceRequest("snapshot")
             if snapshot.active(),!ownsDevice,player.wantsPlayback{player.pause()}
             if ownsDevice,let pending=snapshot.session?.commands.first{
+                if pending.type=="transfer_out",snapshot.serverMS-pending.at<30000{
+                    if outgoingHandoff?.0 != pending.id{outgoingHandoff=(pending.id,player.transport);player.pause()}
+                    guard let sent=outgoingHandoff else{return}
+                    let next=try await deviceRequest("complete_transfer",args:["p_ack":.string(pending.id),"p_state":sent.1.raw])
+                    outgoingHandoff=nil
+                    if next.session?.device==deviceID{if sent.1.playing{player.resume()};notice="El otro dispositivo ya no está conectado."}
+                    return
+                }
+                if pending.type=="handoff",snapshot.serverMS-pending.at<30000{
+                    if !deviceCommands.contains(pending.id){
+                        guard let id=pending.track,let song=rows([id]).first else{return}
+                        let token=epoch
+                        let state:QueueState?
+                        if let client,let uid=member?.id{state=(try? await client.queueSync(device:deviceID,room:nil,expectedUID:uid))?.state}else{state=nil}
+                        guard epoch==token,ownsDevice else{return}
+                        if let queue=state?.aligned(to:id,position:pending.position){player.restore(queue.snapshot(),rows:catalog);if pending.playing{player.resume()}}
+                        else{player.selectShared(song,at:pending.position,play:pending.playing)}
+                        deviceCommands.insert(pending.id)
+                    }
+                    _ = try await deviceRequest("ack",args:["p_ack":.string(pending.id)])
+                    return
+                }
                 if deviceCommands.insert(pending.id).inserted,snapshot.serverMS-pending.at<30000{
+                    if deviceCommands.count>128{deviceCommands=[pending.id]}
                     switch pending.type{
                     case "select":if let id=pending.track,let song=rows([id]).first{play(song,in:[song])}
                     case "enqueue":if let id=pending.track,let song=rows([id]).first{player.insertNext(song)}
@@ -950,6 +986,7 @@ extension MobileModel{
         _ = try await deviceRequest("command",args:["p_command":.object(["type":.string(type),"position":.number(0),"track":.null])])
     }
     func takeDevice()async throws{
+        if let snap=deviceSnapshot,snap.supportsTransfer,let owner=snap.session?.device,snap.connected().contains(where:{$0.id==owner}){try await transferDevice(to:deviceID);return}
         guard let owner=deviceSnapshot?.session?.device else{return}
         let next=try await deviceRequest("takeover",args:["p_label":.string(UIDevice.current.name),"p_command":.object(["device":.string(owner)])])
         if ownsDevice,let id=next.session?.transport.track,let song=rows([id]).first{

@@ -522,6 +522,48 @@ struct MobileMonthlyStories:View{
 }
 
 @MainActor
+struct MobileConnectSection:View{
+    @ObservedObject var model:MobileModel
+    @State private var working=false
+    @State private var status=""
+    var body:some View{
+        Section("Transmitir"){
+            if let active=model.activePlaybackDevice{
+                if active == model.currentDeviceID{
+                    Label("Este iPhone · Reproduciendo",systemImage:"checkmark.circle.fill").foregroundStyle(.tint)
+                }else{
+                    Button{run{try await model.takeDevice()}}label:{Label("Transferir a este iPhone",systemImage:"iphone")}
+                        .disabled(!model.canTransferDevices || working)
+                }
+            }else{Text("No hay reproducción activa").foregroundStyle(.secondary)}
+            ForEach(model.connectedDevices.filter{$0.id != model.currentDeviceID}){device in
+                Button{run{try await model.transferDevice(to:device.id)}}label:{
+                    HStack{Image(systemName:"antenna.radiowaves.left.and.right");Text(device.label).lineLimit(1);Spacer();if device.id==model.activePlaybackDevice{Image(systemName:"checkmark.circle.fill")}}
+                }.disabled(!model.canTransferDevices || device.id==model.activePlaybackDevice || working)
+            }
+            if model.connectedDevices.allSatisfy({$0.id==model.currentDeviceID}){
+                Text("No hay otros dispositivos conectados").font(.caption).foregroundStyle(.secondary)
+            }
+            if working{ProgressView()}
+            if !status.isEmpty{Text(status).font(.caption).foregroundStyle(.secondary)}
+        }
+        .task{if model.deviceSnapshot==nil{_ = try? await model.deviceRequest("snapshot")}}
+    }
+    private func run(_ action:@escaping ()async throws->Void){
+        guard !working else{return};working=true;status=""
+        Task{defer{working=false};do{try await action();status="Transferencia solicitada"}catch{status=error.localizedDescription}}
+    }
+}
+@MainActor
+struct MobileConnectPage:View{
+    @ObservedObject var model:MobileModel
+    @Environment(\.dismiss) private var dismiss
+    var body:some View{
+        Form{MobileConnectSection(model:model)}
+            .navigationTitle("Transmitir").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
+    }
+}
+@MainActor
 struct MobileSharePage:View{
     @ObservedObject var model:MobileModel
     @Environment(\.dismiss) private var dismiss
@@ -531,6 +573,7 @@ struct MobileSharePage:View{
     @State private var search=""
     var body:some View{
         Form{
+            MobileConnectSection(model:model)
             Section("Nøise Share"){
                 if let room=model.shareSnapshot?.room{
                     Text(room.mode.title).font(.headline)
@@ -557,23 +600,13 @@ struct MobileSharePage:View{
                     ForEach(model.shareSnapshot?.invites ?? []){invite in VStack(alignment:.leading){Text(invite.name);HStack{Button("Aceptar"){request(.accept,["p_room":.string(invite.id)])};Button("Rechazar"){request(.decline,["p_room":.string(invite.id)])}}.buttonStyle(.bordered)}}
                     Button("Actualizar invitaciones"){request(.snapshot)}
                 }
-            }
+            }.disabled(model.activePlaybackDevice != nil && !model.ownsDevice)
             if model.shareSnapshot?.room != nil{
                 Section("Cola compartida"){
                     NavigationLink{MobileQueuePage(model:model,readOnly:true)}label:{
                         Label("Ver cola de la sesión",systemImage:"list.bullet")
                     }
                 }
-            }
-            Section("Dispositivos"){
-                if let session=model.deviceSnapshot?.session,model.deviceSnapshot?.active()==true{
-                    Text(model.ownsDevice ? "Reproduciendo en este iPhone":session.label)
-                    if !model.ownsDevice{
-                        HStack{ForEach(["prev","toggle","next"],id:\.self){command in Button{run{try await model.sendDeviceCommand(command)}}label:{Image(systemName:command=="prev" ? "backward.end.fill":command=="next" ? "forward.end.fill":"playpause.fill").frame(maxWidth:.infinity)}}}
-                        Button("Transferir a este iPhone"){run{try await model.takeDevice()}}
-                    }
-                }else{Text("No hay otro dispositivo activo")}
-                Button("Actualizar"){run{_ = try await model.deviceRequest("snapshot")}}
             }
             if working{ProgressView()}
             if !status.isEmpty{Text(status).font(.caption)}

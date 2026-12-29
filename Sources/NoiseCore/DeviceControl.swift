@@ -17,10 +17,10 @@ public struct DeviceTransport:Sendable,Equatable{
 }
 public struct DeviceSessionState:Sendable{
     public struct Command:Sendable{
-        public var id:String,type:String,track:String?,position:Double,at:Double
+        public var id:String,type:String,track:String?,position:Double,at:Double,playing:Bool
         public init?(_ raw:JSONValue){
             guard let id=raw["id"].string,let type=raw["type"].string,let at=raw["at"].number,at.isFinite else{return nil}
-            self.id=id;self.type=type;self.at=at;track=raw["track"].string;position=MixPlan.clamp(raw["position"].number ?? 0,0,86400)
+            self.id=id;self.type=type;self.at=at;playing=raw["playing"].bool ?? false;track=raw["track"].string;position=MixPlan.clamp(raw["position"].number ?? 0,0,86400)
         }
     }
     public let device:String,label:String,updatedMS:Double,expiresMS:Double,transport:DeviceTransport,commands:[Command]
@@ -30,12 +30,25 @@ public struct DeviceSessionState:Sendable{
         transport=DeviceTransport(value["state"]);commands=(value["commands"].array ?? []).prefix(128).compactMap(Command.init)
     }
 }
+public struct ConnectedDevice:Identifiable,Sendable,Equatable{
+    public let id:String,label:String,expiresMS:Double
+    public init?(_ raw:JSONValue){
+        guard let id=raw["device"].string,UUID(uuidString:id) != nil,let expires=raw["expires_ms"].number,expires.isFinite else{return nil}
+        self.id=id.lowercased();label=String((raw["label"].string ?? "Dispositivo").prefix(100));expiresMS=expires
+    }
+}
 public struct DeviceSnapshot:Sendable{
-    public var session:DeviceSessionState?,serverMS:Double,receivedAt:Date
+    public var session:DeviceSessionState?,serverMS:Double,receivedAt:Date,devices:[ConnectedDevice],supportsTransfer:Bool
     public init(_ raw:JSONValue,receivedAt:Date=Date())throws{
         guard raw.object != nil,let serverMS=raw["server_ms"].number,serverMS.isFinite else{throw NoiseError.invalidResponse}
         self.serverMS=serverMS;self.receivedAt=receivedAt
+        supportsTransfer=raw["devices"].array != nil
+        devices=(raw["devices"].array ?? []).compactMap(ConnectedDevice.init)
         if raw["session"] == .null{session=nil}else{session=try DeviceSessionState(raw["session"])}
+    }
+    public func connected(now:Date=Date())->[ConnectedDevice]{
+        let serverNow=serverMS+max(0,now.timeIntervalSince(receivedAt))*1000
+        return devices.filter{$0.expiresMS>serverNow}
     }
     public func active(now:Date=Date())->Bool{guard let session else{return false};return now.timeIntervalSince(receivedAt)*1000<max(0,min(90000,session.expiresMS-serverMS))}
     public func position(now:Date=Date())->Double{

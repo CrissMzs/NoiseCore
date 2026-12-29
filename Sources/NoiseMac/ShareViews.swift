@@ -26,7 +26,7 @@ struct ShareAvatar:View{
 
 @MainActor
 struct ShareControlButton:View{
-    let model:AppModel
+    @ObservedObject var model:AppModel
     @ObservedObject var share:ShareCoordinator
     var color:Color
     @State private var open=false
@@ -46,8 +46,27 @@ struct ShareControlButton:View{
                 }
             }.foregroundStyle(share.active ? model.color:color).frame(minWidth:29,minHeight:32)
         }.buttonStyle(.plain).help(share.party == nil ? "Nøise Share":"Nøise Party")
-        .accessibilityLabel("Nøise Share").disabled(!share.canUse && !share.active)
-        .popover(isPresented:$open,arrowEdge:.bottom){SharePanel(model:model,share:share).frame(width:350)}
+        .accessibilityLabel("Transmitir · Nøise Share").disabled(model.account==nil || model.isOffline)
+        .popover(isPresented:$open,arrowEdge:.bottom){
+            VStack(alignment:.leading,spacing:12){
+                Text("Transmitir").font(.headline)
+                if let active=model.activePlaybackDevice{
+                    if active != model.currentDeviceID{
+                        Button{model.transferDeviceHere()}label:{Label("Transferir a este Mac",systemImage:"laptopcomputer")}
+                            .disabled(!model.canTransferDevices)
+                    }else{Label("Este Mac · Reproduciendo",systemImage:"checkmark.circle.fill").foregroundStyle(model.color)}
+                }
+                Text("Dispositivos conectados").font(.caption).foregroundStyle(.secondary)
+                ForEach(model.connectedDevices.filter{$0.id != model.currentDeviceID}){device in
+                    Button{model.transferDevice(to:device.id)}label:{
+                        HStack{Image(systemName:"antenna.radiowaves.left.and.right");Text(device.label).lineLimit(1);Spacer();if device.id==model.activePlaybackDevice{Image(systemName:"checkmark.circle.fill").foregroundStyle(model.color)}}
+                    }.buttonStyle(.plain).disabled(!model.canTransferDevices || device.id==model.activePlaybackDevice)
+                }
+                if model.connectedDevices.allSatisfy({$0.id==model.currentDeviceID}){Text("No hay otros dispositivos conectados").font(.caption).foregroundStyle(.secondary)}
+                if !model.deviceStatus.isEmpty{Text(model.deviceStatus).font(.caption).foregroundStyle(.secondary)}
+                if model.remoteDeviceLabel==nil{Divider();SharePanel(model:model,share:share)}
+            }.padding(14).frame(width:350).onAppear{model.wakeDeviceSnapshot()}
+        }
     }
 }
 

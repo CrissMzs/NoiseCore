@@ -1,4 +1,6 @@
-# NøiseCore iOS · 0.4.5 (desarrollo)
+# NøiseCore iOS · 0.5.0 (desarrollo)
+
+- Nøise Connect: botón Transmitir, presencia de dispositivos y relevo de playback y cola. Requiere la migración del backend PWA.
 
 ## 0.4.5 · Telegram: cuenta y vinculación de identidad
 

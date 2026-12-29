@@ -193,8 +193,9 @@ public actor CloudClient {
         return try ShareSnapshot(data,previous:previous)
     }
     public func deviceControl(action:String,device:String,args:[String:JSONValue]=[:],expectedUID:String)async throws->DeviceSnapshot{
-        guard session?.user.id==expectedUID,UUID(uuidString:device) != nil,["snapshot","claim","publish","heartbeat","takeover","command","ack","release"].contains(action),args.keys.allSatisfy({["p_label","p_state","p_command","p_ack"].contains($0)})else{throw NoiseError.invalidResponse}
+        guard session?.user.id==expectedUID,UUID(uuidString:device) != nil,["snapshot","claim","publish","heartbeat","takeover","command","ack","release","transfer","complete_transfer"].contains(action),args.keys.allSatisfy({["p_label","p_state","p_command","p_ack"].contains($0)})else{throw NoiseError.invalidResponse}
         var body=args;body["p_action"] = .string(action);body["p_device"] = .string(device)
+        var command=body["p_command"]?.object ?? [:];command["connect_v"] = .number(1);body["p_command"] = .object(command)
         let value=try await authorized(path:"/rest/v1/rpc/noise_device_control",worker:false,method:"POST",body:.object(body))
         guard session?.user.id==expectedUID else{throw NoiseError.changedAccount}
         return try DeviceSnapshot(value)
