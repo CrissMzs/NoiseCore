@@ -12,6 +12,7 @@ public struct ImportJob: Codable, Identifiable, Sendable, Equatable {
     public var trackNumber:Int?
     public var discNumber:Int?
     public var duplicateOf:String?
+    public var artistReviewed:Bool?
     public var duration:Double
     public var sourceExtension:String?
     public var phase:Phase = .pending
@@ -46,6 +47,7 @@ public struct ImportJob: Codable, Identifiable, Sendable, Equatable {
         artist.replacingOccurrences(of:"(?i)\\s*(?:[/;&,])\\s*|\\s+(?:feat\\.?|ft\\.?|featuring|with|x|×)\\s+",with:";",options:.regularExpression)
             .split(separator:";").map{String($0).trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty}
     }
+    public var needsArtistReview:Bool { artistReviewed != true && artists?.isEmpty != false && suggestedCollaborators.count>1 }
     public var collaboratorsText:String {
         get {artists?.joined(separator:"; ") ?? ""}
         set {artists=newValue.split(separator:";").map{String($0).trimmingCharacters(in:.whitespacesAndNewlines)}}
@@ -66,9 +68,10 @@ public struct ImportJob: Codable, Identifiable, Sendable, Equatable {
         guard let part=value.split(separator:"/").first,let number=Int(part.trimmingCharacters(in:.whitespacesAndNewlines)),(1...999).contains(number) else{return nil}
         return number
     }
+    public var resolvedTrackNumber:Int {trackNumber ?? (Self.nameKey(resolvedAlbum)=="sencillos" ? 1:0)}
     public var track:Track {
         var row=Track(id:id,title:title.trimmingCharacters(in:.whitespacesAndNewlines),artist:artist.trimmingCharacters(in:.whitespacesAndNewlines),album:resolvedAlbum,duration:duration)
-        row.artists=artistNames;row.albumArtist=resolvedAlbumArtist;row.trackNumber=trackNumber ?? 0;row.discNumber=discNumber ?? 1
+        row.artists=artistNames;row.albumArtist=resolvedAlbumArtist;row.trackNumber=resolvedTrackNumber;row.discNumber=discNumber ?? 1
         return row
     }
     private static func albumKey(_ value:String)->String {
@@ -106,8 +109,18 @@ public struct ImportJob: Codable, Identifiable, Sendable, Equatable {
             }
         }
         copy.artists=artistNames.map{names[Self.nameKey($0)] ?? $0}
-        copy.albumArtist=names[Self.nameKey(resolvedAlbumArtist)] ?? resolvedAlbumArtist
+        var owner=resolvedAlbumArtist
+        if (albumArtist ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && Self.nameKey(resolvedAlbum) != "sencillos" {
+            let group=catalog.filter{Self.nameKey($0.album ?? "")==Self.nameKey(resolvedAlbum)}
+            let owners=Set(group.compactMap(\.albumArtist).filter{!$0.isEmpty}.map(Self.nameKey))
+            if owners.count==1,let candidate=owners.first,artistNames.map(Self.nameKey).contains(candidate) {
+                owner=names[candidate] ?? owner
+            }
+        }
+        copy.albumArtist=names[Self.nameKey(owner)] ?? owner
         copy.album=resolvedAlbum
+        copy.trackNumber=resolvedTrackNumber
+        copy.discNumber=discNumber ?? 1
         return copy
     }
     public func matchesReceipt(_ result:JSONValue)->Bool {
@@ -115,7 +128,7 @@ public struct ImportJob: Codable, Identifiable, Sendable, Equatable {
               result["visible"].bool != nil,result["title"].string==track.title,result["artist"].string==track.artist,
               result["album"].string==resolvedAlbum,let seconds=result["duration"].number,abs(seconds-duration)<=1,
               result["metadataVersion"].number==1,result["artists"].array?.compactMap(\.string)==artistNames,
-              result["albumArtist"].string==resolvedAlbumArtist,result["trackNumber"].number==Double(trackNumber ?? 0),
+              result["albumArtist"].string==resolvedAlbumArtist,result["trackNumber"].number==Double(resolvedTrackNumber),
               result["discNumber"].number==Double(discNumber ?? 1) else{return false}
         return true
     }
@@ -144,12 +157,12 @@ public struct ImportJob: Codable, Identifiable, Sendable, Equatable {
     private var trackMetadata:[String:JSONValue] {
         ["title":.string(track.title),"artist":.string(track.artist),"album":.string(resolvedAlbum),
          "artists":.array(artistNames.map(JSONValue.string)),"albumArtist":.string(resolvedAlbumArtist),
-         "trackNumber":.number(Double(trackNumber ?? 0)),"discNumber":.number(Double(discNumber ?? 1))]
+         "trackNumber":.number(Double(resolvedTrackNumber)),"discNumber":.number(Double(discNumber ?? 1))]
     }
     public var parameters:[URLQueryItem] {
         let encoded=(try? JSONEncoder().encode(artistNames)).flatMap{String(data:$0,encoding:.utf8)} ?? "[]"
         return [("id",id),("title",track.title),("artist",track.artist),("album",resolvedAlbum),
-         ("artists",encoded),("albumArtist",resolvedAlbumArtist),("trackNumber",String(trackNumber ?? 0)),("discNumber",String(discNumber ?? 1)),
+         ("artists",encoded),("albumArtist",resolvedAlbumArtist),("trackNumber",String(resolvedTrackNumber)),("discNumber",String(discNumber ?? 1)),
          ("duration",String(duration)),("ext","mp3"),("quality","128"),("stream","1")]
             .map { .init(name:$0.0,value:$0.1) }
     }
@@ -210,10 +223,10 @@ public struct ImportQueue:Codable,Sendable {
     public var jobs:[ImportJob]=[]
     public init() {}
     public func next(now:Date=Date())->Int? {
-        jobs.firstIndex { $0.phase == .pending && $0.valid && ($0.retryAt ?? .distantPast)<=now }
+        jobs.firstIndex { $0.phase == .pending && $0.valid && !$0.needsArtistReview && ($0.retryAt ?? .distantPast)<=now }
     }
     public var nextRetry:Date? {
-        jobs.filter{$0.phase == .pending && $0.valid}.compactMap(\.retryAt).min()
+        jobs.filter{$0.phase == .pending && $0.valid && !$0.needsArtistReview}.compactMap(\.retryAt).min()
     }
     public mutating func restore() {
         for i in jobs.indices where jobs[i].phase == .active { jobs[i].phase = .pending }

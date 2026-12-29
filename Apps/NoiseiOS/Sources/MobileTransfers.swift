@@ -207,7 +207,7 @@ final class MobileImporter:ObservableObject{
     }
     func edit(_ job:ImportJob){
         guard job.valid,let index=queue.jobs.firstIndex(where:{$0.id==job.id && ($0.phase == .pending || $0.phase == .failed)}),activeID != job.id else{return}
-        var next=queue;next.jobs[index]=job;_ = save(next)
+        var next=queue;next.jobs[index]=job;if save(next){pump()}
     }
     func remove(_ job:ImportJob){
         guard activeID != job.id,job.phase != .active,let disk else{return}
@@ -223,6 +223,7 @@ final class MobileImporter:ObservableObject{
         switch job.phase{
         case .active:return stage=="Subiendo" && (progress ?? 0)>=0.999 ? "Confirmando en servidor" : stage
         case .pending:
+            if job.needsArtistReview{return "Revisar artistas antes de subir"}
             if let date=job.retryAt{return "Reintento \(job.attempts ?? 1)/3 · \(date.formatted(date:.omitted,time:.shortened)) · \(job.error ?? "")"}
             return "En cola"
         case .failed:return job.error ?? "No se pudo completar"
@@ -478,14 +479,17 @@ private struct MobileImportEdit:View{
                 TextField("Título",text:$job.title);TextField("Artista",text:$job.artist);TextField("Álbum",text:$job.album)
                 TextField("Artistas (separados por ;)",text:$collaboratorInput).onChange(of:collaboratorInput){_,value in job.collaboratorsText=value}
                 if job.suggestedCollaborators.count>1 && job.artists?.isEmpty != false {
-                    Button("Separar colaboradores"){collaboratorInput=job.suggestedCollaborators.joined(separator:"; ");job.artists=job.suggestedCollaborators}
+                    Button("Separar colaboradores"){collaboratorInput=job.suggestedCollaborators.joined(separator:"; ");job.artists=job.suggestedCollaborators;job.artistReviewed=true}
+                    Button("Conservar como un solo artista"){job.artists=nil;job.artistReviewed=true}
+                } else if job.artistReviewed == true && job.artists?.isEmpty != false && job.suggestedCollaborators.count>1 {
+                    Text("Se guardará como un solo artista").font(.caption).foregroundStyle(.secondary)
                 }
                 TextField("Artista del álbum",text:$job.albumArtistText)
                 TextField("Número de pista",text:$job.trackText).keyboardType(.numberPad)
                 TextField("Número de disco",text:$job.discText).keyboardType(.numberPad)
             }.navigationTitle("Metadatos").toolbar{
                 ToolbarItem(placement:.cancellationAction){Button("Cancelar"){dismiss()}}
-                ToolbarItem(placement:.confirmationAction){Button("Guardar"){save(job)}.disabled(!job.valid)}
+                ToolbarItem(placement:.confirmationAction){Button("Guardar"){save(job)}.disabled(!job.valid || job.needsArtistReview)}
             }
         }
     }

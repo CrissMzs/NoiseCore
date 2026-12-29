@@ -156,7 +156,7 @@ final class NativeImporter:ObservableObject {
     func edit(_ job:ImportJob) {
         guard let i=queue.jobs.firstIndex(where:{$0.id==job.id}),queue.jobs[i].phase != .active,
               queue.jobs[i].phase != .review,queue.jobs[i].phase != .published else { return }
-        var copy=queue;copy.jobs[i]=job;_ = save(copy)
+        var copy=queue;copy.jobs[i]=job;if save(copy){pump()}
     }
     func pause(_ value:Bool) {
         if value { suspend() }
@@ -202,6 +202,7 @@ final class NativeImporter:ObservableObject {
         switch job.phase{
         case .active:return stage=="Subiendo" && (progress ?? 0)>=0.999 ? "Esperando confirmación del servidor" : stage.isEmpty ? "Preparando archivo":stage
         case .pending:
+            if job.needsArtistReview{return "Revisar artistas antes de subir"}
             if let retry=job.retryAt{
                 let attempt=min(3,job.attempts ?? 1)
                 return "Reintento \(attempt)/3 · \(retry.formatted(date:.omitted,time:.shortened)) · "+(job.error ?? "Error de conexión")
@@ -401,7 +402,10 @@ private struct ImportMetadataEditor:View {
             TextField("Álbum",text:$job.album)
             TextField("Artistas (separados por ;)",text:$collaboratorInput).onChange(of:collaboratorInput){_,value in job.collaboratorsText=value}
                 if job.suggestedCollaborators.count>1 && job.artists?.isEmpty != false {
-                    Button("Separar colaboradores"){collaboratorInput=job.suggestedCollaborators.joined(separator:"; ");job.artists=job.suggestedCollaborators}
+                    Button("Separar colaboradores"){collaboratorInput=job.suggestedCollaborators.joined(separator:"; ");job.artists=job.suggestedCollaborators;job.artistReviewed=true}
+                    Button("Conservar como un solo artista"){job.artists=nil;job.artistReviewed=true}
+                } else if job.artistReviewed == true && job.artists?.isEmpty != false && job.suggestedCollaborators.count>1 {
+                    Text("Se guardará como un solo artista").font(.caption).foregroundStyle(.secondary)
                 }
             TextField("Artista del álbum",text:$job.albumArtistText)
             TextField("Número de pista",text:$job.trackText)
@@ -409,7 +413,7 @@ private struct ImportMetadataEditor:View {
             HStack {
                 Button("Cancelar") { dismiss() }
                 Spacer()
-                Button("Guardar") { save(job) }.buttonStyle(.borderedProminent).disabled(!job.valid)
+                Button("Guardar") { save(job) }.buttonStyle(.borderedProminent).disabled(!job.valid || job.needsArtistReview)
             }
         }.padding(24).frame(width:390)
     }

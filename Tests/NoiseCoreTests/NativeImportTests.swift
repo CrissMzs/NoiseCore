@@ -92,4 +92,14 @@ final class NativeImportTests:XCTestCase {
         XCTAssertEqual(decoded.rawMetadata?["isrc"]?.string,"TEST")
         XCTAssertEqual(decoded.rawMetadata?["extra"]?["flag"].bool,true)
     }
+    func testSingleTrackDefaultAndAmbiguousArtistReview() {
+        var job=ImportJob(title:"Tema",artist:"AC/DC",album:"Sencillos",duration:120)
+        XCTAssertTrue(job.needsArtistReview)
+        var queue=ImportQueue();queue.jobs=[job]
+        XCTAssertNil(queue.next())
+        job.artistReviewed=true;queue.jobs=[job]
+        XCTAssertEqual(queue.next(),0)
+        XCTAssertEqual(job.resolvedTrackNumber,1)
+        XCTAssertEqual(job.artistNames,["AC/DC"])
+    }
 }
