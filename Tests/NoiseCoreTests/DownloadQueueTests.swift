@@ -25,6 +25,21 @@ final class DownloadQueueTests:XCTestCase {
         XCTAssertEqual(q.jobs.first(where:{$0.id=="a"})?.phase,.failed)
         q.retry("a");XCTAssertEqual(q.begin(capacity:1,now:now).first?.id,"a")
     }
+    func testInterruptedTransferKeepsPinnedQualityAndManualPromotion() throws {
+        let a=song("a"),b=song("b")
+        var q=DownloadQueue()
+        _ = q.enqueue([a,b],quality:.standard,have:[],automatic:true)
+        let running=q.begin(capacity:1).first!
+        XCTAssertEqual(running.source,a.sources["96"])
+        q.markPending(a.id)
+        _ = q.enqueue([a],quality:.high,have:[],automatic:false)
+        XCTAssertEqual(q.jobs.first?.source,a.sources["96"])
+        XCTAssertEqual(q.jobs.first?.automatic,false)
+        var recovered=try JSONDecoder().decode(DownloadQueue.self,from:JSONEncoder().encode(q))
+        recovered.restored()
+        recovered.removeCompleted([a.id])
+        XCTAssertEqual(recovered.begin(capacity:1).first?.id,b.id)
+    }
     func testDigestCompatibilityWithExistingAudioKeys(){
         XCTAssertEqual(OfflineStore.digest(""),"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
         XCTAssertEqual(OfflineStore.digest("a|r2:a-96.mp3"),"b94d6ddba8d110c77146105b17fc374e79f1b3dd665d1aefc4e2772fe00ec44a")

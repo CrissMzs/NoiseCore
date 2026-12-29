@@ -1,4 +1,22 @@
-# NøiseCore iOS · 0.4.3 (desarrollo)
+# NøiseCore iOS · 0.4.4 (desarrollo)
+
+## 0.4.4 · Importación, descargas y tienda
+- Las descargas de la biblioteca de Nøise migran la cola anterior a un estado duradero por cuenta: calidad, pausa, reintentos acotados, retirada, reanudación de rangos, reglas de favoritos/álbum/artista/playlist, y mosaicos locales. Se prioriza el archivo local al reproducir. Durante el segundo plano, se guarda el avance y se reanuda al regresar; no se promete ejecución continua bajo suspensión de iOS.
+- La tienda guarda el proveedor (Automático/Deezer/Spotify) y su activación; los artistas muestran su discografía oficial agrupada y las colecciones permiten guardar y descargar coincidencias de la biblioteca de Nøise.
+- Añadir música importa archivos propios/autorizados de Archivos, comprueba los permisos reales del servidor, conserva ID, metadatos y cola por cuenta, comprime a MP3 128 kbps cuando el encoder está disponible y usa el mismo endpoint de subida streaming/confirmación de Mac. Un MP3 compatible no se vuelve a comprimir. Los archivos pendientes sobreviven al reinicio; no se guardan credenciales externas en la cola.
+- **Telegram:** el código anterior de TDLib/bot es exclusivo de macOS. No hay cliente ni sesión de bot nativos de iOS en esta entrega. Se ofrece el flujo de importación de archivos autorizados guardados desde Telegram, sin automatización de descargas de terceros.
+- El panel de nube muestra el progreso y errores de las descargas y subidas; no es necesario navegar a la tienda para consultarlo.
+
+### Preparar la compresión nativa (una vez en tu Mac)
+
+El Worker exige MP3 de 128 kbps para las subidas de colaboradores; AAC no es un sustituto válido. El framework firmado se construye desde el código fuente de LAME 3.100, con SHA-256 fijado y licencia incluida. Desde la raíz de NoiseCore:
+
+```bash
+bash scripts/prepare-ios-lame.sh
+open NoiseCore.xcworkspace
+```
+
+El script requiere Xcode completo, herramientas de compilación y acceso al archivo fuente oficial. Prepara arm64 de iPhone y simulador en una carpeta local ignorada por Git. La compilación ordinaria de Xcode no descarga dependencias: incorpora y firma el framework preparado, o muestra aviso y solo permite subir MP3 compatibles si falta. El framework se prepara también en CI; la construcción y ejecución en iPhone todavía deben probarse.
 
 La versión 0.4.3 adapta Inicio, Biblioteca, Buscar y los dos tamaños del reproductor a los componentes de la PWA propia de Nøise. Conserva la cola de cuenta/Share, añade marcadores desde el reproductor y adopta el ahorro de batería del sistema automáticamente. Queda pendiente la comparación visual en un iPhone/simulador.
 

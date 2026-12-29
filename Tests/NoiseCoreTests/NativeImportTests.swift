@@ -33,6 +33,22 @@ final class NativeImportTests:XCTestCase {
         XCTAssertEqual(job.phase,.failed)
     }
 
+    func testRetryKeepsSubmissionIdentityAndCompletedJobIsNotRetried() throws {
+        let now=Date(timeIntervalSince1970:1000)
+        var job=ImportJob(title:"Archivo propio",artist:"Autor",album:"Disco",duration:120,sourceExtension:"wav")
+        let id=job.id,params=job.parameters
+        _ = job.postpone("Red",now:now)
+        var queue=ImportQueue();queue.jobs=[job]
+        var restored=try JSONDecoder().decode(ImportQueue.self,from:JSONEncoder().encode(queue))
+        restored.restore()
+        XCTAssertEqual(restored.jobs[0].id,id)
+        XCTAssertEqual(restored.jobs[0].parameters,params)
+        XCTAssertNil(restored.next(now:now))
+        XCTAssertEqual(restored.next(now:now.addingTimeInterval(16)),0)
+        restored.jobs[0].phase = .published
+        XCTAssertNil(restored.next(now:now.addingTimeInterval(1000)))
+    }
+
     func testValidationAndSafeExtension() {
         var job=ImportJob(title:"Tema",artist:"Artista",album:"Disco",duration:180,sourceExtension:"../x")
         XCTAssertTrue(job.valid)

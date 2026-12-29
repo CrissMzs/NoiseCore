@@ -243,9 +243,10 @@ public actor CloudClient {
         if let ids { let requested=Set(ids);return accumulator.tracks.filter { requested.contains($0.id) } }
         return accumulator.tracks
     }
-    public func sign(_ source: String) async throws -> URL {
+    public func sign(_ source: String,forceRefresh:Bool=false) async throws -> URL {
         guard source.hasPrefix("r2:"), source.count > 3 else { throw NoiseError.missingAudio }
         let epoch = generation
+        if forceRefresh{signedURLs[source]=nil}
         if let cached = signedURLs[source], cached.expiry > Date().timeIntervalSince1970 + 30 { return cached.url }
         if let job = signing[source] {
             let result = try await job.value

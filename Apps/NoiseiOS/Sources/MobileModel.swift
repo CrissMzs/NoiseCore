@@ -14,9 +14,14 @@ final class MobileModel:ObservableObject{
     @Published private(set) var catalog:[Track]=[]
     @Published private(set) var journal=LibraryJournal()
     @Published private(set) var downloaded=Set<String>()
-    @Published private(set) var pendingDownloads:[Track]=[]
+    @Published private(set) var downloadQueue=DownloadQueue()
+    @Published var offlinePreferences=OfflinePreferences(){didSet{if !restoringTransfers{try? store.write(offlinePreferences,name:"offline-preferences")}}}
+    @Published var storeIntegrated=true{didSet{if !restoringTransfers{try? store.write(storeIntegrated,name:"store-integrated")}}}
+    @Published var storeProvider=MobileStoreProvider.automatic{didSet{if !restoringTransfers{try? store.write(storeProvider,name:"store-provider")}}}
+    var pendingDownloads:[Track]{downloadQueue.jobs.map(\.track)}
+    private var restoringTransfers=false
+    let importer=MobileImporter()
     @Published private(set) var automaticDownloads=AutomaticDownloads()
-    private var automaticIDs=Set<String>()
     @Published var annualPreview=false
     var annualPreviewOwner:Bool{member != nil && member?.id.lowercased()==config?.ownerId}
     @Published private(set) var progress:Double?
@@ -27,7 +32,7 @@ final class MobileModel:ObservableObject{
     @Published private(set) var lyricsLoading=false
     @Published private(set) var lyricsSaved=false
     @Published private(set) var online=true
-    @Published var offline=false{didSet{UserDefaults.standard.set(offline,forKey:"ios.offline");if !offline{refresh();pump();startSessionLoops()}else{shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;playbackQueueLoop?.cancel();playbackQueueLoop=nil;if shareSnapshot?.room?.mode == .both{player.pause()};shareSnapshot=nil;deviceSnapshot=nil}}}
+    @Published var offline=false{didSet{UserDefaults.standard.set(offline,forKey:"ios.offline");if !offline{refresh();pump();startSessionLoops()}else{interruptTransfers();shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;playbackQueueLoop?.cancel();playbackQueueLoop=nil;if shareSnapshot?.room?.mode == .both{player.pause()};shareSnapshot=nil;deviceSnapshot=nil}}}
     @Published var lyricPrefs=LyricPreferences(){didSet{try? store.write(lyricPrefs,name:"lyric-preferences");loadLyrics(player.track)}}
     @Published var notice:String?
     @Published private(set) var busy=false
@@ -41,6 +46,10 @@ final class MobileModel:ObservableObject{
     private var refreshTask:Task<Void,Never>?
     private var syncTask:Task<Void,Never>?
     private var downloadTask:Task<Void,Never>?
+    private var downloadWake:Task<Void,Never>?
+    private var activeDownload:DownloadJob?
+    private var downloadRun=UUID()
+    private var sceneForeground=true
     private var lyricTask:Task<Void,Never>?
     private var lyricToken=UUID()
     @Published private(set) var lowPower=ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -50,7 +59,8 @@ final class MobileModel:ObservableObject{
     private let monitor=NWPathMonitor()
     private let memory=NSCache<NSString,UIImage>()
     private var images:[String:Task<UIImage?,Never>]=[:]
-    private var freshDownloads:[Track]=[]
+    private var freshDownloads:[Track]=[]{didSet{manifestByID=Dictionary(freshDownloads.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})}}
+    private var manifestByID:[String:Track]=[:]
     @Published var autoplayEnabled=UserDefaults.standard.object(forKey:"ios.autoplay") as? Bool ?? true {didSet{UserDefaults.standard.set(autoplayEnabled,forKey:"ios.autoplay")}}
     @Published var crossfade=UserDefaults.standard.double(forKey:"ios.crossfade"){didSet{UserDefaults.standard.set(crossfade,forKey:"ios.crossfade");player.crossfade=crossfade}}
     @Published var motionEnabled=UserDefaults.standard.object(forKey:"ios.motion") as? Bool ?? true{didSet{UserDefaults.standard.set(motionEnabled,forKey:"ios.motion")}}
@@ -65,6 +75,8 @@ final class MobileModel:ObservableObject{
     private var statsTask:Task<Void,Never>?
     private var lastStatsSave=Date.distantPast
     private var graph:DiscoveryGraph?
+    @Published private(set) var storeMatchIndex=StoreMatchIndex(catalog:[])
+    private var importRefreshPending=false
     private var graphTask:Task<Void,Never>?
     private var motionCache:MotionArtworkCache?
     private var spotify:SpotifyCatalog?
@@ -150,7 +162,7 @@ final class MobileModel:ObservableObject{
             guard let self else{throw NoiseError.changedAccount}
             if let file=self.localURL(track){return file}
             guard !self.offline,self.online,let client=self.client,let source=track.source else{throw NoiseError.missingAudio}
-            let url=try await client.sign(source)
+            let url=try await client.sign(self.offlinePreferences.streamQuality.source(for:track) ?? source)
             if let file=self.localURL(track){return file}
             return url
         }
@@ -177,7 +189,7 @@ final class MobileModel:ObservableObject{
             let connected=path.status == .satisfied
             Task{@MainActor in
                 guard let self else{return};self.online=connected
-                if connected{self.refresh();self.pump();self.startSessionLoops()}
+                if connected{self.refresh();self.pump();self.startSessionLoops()}else{self.interruptTransfers()}
             }
         }
         monitor.start(queue:DispatchQueue(label:"noise.ios.network"))
@@ -196,6 +208,7 @@ final class MobileModel:ObservableObject{
             if changed{memory.removeAllObjects()}
             if !lyricsVisible{cancelLyricNetwork()}
         }else if changed,lyrics?.hasWords != true{loadLyrics(player.track)}
+        if changed{pump()}
     }
     private func cancelLyricNetwork(){
         lyricTask?.cancel();lyricTask=nil;lyricToken=UUID();lyricsLoading=false
@@ -210,17 +223,20 @@ final class MobileModel:ObservableObject{
     var library:LibrarySnapshot{journal.view}
     var playlists:[Playlist]{library.playlists.sorted{a,b in a.pinned != b.pinned ? a.pinned:a.lastPlayed>b.lastPlayed}}
     var favorites:[Track]{rows(library.favorites)}
-    var visible:[Track]{offline || !online ? catalog.filter{playable($0)}:catalog}
-    var localTracks:[Track]{catalog.filter{localURL($0) != nil}}
+    var visible:[Track]{offline || !online ? localTracks:catalog}
+    var localTracks:[Track]{member==nil ? catalog.filter{$0.isLocal && localURL($0) != nil}:catalog.filter{downloaded.contains($0.id)}}
     func rows(_ ids:[String])->[Track]{
         let map=Dictionary(catalog.map{($0.id,$0)},uniquingKeysWith:{a,_ in a})
         return ids.compactMap{map[$0]}
     }
     func localURL(_ track:Track)->URL?{
         if let path=track.localPath,FileManager.default.fileExists(atPath:path){return URL(fileURLWithPath:path)}
-        return store.audio(track)
+        return store.audio(track) ?? manifestByID[track.id].flatMap{store.audio($0)}
     }
-    func playable(_ track:Track)->Bool{localURL(track) != nil || (!offline && online && track.source != nil && member != nil)}
+    func playable(_ track:Track)->Bool{
+        if track.isLocal || offline || !online{return localURL(track) != nil}
+        return member != nil && (track.source != nil || downloaded.contains(track.id))
+    }
     func startup()async{
         guard !started else{return};started=true
         defer{restoringAccount=false}
@@ -232,10 +248,10 @@ final class MobileModel:ObservableObject{
         refresh();pump()
     }
     private func invalidate(){
-        epoch=UUID();refreshTask?.cancel();refreshTask=nil;syncTask?.cancel();syncTask=nil;downloadTask?.cancel();downloadTask=nil;lyricTask?.cancel()
+        epoch=UUID();refreshTask?.cancel();refreshTask=nil;syncTask?.cancel();syncTask=nil;downloadTask?.cancel();downloadTask=nil;downloadWake?.cancel();downloadWake=nil;activeDownload=nil;downloadRun=UUID();importer.reset();lyricTask?.cancel()
         images.values.forEach{$0.cancel()};images=[:];memory.removeAllObjects();player.persist();player.stop()
         shareLoop?.cancel();shareLoop=nil;deviceLoop?.cancel();deviceLoop=nil;playbackQueueLoop?.cancel();playbackQueueLoop=nil;shareBusy=false;deviceBusy=false;shareSnapshot=nil;deviceSnapshot=nil;sharedPrepared=nil;sharedStarted=nil;sharedReadyKey=nil;sharedStartAttempt=nil;sharedCommands=[];partyRounds=[];approvals=nil;managedUsers=[];chatCache=[:]
-        statsTask?.cancel();statsTask=nil;graphTask?.cancel();graph=nil;social=nil;spotify=nil;player.originPlaylist=nil;player.originAlbum=nil;motionCache=nil;tracker=ListeningTracker()
+        statsTask?.cancel();statsTask=nil;graphTask?.cancel();graph=nil;storeMatchIndex=StoreMatchIndex(catalog:[]);importRefreshPending=false;social=nil;spotify=nil;player.originPlaylist=nil;player.originAlbum=nil;motionCache=nil;tracker=ListeningTracker()
         annualPreview=false;busy=false;downloadActive=nil;progress=nil;lyrics=nil;lyricsSaved=false
     }
     private func activateGuest(){
@@ -258,10 +274,26 @@ final class MobileModel:ObservableObject{
         }:[]
         catalog=merge(guest+stored+freshDownloads)
         journal=(try? store.read(LibraryJournal.self,name:"library")) ?? LibraryJournal()
-        pendingDownloads=(try? store.read([Track].self,name:"pending-downloads")) ?? []
+        restoringTransfers=true
+        offlinePreferences=(try? store.read(OfflinePreferences.self,name:"offline-preferences")) ?? OfflinePreferences()
+        storeProvider=(try? store.read(MobileStoreProvider.self,name:"store-provider")) ?? .automatic
+        storeIntegrated=(try? store.read(Bool.self,name:"store-integrated")) ?? true
+        restoringTransfers=false
         automaticDownloads=(try? store.read(AutomaticDownloads.self,name:"automatic-downloads")) ?? AutomaticDownloads()
-        automaticIDs=(try? store.read(Set<String>.self,name:"automatic-ids")) ?? []
-        downloaded=store.downloadedIDs(catalog)
+        downloaded=store.downloadedIDs(catalog).union(store.downloadedIDs(freshDownloads))
+        if var saved=try? store.read(DownloadQueue.self,name:"ios-download-queue"){
+            saved.restored();saved.removeCompleted(downloaded);downloadQueue=saved
+        }else{
+            var migrated=DownloadQueue()
+            let legacy=(try? store.read([Track].self,name:"pending-downloads")) ?? []
+            let automatic=(try? store.read(Set<String>.self,name:"automatic-ids")) ?? []
+            for track in legacy{_ = migrated.enqueue([track],quality:.high,have:downloaded,automatic:automatic.contains(track.id))}
+            downloadQueue=migrated
+        }
+        try? store.write(downloadQueue,name:"ios-download-queue")
+        if let client,let uid=member?.id{
+            importer.configure(disk:store,client:client,uid:uid,published:{[weak self] in self?.refreshAfterImport()},knownTracks:{[weak self] in self?.catalog ?? []})
+        }
         lyricPrefs=(try? store.read(LyricPreferences.self,name:"lyric-preferences")) ?? LyricPreferences()
         audioPrefs=(try? store.read(NativeAudioPreferences.self,name:"audio-preferences")) ?? NativeAudioPreferences()
         listening=(try? store.read(ListeningJournal.self,name:"listening")) ?? ListeningJournal()
@@ -303,17 +335,18 @@ final class MobileModel:ObservableObject{
         do{try await client?.signOut();client=nil;activateGuest()}
         catch{notice=error.localizedDescription}
     }
+    private func refreshAfterImport(){if refreshTask != nil{importRefreshPending=true}else{refresh()}}
     func refresh(){
         guard !offline,online,member != nil,let client,refreshTask==nil else{return}
         let token=epoch;busy=true;syncStatus="Sincronizando…"
         refreshTask=Task{[weak self] in
             guard let self else{return}
-            defer{if self.epoch==token{self.refreshTask=nil;self.busy=false}}
+            defer{if self.epoch==token{self.refreshTask=nil;self.busy=false;if self.importRefreshPending{self.importRefreshPending=false;self.refresh()}}}
             do{
                 let rows=try await client.catalog()
                 guard self.epoch==token,!Task.isCancelled else{return}
                 try self.store.write(rows.map{$0.withoutEphemeralCover()},name:"catalog")
-                self.catalog=self.merge(rows+self.freshDownloads);self.downloaded=self.store.downloadedIDs(self.catalog);self.rebuildGraph();self.syncStats();self.pump()
+                self.catalog=self.merge(rows+self.freshDownloads);self.downloaded=self.store.downloadedIDs(self.catalog).union(self.store.downloadedIDs(self.freshDownloads));self.importer.markPublished(Set(rows.map(\.id)));self.rebuildGraph();self.syncStats();self.pump()
                 self.flush()
             }catch{if self.epoch==token{self.syncStatus="Biblioteca local";self.notice=error.localizedDescription}}
         }
@@ -370,79 +403,162 @@ final class MobileModel:ObservableObject{
         let title=name.trimmingCharacters(in:.whitespacesAndNewlines);guard !title.isEmpty else{return}
         edit(.init(.createPlaylist,target:UUID().uuidString.lowercased(),text:String(title.prefix(120))))
     }
+    @discardableResult private func saveDownloads(_ queue:DownloadQueue)->Bool{
+        guard queue != downloadQueue else{return true}
+        do{try store.write(queue,name:"ios-download-queue");downloadQueue=queue;return true}
+        catch{notice="No se pudo guardar la cola.";return false}
+    }
     func enqueue(_ tracks:[Track],playlist:Playlist?=nil){
         guard member != nil else{return}
-        let rows=tracks.filter{localURL($0)==nil && $0.source != nil}
-        automaticIDs.subtract(rows.map(\.id));try? store.write(automaticIDs,name:"automatic-ids")
-        let next=merge(pendingDownloads+rows)
-        do{try store.write(next,name:"pending-downloads");pendingDownloads=next;pump()}
-        catch{notice=error.localizedDescription}
-        if let playlist{Task{_ = await playlistArt(playlist)}}
+        var rules=automaticDownloads
+        for track in tracks{rules.allow(track.id)}
+        if rules != automaticDownloads{automaticDownloads=rules;try? store.write(rules,name:"automatic-downloads")}
+        var queue=downloadQueue
+        _=queue.enqueue(tracks,quality:offlinePreferences.downloadQuality,have:downloaded)
+        if saveDownloads(queue){pump()}
+        let token=epoch
+        if let playlist{Task{[weak self] in if let self,self.epoch==token{_ = await self.playlistArt(playlist)}}}
     }
-    func setAutomatic(_ id:String,enabled:Bool){
-        var state=automaticDownloads;state.setRule("playlist:"+id,enabled:enabled);automaticDownloads=state;try? store.write(state,name:"automatic-downloads");reconcileAutomatic();pump()
+    func setAutomatic(_ id:String,enabled:Bool){setAutomaticRule("playlist:"+id,enabled:enabled)}
+    func setAutomaticRule(_ rule:String,enabled:Bool){
+        var state=automaticDownloads;state.setRule(rule,enabled:enabled)
+        do{try store.write(state,name:"automatic-downloads");automaticDownloads=state;pump()}
+        catch{notice="No se pudo guardar la regla."}
+    }
+    func pauseDownloads(_ paused:Bool){
+        var queue=downloadQueue;queue.setPaused(paused)
+        guard saveDownloads(queue)else{return}
+        if paused{downloadWake?.cancel();downloadWake=nil;downloadTask?.cancel()}
+        else{pump()}
+    }
+    func retryDownload(_ id:String){
+        var queue=downloadQueue;queue.retry(id)
+        if saveDownloads(queue){pump()}
+    }
+    func removeDownloadJob(_ id:String){
+        guard let job=downloadQueue.jobs.first(where:{$0.id==id})else{return}
+        var queue=downloadQueue;queue.cancel(id)
+        guard saveDownloads(queue)else{return}
+        automaticDownloads.skip(id);try? store.write(automaticDownloads,name:"automatic-downloads")
+        if activeDownload?.id==id{downloadTask?.cancel()}
+        else{store.discardPartial(job.track,source:job.source)}
+        pump()
+    }
+    func removeDownloaded(_ track:Track){
+        guard !track.isLocal,player.track?.id != track.id else{notice="Cambia de canción antes de eliminar su archivo.";return}
+        do{
+            try store.removeAudio(track)
+            if let prior=freshDownloads.first(where:{$0.id==track.id}){try store.removeAudio(prior)}
+            freshDownloads.removeAll{$0.id==track.id};try store.write(freshDownloads,name:"download-manifest")
+            downloaded.remove(track.id);automaticDownloads.skip(track.id);try? store.write(automaticDownloads,name:"automatic-downloads");player.refreshMix();pump()
+        }catch{notice="No se pudo eliminar la descarga."}
     }
     private func reconcileAutomatic(){
-        guard member != nil else{return}
+        guard member != nil,automaticDownloads.enabled || downloadQueue.jobs.contains(where:{$0.automatic==true})else{return}
         let chosen=Set(playlists.filter{automaticDownloads.rules.contains("playlist:"+$0.id)}.flatMap(\.trackIDs))
         let wanted=automaticDownloads.wanted(catalog:catalog,favorites:Set(library.favorites),playlistTracks:chosen)
-        let wantedIDs=Set(wanted.map(\.id)).subtracting(automaticDownloads.skipped)
-        let stale=automaticIDs.subtracting(wantedIDs)
-        if let active=downloadActive,stale.contains(active){downloadTask?.cancel()}
-        var next=pendingDownloads.filter{!stale.contains($0.id)};automaticIDs.subtract(stale)
-        let existing=Set(next.map(\.id)).union(downloaded)
-        if online && !offline{
-            let added=Array(wanted.filter{wantedIDs.contains($0.id) && !existing.contains($0.id) && localURL($0)==nil}.prefix(max(0,6-next.count)))
-            next += added;automaticIDs.formUnion(added.map(\.id))
+        var queue=downloadQueue
+        let removed=automaticDownloads.reconcile(queue:&queue,wanted:wanted,have:downloaded,quality:offlinePreferences.downloadQuality,canFeed:online && !offline && sceneForeground)
+        if saveDownloads(queue),let active=activeDownload,removed.contains(active.id){downloadTask?.cancel()}
+    }
+    func transferScene(_ foreground:Bool){
+        sceneForeground=foreground
+        if foreground{pump()}else{interruptTransfers()}
+    }
+    private func interruptTransfers(){
+        downloadWake?.cancel();downloadWake=nil
+        if let job=activeDownload{
+            var queue=downloadQueue;queue.markPending(job.id);_ = saveDownloads(queue)
+            downloadTask?.cancel()
         }
-        if next != pendingDownloads{try? store.write(next,name:"pending-downloads");pendingDownloads=next}
-        try? store.write(automaticIDs,name:"automatic-ids")
+        importer.setAvailable(false)
     }
     func pump(){
+        importer.setAvailable(sceneForeground && !offline && online && member != nil)
+        downloadWake?.cancel();downloadWake=nil
         reconcileAutomatic()
-        guard !offline,online,member != nil,let client,downloadTask==nil,let track=pendingDownloads.first,let source=track.source else{return}
-        let token=epoch,disk=store
-        downloadActive=track.id;progress=nil
+        guard sceneForeground,!offline,online,member != nil,let client,downloadTask==nil,!downloadQueue.paused else{return}
+        var next=downloadQueue
+        // One active transfer at a time keeps memory, CPU and mobile data bounded.
+        guard let job=next.begin(capacity:1).first else{
+            if let retry=downloadQueue.jobs.filter({$0.phase == .pending}).compactMap(\.retryAt).min(){
+                let token=epoch
+                downloadWake=Task{[weak self] in
+                    do{try await Task.sleep(for:.seconds(max(0.5,retry.timeIntervalSinceNow)))}catch{return}
+                    guard let self,self.epoch==token else{return};self.pump()
+                }
+            };return
+        }
+        guard saveDownloads(next)else{return}
+        let token=epoch,disk=store,run=UUID()
+        downloadRun=run;activeDownload=job;downloadActive=job.id;progress=nil
         downloadTask=Task{[weak self] in
             guard let self else{return}
-            var completed=false
             defer{
-                if self.epoch==token{self.downloadTask=nil;self.downloadActive=nil;self.progress=nil;if completed || !self.pendingDownloads.contains(where:{$0.id==track.id}){self.pump()}}
+                if self.epoch==token,self.downloadRun==run{
+                    self.downloadTask=nil;self.activeDownload=nil;self.downloadActive=nil;self.progress=nil;self.pump()
+                }
             }
             do{
-                if disk.audio(track)==nil{
-                    let url=try await client.sign(source)
-                    _=try await disk.resumeDownload(track,url:url,source:source){[weak self] value in
-                        Task{@MainActor in if self?.epoch==token{self?.progress=value}}
+                if disk.audio(job.track,source:job.source)==nil{
+                    let url=try await client.sign(job.source,forceRefresh:job.attempts>0)
+                    _=try await disk.resumeDownload(job.track,url:url,source:job.source){[weak self] value in
+                        Task{@MainActor in
+                            guard let self,self.epoch==token,self.downloadRun==run,self.activeDownload?.id==job.id else{return}
+                            if value==nil || abs((self.progress ?? -1)-(value ?? -1))>=0.01{self.progress=value}
+                        }
                     }
                 }
-                guard self.epoch==token,!Task.isCancelled else{return}
-                let manifest=self.merge([track]+self.freshDownloads),next=self.pendingDownloads.filter{$0.id != track.id}
-                try disk.write(manifest,name:"download-manifest");try disk.write(next,name:"pending-downloads")
-                self.freshDownloads=manifest;self.downloaded.insert(track.id);self.pendingDownloads=next;self.automaticIDs.remove(track.id);try? disk.write(self.automaticIDs,name:"automatic-ids");self.player.refreshMix();completed=true
-                Task{_ = await self.artwork(track)}
-            }catch{if self.epoch==token,!Task.isCancelled{self.notice="Descarga pendiente: "+error.localizedDescription}}
+                guard self.epoch==token else{return}
+                if Task.isCancelled || self.downloadQueue.jobs.first(where:{$0.id==job.id})?.phase != .active{
+                    if !self.downloadQueue.jobs.contains(where:{$0.id==job.id}){disk.discardPartial(job.track,source:job.source);try? disk.removeAudio(job.track,source:job.source)}
+                    return
+                }
+                let manifest=self.merge([job.track]+self.freshDownloads)
+                try disk.write(manifest,name:"download-manifest")
+                self.freshDownloads=manifest;self.downloaded.insert(job.id)
+                var queue=self.downloadQueue;queue.cancel(job.id)
+                if !self.saveDownloads(queue){self.downloadQueue=queue}
+                self.player.refreshMix()
+                Task{[weak self] in if let self,self.epoch==token{_ = await self.artwork(job.track)}}
+            }catch{
+                guard self.epoch==token else{return}
+                var queue=self.downloadQueue
+                if Task.isCancelled{
+                    if !queue.jobs.contains(where:{$0.id==job.id}){disk.discardPartial(job.track,source:job.source)}
+                    else{queue.markPending(job.id)}
+                }else{
+                    let expired:Bool
+                    if case NoiseError.remote(let status)=error{expired=job.attempts==0 && [401,403].contains(status)}else{expired=false}
+                    queue.failure(job.id,message:MobileTransferError.description(error),retryable:expired || MobileTransferError.retryable(error))
+                }
+                if !self.saveDownloads(queue){self.downloadQueue=queue}
+            }
         }
     }
     func importFiles(_ files:[URL])async{
-        guard member==nil else{return}
+        if member != nil{notice="Usa Añadir música para importar a la biblioteca compartida.";return}
         let token=epoch,disk=store
-        var rows=catalog
-        for url in files{
+        for url in files.prefix(100){
+            guard epoch==token,!Task.isCancelled else{return}
             let access=url.startAccessingSecurityScopedResource();defer{if access{url.stopAccessingSecurityScopedResource()}}
+            let id="local-"+UUID().uuidString,ext=url.pathExtension.lowercased()
+            guard ["mp3","m4a","wav","flac","aiff","aac","caf","ogg","opus"].contains(ext)else{continue}
+            let folder=disk.root.appendingPathComponent("imports",isDirectory:true)
+            let destination=folder.appendingPathComponent(id).appendingPathExtension(ext)
             do{
-                let id="local-"+UUID().uuidString,ext=url.pathExtension.lowercased()
-                guard ["mp3","m4a","wav","flac","aiff","aac","caf"].contains(ext)else{continue}
-                let folder=disk.root.appendingPathComponent("imports",isDirectory:true)
-                try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-                let destination=folder.appendingPathComponent(id).appendingPathExtension(ext)
-                try FileManager.default.copyItem(at:url,to:destination)
-                let duration=(try await AVURLAsset(url:destination).load(.duration)).seconds
-                guard duration.isFinite,duration>0 else{try? FileManager.default.removeItem(at:destination);throw NoiseError.invalidFile}
-                guard epoch==token else{return}
-                rows.append(Track(id:id,title:url.deletingPathExtension().lastPathComponent,artist:"Archivo local",duration:duration,localPath:destination.path))
+                try await Task.detached(priority:.utility){
+                    let props=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+                    guard props.isRegularFile==true,props.isSymbolicLink != true,(props.fileSize ?? 0)>0 else{throw NoiseError.invalidFile}
+                    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+                    try FileManager.default.copyItem(at:url,to:destination)
+                }.value
+                let asset=AVURLAsset(url:destination),duration=try await asset.load(.duration).seconds
+                guard duration.isFinite,duration>0,!(try await asset.loadTracks(withMediaType:.audio)).isEmpty else{throw NoiseError.invalidFile}
+                guard epoch==token,!Task.isCancelled else{try? FileManager.default.removeItem(at:destination);return}
+                let rows=catalog+[Track(id:id,title:url.deletingPathExtension().lastPathComponent,artist:"Archivo local",duration:duration,localPath:destination.path)]
                 try disk.write(rows,name:"local-imports");catalog=rows;rebuildGraph()
-            }catch{notice=error.localizedDescription}
+            }catch{try? FileManager.default.removeItem(at:destination);if epoch==token{notice=MobileTransferError.description(error)}}
         }
     }
     func artwork(_ track:Track)async->UIImage?{
@@ -524,8 +640,8 @@ final class MobileModel:ObservableObject{
 extension MobileModel {
     private func rebuildGraph(){
         graphTask?.cancel();let rows=catalog,token=epoch
-        graphTask=Task{let g=await Task.detached(priority:.utility){DiscoveryGraph(catalog:rows)}.value
-            guard !Task.isCancelled,epoch==token else{return};graph=g
+        graphTask=Task{let result=await Task.detached(priority:.utility){(DiscoveryGraph(catalog:rows),StoreMatchIndex(catalog:rows))}.value
+            guard !Task.isCancelled,epoch==token else{return};graph=result.0;storeMatchIndex=result.1
         }
     }
     private func record(_ deltas:[ListeningDelta]){
@@ -606,6 +722,28 @@ extension MobileModel {
         let result=try await client.blend(peer:peer,action:action,candidates:action == .accept || action == .invite ? model.blendCandidates(catalog):[],invitationID:invitation,expectedUID:uid)
         guard epoch==token else{throw NoiseError.changedAccount};return result
     }
+    var effectiveSpotify:Bool{storeProvider == .spotify || (storeProvider == .automatic && !spotifyClient.isEmpty)}
+    func searchIntegratedStore(_ query:String,kind:StoreKind,index:Int=0)async throws->StorePageResult{
+        if effectiveSpotify{
+            do{return try await searchStore(query,kind:kind,useSpotify:true,index:index)}
+            catch{if storeProvider != .automatic || Task.isCancelled || index>0{throw error}}
+        }
+        return try await searchStore(query,kind:kind,useSpotify:false,index:index)
+    }
+    func artistReleases(_ artist:String)async throws->[StoreItem]{
+        let token=epoch
+        let first=try await searchIntegratedStore(artist,kind:.artist)
+        guard let exact=first.items.first(where:{ArtistReleaseCard.identity($0.title)==ArtistReleaseCard.identity(artist)})else{return []}
+        var result:[StoreItem]=[],seen=Set<String>(),index=0
+        // Bound requests per visit; no audio is requested, only release metadata.
+        for _ in 0..<30{
+            let page=try await storeCollection(exact,index:index)
+            guard epoch==token,!Task.isCancelled else{throw CancellationError()}
+            result += page.items.filter{seen.insert($0.id).inserted}
+            guard page.hasNext,page.advance>0 else{break};index+=page.advance
+        }
+        return result
+    }
     func searchStore(_ query:String,kind:StoreKind,useSpotify:Bool,index:Int=0)async throws->StorePageResult{
         let token=epoch
         guard let client,member != nil,!offline,online else{throw NoiseError.changedAccount}
@@ -635,7 +773,7 @@ extension MobileModel {
         guard epoch==token,!offline,!Task.isCancelled else{throw NoiseError.changedAccount};return page
     }
     func importMatches(_ items:[StoreItem],name:String)->Int{
-        let index=StoreMatchIndex(catalog:visible)
+        let index=storeMatchIndex
         let ids=items.compactMap{index.match($0)?.id}
         let batches=ImportBatch.split(ids)
         for (i,batch) in batches.enumerated(){

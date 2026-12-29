@@ -7,3 +7,6 @@ dist/
 *.xcuserdatad/
 *.local.json
 .env
+
+# Locally built, platform-signed LAME frameworks (source pinned by script).
+Apps/NoiseiOS/Vendor/ios-lame/

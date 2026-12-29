@@ -323,3 +323,15 @@ Documento del NSTableView dimensionado explícitamente al área disponible y al 
 - iOS: se portan los componentes de Inicio (carrusel, accesos, recientes, Flow/DJ y playlists), Biblioteca (Sessions, favoritas, descargadas, marcadores y playlists), Buscar (píldora, historial, géneros, filtros y catálogo), mini reproductor persistente y reproductor expandido (portada, controles, letra integrada con roles y sincronización de palabras, gestos), usando la paleta de la PWA para el tema oscuro. Los temas persistidos conservan su elección.
 - Se observan las notificaciones del modo de bajo consumo de Apple en ambos clientes: decoración, vídeo de portadas, medidor visual y refrescos en reposo se reducen; no se interrumpe el transporte ni se sustituye la cola sincronizada. Las letras siguen solicitándose si están visibles.
 - La sincronización de la cola entre plataformas, Nøise Share y el servidor existente no se modifican. Sin medición energética ni comparación visual en hardware real todavía. No se declara coincidencia pixel a pixel; la compilación es responsabilidad de CI/Xcode.
+
+
+## iOS 0.4.4 · Auditoría de transferencias y tienda
+| Área | Estado del código iOS | Límites de esta entrega |
+|---|---|---|
+| Descarga local Nøise | Cola duradera basada en DownloadQueue y migración de pendientes anteriores, calidad fija por tarea, reintentos no bloqueantes, pausa, retirada y manifiesto. | En suspensión se conserva el punto de descarga; no hay garantía de sesión background continua. |
+| Tienda integrada | Preferencia por cuenta, buscador y discografía paginados, separación álbum/EP/single, coincidencias de biblioteca, descarga local y playlist. | Solo metadatos oficiales y archivos ya disponibles bajo autorización; no se adquiere audio de terceros. |
+| Importación/subida | Cola por cuenta, permisos de servidor, copia local acotada, metadatos y portada, MP3 compatible sin recomprimir, subida idempotente, confirmación y reintentos. | Compresión de otros archivos necesita framework nativo LAME generado por el script. No validado con un iPhone ni con credenciales reales. |
+| Bot/Telegram | Se verificó que la integración TDLib antigua pertenece exclusivamente a macOS. Se ofrece importación manual de archivos autorizados enviados por Telegram. | No hay sesión TDLib ni automatización directa de bot en iOS; no se marca como migrado. |
+| Progreso global | Nube desde mini player/navegación; detalles de preparación, compresión, subida y descarga, fallos y reintentos. | Validación visual y energética pendiente en hardware real. |
+
+La versión Mac permanece en 0.83.11. No se modifican PWA, R2, Supabase, bot de Mac ni sincronización Connect. Se prepara el encoder de Apple Silicon en CI; en el entorno Linux no se ejecuta Xcode ni Swift.

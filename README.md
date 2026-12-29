@@ -7,6 +7,11 @@ HTML, JavaScript ni una capa de navegación web.
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
 
+## iOS 0.4.4 · Descargas, importación y tienda
+- En iOS, cola de descarga persistente con pausa/reanudación, reintentos por archivo y calidad local, panel global y discografía por proveedor. Importación autorizada desde Archivos, preparación y subida por el contrato existente; encoder de iOS preparado con `bash scripts/prepare-ios-lame.sh`. Sin cambios en el cliente de Mac ni en el servidor.
+- El bot de Telegram de macOS no está integrado en iOS; hay instrucciones para importar archivos propios/autorizados desde Telegram. La cola se recupera al volver al primer plano.
+- Validación estática y nuevas pruebas de regresión; compilación Xcode y prueba de backend/hardware pendientes.
+
 ## 0.83.11 · Ahorro de batería e iOS 0.4.3
 - iOS: Inicio con accesos, carrusel y recomendaciones; Biblioteca con Sessions, favoritos, descargas, marcadores y playlists; búsqueda por tipo y búsqueda global; reproductor adaptable con carátula, letras integradas y tres controles inferiores. Referencia: la PWA de Nøise; se conservan temas y servicios anteriores.
 - macOS/iOS: el ahorro de batería del sistema suspende las decoraciones y portadas animadas; limita el trabajo de red en reposo y la memoria de imágenes. Se conservan la reproducción, letras cuando se solicitan y sincronización de cola/Share.
@@ -592,5 +597,5 @@ Consulta [el avance por función](docs/PARITY.md) y [contratos y validación](do
 ## Cliente nativo iOS (desarrollo)
 
 Abre `NoiseCore.xcworkspace` desde la raíz del repositorio y selecciona el esquema **NoiseiOS**. También se admite abrir `Apps/NoiseiOS/NoiseiOS.xcodeproj` directamente.
-La versión iOS 0.4.3 es independiente de la versión macOS y comparte el paquete
+La versión iOS 0.4.4 es independiente de la versión macOS y comparte el paquete
 NoiseCore. Consulta [alcance y configuración](Apps/NoiseiOS/README.md).

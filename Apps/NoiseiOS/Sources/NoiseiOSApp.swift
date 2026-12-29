@@ -16,8 +16,8 @@ struct NoiseiOSApp:App{
                 .preferredColorScheme(theme=="Claro" ? .light:theme=="Sistema" ? nil:.dark)
                 .task{await model.startup()}
                 .onChange(of:phase){_,new in
-                    if new == .background{model.player.persist();model.saveListening()}
-                    if new == .active{model.refresh();model.pump();model.syncStats()}
+                    if new == .background{model.transferScene(false);model.player.persist();model.saveListening()}
+                    if new == .active{model.transferScene(true);model.refresh();model.syncStats()}
                 }
         }
     }
@@ -64,6 +64,8 @@ struct MobileRoot:View{
     @State private var showSettings=false
     @State private var showShare=false
     @State private var showImport=false
+    @State private var showTransfers=false
+    @State private var showCloudImport=false
     @State private var annual:AnnualWrapped?
     @State private var monthly=false
     @State private var newPlaylist=false
@@ -95,12 +97,13 @@ struct MobileRoot:View{
         }
         .safeAreaInset(edge:.bottom,spacing:0){
                 VStack(spacing:0){
-                    MobileMiniPlayer(model:model,player:model.player,surface:colors){showPlayer=true}
+                    MobileMiniPlayer(model:model,player:model.player,surface:colors,expand:{showPlayer=true},transfers:{showTransfers=true})
                     Divider()
                     HStack(spacing:5){
                         tabButton(0,"Inicio","house")
                         tabButton(1,"Buscar","magnifyingglass")
                         tabButton(2,"Biblioteca","books.vertical")
+                        if featureCurrent==nil,model.member != nil{MobileTransferButton(model:model,importer:model.importer){showTransfers=true}}
                     }.padding(.horizontal,10).padding(.vertical,5).frame(height:66).background(colors.panel)
                 }.background(colors.background)
         }
@@ -114,6 +117,8 @@ struct MobileRoot:View{
         .task(id:homeRefreshKey){await refreshHomeHighlights()}
         .sheet(isPresented:$showSettings){MobileSettings(model:model)}
         .sheet(isPresented:$showShare){NavigationStack{MobileSharePage(model:model)}}
+        .sheet(isPresented:$showTransfers){MobileTransferDashboard(model:model,importer:model.importer)}
+        .sheet(isPresented:$showCloudImport){NavigationStack{MobileImportPage(importer:model.importer).toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){showCloudImport=false}}}}}
         .fullScreenCover(item:$annual){summary in AnnualStoryDeck(summary:summary,artwork:{id in MobileArt(model:model,track:model.rows([id]).first)},close:{annual=nil},capsule:{model.edit(.init(.createCapsule,target:UUID().uuidString.lowercased(),text:summary.recap.capsuleName,trackIDs:summary.recap.capsule.map(\.trackID)));annual=nil;tab=2})}
         .fullScreenCover(isPresented:$monthly){MobileMonthlyStories(model:model,summary:WrappedSummary(rows:model.listening.rows))}
         .fullScreenCover(isPresented:$showPlayer){MobileNowPlaying(model:model,player:model.player,surface:colors,close:{showPlayer=false},openAlbum:{key in showPlayer=false;path.append(.album(key))},openArtist:{key in showPlayer=false;path.append(.artist(key))})}
@@ -145,7 +150,7 @@ struct MobileRoot:View{
                 ForEach([MobileExperience.friends,.wrapped,.dna,.store,.sessions,.flow,.dj,.moments,.connections,.universe]){experience in
                     Button(experience.title,systemImage:experience.icon){path.append(.experience(experience))}
                 }
-                Button("Importar música",systemImage:"plus"){showImport=true}
+                Button("Importar música",systemImage:"plus"){if model.member==nil{showImport=true}else{showCloudImport=true}}
             }label:{
                 Group{
                     if let avatar=model.social?.profile.avatar,let data=PersonalCover.bytes(avatar),let ui=UIImage(data:data){Image(uiImage:ui).resizable().scaledToFill()}
@@ -328,18 +333,18 @@ struct MobileRoot:View{
         searchHistory.removeAll{$0.folded==term.folded};searchHistory.insert(term,at:0);searchHistory=Array(searchHistory.prefix(5))
         UserDefaults.standard.set(searchHistory,forKey:historyKey)
     }
-    private var globalKey:String{[String(globalSearch),search,searchFilter.rawValue,model.member?.id ?? "",String(model.online),String(model.offline)].joined(separator:"|")}
+    private var globalKey:String{[String(tab),String(globalSearch),search,searchFilter.rawValue,model.member?.id ?? "",String(model.online),String(model.offline),model.storeProvider.rawValue].joined(separator:"|")}
     private func runGlobalSearch()async{
         globalRows=[];globalError=nil;globalLoading=false
         let term=search.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard globalSearch,model.member != nil,model.online,!model.offline,!term.isEmpty else{return}
+        guard tab==1,globalSearch,model.member != nil,model.online,!model.offline,!term.isEmpty else{return}
         globalLoading=true
         let key=globalKey
         do{
             try await Task.sleep(for:.milliseconds(350))
             let kinds:[StoreKind]=searchFilter == .artists ? [.artist]:searchFilter == .albums ? [.album]:searchFilter == .playlists ? [.playlist]:searchFilter == .songs ? [.track]:[.track,.artist,.album,.playlist]
             for kind in kinds{
-                let page=try await model.searchStore(term,kind:kind,useSpotify:false)
+                let page=try await model.searchIntegratedStore(term,kind:kind)
                 guard !Task.isCancelled,key==globalKey else{return}
                 globalRows += page.items
             }
@@ -428,7 +433,8 @@ struct MobileRoot:View{
         }
     }
     private var globalResults:some View{
-        VStack(alignment:.leading,spacing:12){
+        let matches=model.storeMatchIndex
+        return VStack(alignment:.leading,spacing:12){
             if globalLoading{ProgressView("Buscando en el catálogo…")}
             if let globalError{Text(globalError).font(.caption).foregroundStyle(colors.muted)}
             ForEach(globalRows,id:\.self){row in
@@ -437,7 +443,10 @@ struct MobileRoot:View{
                     VStack(alignment:.leading,spacing:4){Text(row.title).font(.subheadline.weight(.semibold)).lineLimit(1);Text(row.artist.isEmpty ? row.kind.label:row.artist).font(.caption).foregroundStyle(colors.muted).lineLimit(1)}
                     Spacer()
                     if row.kind != .track{NavigationLink(value:MobileRoute.storeCollection(row)){Image(systemName:"chevron.right").frame(width:35,height:44)}}
-                    else if let track=row.match(in:model.visible),model.playable(track){Button{rememberSearch();model.play(track,in:[track])}label:{Image(systemName:"play.circle").font(.title2)}}
+                    else if let track=matches.match(row),model.playable(track){
+                        Button{rememberSearch();model.play(track,in:[track])}label:{Image(systemName:"play.circle").font(.title2)}
+                        if model.member != nil,model.localURL(track)==nil{Button{model.enqueue([track])}label:{Image(systemName:"icloud.and.arrow.down")}}
+                    }
                     else{Image(systemName:"minus.circle").foregroundStyle(colors.muted).accessibilityLabel("No disponible en la biblioteca")}
                 }
             }
@@ -489,14 +498,18 @@ struct MobileRoot:View{
     }
     @ViewBuilder private func destination(_ route:MobileRoute)->some View{
         switch route{
-        case .favorites:collection("Favoritas",rows:model.favorites)
+        case .favorites:
+            VStack(alignment:.leading,spacing:14){
+                if model.member != nil{Toggle("Descarga automática",isOn:Binding(get:{model.automaticDownloads.rules.contains("favorites")},set:{model.setAutomaticRule("favorites",enabled:$0)}))}
+                collection("Favoritas",rows:model.favorites)
+            }
         case .downloads:
             VStack(alignment:.leading,spacing:13){
                 Text("Descargadas").font(.largeTitle.bold())
-                if !model.pendingDownloads.isEmpty{
-                    HStack{Text("\(model.pendingDownloads.count) pendientes");Spacer();Button("Reanudar"){model.pump()}}
-                    if let progress=model.progress{ProgressView(value:progress)}
-                }
+                MobileDownloadJobs(model:model)
+                Divider()
+                sectionHeader("Guardadas en este dispositivo")
+                MobileDownloadedMosaic(model:model)
                 songList(model.localTracks)
             }
         case .playlist(let id):
@@ -513,8 +526,25 @@ struct MobileRoot:View{
                     }
                 }
             }
-        case .album(let key):let rows=model.catalog.filter{$0.albumKey==key};collection(rows.first?.albumLabel ?? "Álbum",rows:rows)
-        case .artist(let key):let rows=model.catalog.filter{$0.artist.folded==key};collection(rows.first?.artistLabel ?? "Artista",rows:rows)
+        case .album(let key):
+            let rows=model.catalog.filter{$0.albumKey==key}
+            VStack(alignment:.leading,spacing:14){
+                if model.member != nil{Toggle("Descarga automática",isOn:Binding(get:{model.automaticDownloads.rules.contains("album:"+key)},set:{model.setAutomaticRule("album:"+key,enabled:$0)}))}
+                collection(rows.first?.albumLabel ?? "Álbum",rows:rows)
+            }
+        case .artist(let key):
+            let rows=model.catalog.filter{$0.artist.folded==key || ($0.artists ?? []).contains(where:{$0.folded==key})}
+            let artist=rows.flatMap{[$0.artist]+($0.artists ?? [])}.first(where:{$0.folded==key}) ?? key
+            VStack(alignment:.leading,spacing:17){
+                Text(artist).font(.largeTitle.bold())
+                HStack{
+                    Button{if let first=rows.first(where:{model.playable($0)}){model.play(first,in:rows)}}label:{Label("Reproducir",systemImage:"play.fill")}.buttonStyle(.borderedProminent)
+                    if model.member != nil{Button{model.enqueue(rows)}label:{Image(systemName:"icloud.and.arrow.down")}.buttonStyle(.bordered)}
+                }
+                MobileIntegratedArtist(model:model,artist:artist,tracks:rows,openAlbum:{path.append(.album($0))},openRemote:{path.append(.storeCollection($0))})
+                sectionHeader("Canciones")
+                songList(rows)
+            }
         case .genre(let genre):collection(genre,rows:model.visible.filter{($0.genres ?? []).contains(genre)})
         case .recent:collection("Recientes",rows:model.rows(model.recent))
         case .songs:collection("Añadido recientemente",rows:model.visible.sorted{($0.createdAt ?? "")>($1.createdAt ?? "")})
@@ -557,6 +587,7 @@ struct MobileRoot:View{
                         Button(model.library.favorites.contains(song.id) ? "Quitar favorita":"Agregar a favoritas"){model.favorite(song)}
                         if !model.queueReadOnly,model.playable(song){Button("Reproducir a continuación"){model.player.insertNext(song)}}
                         if model.member != nil,model.localURL(song)==nil{Button("Descargar"){model.enqueue([song])}}
+                        else if model.member != nil,!song.isLocal{Button("Eliminar descarga",role:.destructive){model.removeDownloaded(song)}}
                         Menu("Agregar a playlist"){ForEach(model.playlists){p in Button(p.name){model.edit(.init(.addTrack,target:p.id,text:song.id))}}}
                         NavigationLink("Ver álbum",value:MobileRoute.album(song.albumKey))
                         NavigationLink("Ver artista",value:MobileRoute.artist(song.artist.folded))
@@ -606,6 +637,7 @@ private struct MobileMiniPlayer:View{
     let player:MobilePlayer
     var surface:MobileSurface
     var expand:()->Void
+    var transfers:()->Void
     @State private var track:Track?
     @State private var playing=false
     @State private var loading=false
@@ -629,6 +661,7 @@ private struct MobileMiniPlayer:View{
                         }.buttonStyle(.plain)
                         Button{player.toggle()}label:{Group{if loading{ProgressView().controlSize(.small).tint(surface.accent)}else{Image(systemName:playing ? "pause.fill":"play.fill").font(.system(size:19,weight:.semibold))}}.frame(width:33,height:40)}
                         Button{player.next()}label:{Image(systemName:"forward.end.fill").font(.system(size:17,weight:.semibold)).frame(width:29,height:40)}
+                        if model.member != nil{MobileTransferButton(model:model,importer:model.importer,action:transfers)}
                     }.padding(.horizontal,10).padding(.vertical,8)
                     GeometryReader{g in ZStack(alignment:.leading){Rectangle().fill(surface.line);Rectangle().fill(surface.accent).frame(width:g.size.width*CGFloat(progress))}}.frame(height:2)
                 }.frame(height:64).background(surface.raised,in:RoundedRectangle(cornerRadius:15)).clipShape(RoundedRectangle(cornerRadius:15))
@@ -659,6 +692,7 @@ private struct MobileNowPlaying:View{
     @State private var carMode=false
     @State private var showQueue=false
     @State private var showShare=false
+    @State private var showTransfers=false
     @State private var shareLyrics=false
     @State private var bookmarkEditor=false
     @State private var bookmarkLabel=""
@@ -667,7 +701,7 @@ private struct MobileNowPlaying:View{
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     private var animations:Bool{!reduceMotion && !model.lowPower}
-    private var animateWaves:Bool{lyricsOpen && model.wavesEnabled && animations && phase == .active && !carMode && !showQueue && !showShare && experience==nil && !shareLyrics}
+    private var animateWaves:Bool{lyricsOpen && model.wavesEnabled && animations && phase == .active && !carMode && !showQueue && !showShare && !showTransfers && experience==nil && !shareLyrics}
     private var ink:Color{lyricsOpen ? .white:.primary}
     private var muted:Color{lyricsOpen ? .white.opacity(0.70):surface.muted}
     private var buttonFill:Color{lyricsOpen ? .white.opacity(0.13):surface.soft}
@@ -726,6 +760,7 @@ private struct MobileNowPlaying:View{
         .sheet(item:$experience){experience in NavigationStack{MobileExperiencePage(model:model,experience:experience)}}
         .sheet(isPresented:$showQueue){NavigationStack{MobileQueuePage(model:model)}}
         .sheet(isPresented:$showShare){NavigationStack{MobileSharePage(model:model)}}
+        .sheet(isPresented:$showTransfers){MobileTransferDashboard(model:model,importer:model.importer)}
         .sheet(isPresented:$shareLyrics){MobileLyricsShare(model:model)}
         .fullScreenCover(isPresented:$carMode){MobileCarView(model:model,player:player)}
         .alert("Guardar marcador",isPresented:$bookmarkEditor){TextField("Nombre (opcional)",text:$bookmarkLabel);Button("Guardar"){model.addBookmark(label:bookmarkLabel);bookmarkLabel=""};Button("Cancelar",role:.cancel){}}
@@ -758,6 +793,7 @@ private struct MobileNowPlaying:View{
                     Button("Nøise Connections",systemImage:"globe"){experience = .connections}
                     if model.member != nil,model.localURL(song)==nil{Button("Descargar canción",systemImage:"arrow.down.to.line"){model.enqueue([song])}}
                 }
+                if model.member != nil{Button("Procesos",systemImage:"icloud"){showTransfers=true}}
                 Button("Modo carro",systemImage:"car"){carMode=true}
             }label:{Image(systemName:"ellipsis").font(.system(size:19,weight:.semibold)).frame(width:40,height:40).background(buttonFill,in:Circle())}
                 .accessibilityLabel("Opciones")
@@ -1037,17 +1073,23 @@ struct MobileSettings:View{
                     Toggle("Normalización",isOn:$model.audioPrefs.normalization)
                     Toggle("Sin pausas (archivos locales)",isOn:$model.audioPrefs.gapless)
                     NavigationLink("Nøise EQ"){MobileEQSettings(model:model)}
-                    Button("Reanudar descargas"){model.pump()}
+                    Picker("Calidad de descarga",selection:$model.offlinePreferences.downloadQuality){ForEach(AudioQuality.allCases){Text($0.label).tag($0)}}
+                    Picker("Calidad de streaming",selection:$model.offlinePreferences.streamQuality){ForEach(AudioQuality.allCases){Text($0.label).tag($0)}}
+                    NavigationLink("Cola de descargas"){ScrollView{MobileDownloadJobs(model:model).padding(18)}.navigationTitle("Descargas")}
                 }
                 if model.member != nil{Section("Administración"){NavigationLink("Solicitudes y usuarios"){MobileAdminPage(model:model)}}}
-                Section("Servicios"){NavigationLink("Nøise Share y dispositivos"){MobileSharePage(model:model)};NavigationLink("Inteligencia artificial"){MobileAISettings(model:model)};NavigationLink("Spotify"){MobileSpotifySettings(model:model)}}
+                Section("Servicios"){
+                    Toggle("Tienda integrada",isOn:$model.storeIntegrated)
+                    Picker("Proveedor de tienda",selection:$model.storeProvider){ForEach(MobileStoreProvider.allCases){Text($0.rawValue).tag($0)}}
+                    if model.member != nil{NavigationLink("Añadir música"){MobileImportPage(importer:model.importer)};NavigationLink("Telegram"){MobileTelegramFilesInfo()}}
+                    NavigationLink("Nøise Share y dispositivos"){MobileSharePage(model:model)};NavigationLink("Inteligencia artificial"){MobileAISettings(model:model)};NavigationLink("Spotify"){MobileSpotifySettings(model:model)}}
                 Section("Letras"){
                     Toggle("Lyrics Sync",isOn:Binding(get:{model.lyricPrefs.wordSync},set:{var prefs=model.lyricPrefs;prefs.wordSync=$0;model.lyricPrefs=prefs}))
                     Toggle("Lyrics Kanji",isOn:Binding(get:{model.lyricPrefs.preferKanji},set:{var prefs=model.lyricPrefs;prefs.preferKanji=$0;model.lyricPrefs=prefs}))
                     Picker("Proveedor",selection:Binding(get:{model.lyricPrefs.provider},set:{var prefs=model.lyricPrefs;prefs.provider=$0;model.lyricPrefs=prefs})){ForEach(LyricProvider.allCases){Text($0.label).tag($0)}}
                 }
                 if model.annualPreviewOwner && AnnualWindow.previewAllowed(){Section("Pruebas"){Toggle("Mostrar Wrapped anual",isOn:$model.annualPreview)}}
-                Section{Text("NøiseCore iOS · 0.4.3").foregroundStyle(.secondary)}
+                Section{Text("NøiseCore iOS · 0.4.4").foregroundStyle(.secondary)}
             }.navigationTitle("Ajustes").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
             .onAppear{
                 if !didPopulate{didPopulate=true;if let c=model.config{populate(c)}}

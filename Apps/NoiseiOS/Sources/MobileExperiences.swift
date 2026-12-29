@@ -49,7 +49,10 @@ struct MobileExperiencePage:View{
     @State private var selectedPeer:SocialPerson?
     @State private var storeKind=StoreKind.track
     @State private var storeResults:[StoreItem]=[]
-    @State private var useSpotify=false
+    @State private var pinnedSpotify:Bool?
+    @State private var submittedStoreQuery=""
+    @State private var storeToken=UUID()
+    @State private var storeTask:Task<Void,Never>?
     @State private var nextIndex=0
     @State private var hasMore=false
     @State private var period=ListeningSummary.Period.month
@@ -176,20 +179,28 @@ struct MobileExperiencePage:View{
     }
     private var storeView:some View{
         VStack(alignment:.leading,spacing:12){
-            Picker("Servicio",selection:$useSpotify){Text("Deezer").tag(false);Text("Spotify").tag(true)}.pickerStyle(.segmented)
+            Picker("Servicio",selection:$model.storeProvider){ForEach(MobileStoreProvider.allCases){Text($0.rawValue).tag($0)}}.pickerStyle(.segmented)
             Picker("Tipo",selection:$storeKind){ForEach(StoreKind.allCases){k in Text(k.label).tag(k)}}.pickerStyle(.segmented)
             HStack{TextField("Buscar en tienda",text:$prompt).textFieldStyle(.roundedBorder).onSubmit{searchStore(reset:true)};Button{searchStore(reset:true)}label:{Image(systemName:"magnifyingglass")}}
-            if useSpotify{NavigationLink("Tu música de Spotify"){MobileStoreCollection(model:model,personal:true)}}
-            ForEach(storeResults){item in
+            if model.effectiveSpotify{NavigationLink("Tu música de Spotify"){MobileStoreCollection(model:model,personal:true)}}
+            let index=model.storeMatchIndex
+            ForEach(storeResults,id:\.self){item in
                 HStack{
                     AsyncImage(url:item.cover){image in image.resizable().scaledToFill()}placeholder:{Image(systemName:"music.note").frame(maxWidth:.infinity,maxHeight:.infinity)}.frame(width:48,height:48).clipShape(RoundedRectangle(cornerRadius:8))
                     VStack(alignment:.leading){Text(item.title).font(.headline).lineLimit(1);Text(item.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)}
                     Spacer()
-                    if item.kind != .track{NavigationLink{MobileStoreCollection(model:model,item:item)}label:{Image(systemName:"chevron.right")}}else if let track=item.match(in:model.catalog),model.playable(track){Button{model.play(track,in:[track])}label:{Image(systemName:"play.circle.fill")}}
+                    if item.kind != .track{NavigationLink{MobileStoreCollection(model:model,item:item)}label:{Image(systemName:"chevron.right")}}else if let track=index.match(item),model.playable(track){
+                        Button{model.play(track,in:[track])}label:{Image(systemName:"play.circle.fill")}
+                        if model.member != nil,model.localURL(track)==nil{Button{model.enqueue([track])}label:{Image(systemName:"icloud.and.arrow.down")}}
+                    }else{Text("No disponible").font(.caption2).foregroundStyle(.secondary)}
                 }
             }
             if hasMore{Button("Mostrar más"){searchStore(reset:false)}.disabled(busy)}
-        }
+        }.onChange(of:model.storeProvider){_,_ in resetStore()}
+            .onChange(of:storeKind){_,_ in resetStore()}
+            .onChange(of:prompt){_,_ in resetStore()}
+            .onChange(of:model.member?.id){_,_ in resetStore()}
+            .onDisappear{storeTask?.cancel();storeTask=nil;storeToken=UUID();busy=false}
     }
     private func run(_ task:()async throws->Void)async{busy=true;error=nil;defer{busy=false};do{try await task()}catch{self.error=error.localizedDescription}}
     private func refresh()async{
@@ -206,7 +217,29 @@ struct MobileExperiencePage:View{
     }
     private func connectionRefresh(_ track:Track){Task{await run{connection=await model.connections(track,universe:experience == .universe)}}}
     private func submitDJ(){let text=prompt.trimmingCharacters(in:.whitespacesAndNewlines);guard !text.isEmpty,!busy else{return};prompt="";Task{await run{let result=try await model.dj(text,previous:intent,seen:seen);intent=result.0;reply=result.0.response;rows=result.1;seen.formUnion(rows.map(\.id))}}}
-    private func searchStore(reset:Bool){guard !prompt.isEmpty,!busy else{return};Task{await run{let result=try await model.searchStore(prompt,kind:storeKind,useSpotify:useSpotify,index:reset ? 0:nextIndex);if reset{storeResults=[];nextIndex=0};storeResults += result.items;nextIndex += result.advance;hasMore=result.hasNext}}}
+    private func resetStore(){
+        storeTask?.cancel();storeTask=nil;storeToken=UUID();storeResults=[];nextIndex=0;hasMore=false;pinnedSpotify=nil;busy=false;error=nil
+    }
+    private func searchStore(reset:Bool){
+        let term=prompt.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !term.isEmpty,!busy else{return}
+        if reset{resetStore();submittedStoreQuery=term}
+        guard term==submittedStoreQuery else{return}
+        let token=storeToken,kind=storeKind,offset=nextIndex,provider=pinnedSpotify
+        busy=true;error=nil
+        storeTask=Task{
+            defer{if token==storeToken{busy=false;storeTask=nil}}
+            do{
+                let page:StorePageResult
+                if let provider{page=try await model.searchStore(term,kind:kind,useSpotify:provider,index:offset)}
+                else{page=try await model.searchIntegratedStore(term,kind:kind,index:offset)}
+                guard token==storeToken,!Task.isCancelled else{return}
+                if let first=page.items.first{pinnedSpotify=first.id.hasPrefix("s")}
+                var seen=Set(storeResults.map(\.id));storeResults += page.items.filter{seen.insert($0.id).inserted}
+                nextIndex += page.advance;hasMore=page.hasNext && page.advance>0
+            }catch{if token==storeToken{self.error=MobileTransferError.description(error)}}
+        }
+    }
 }
 
 @MainActor
@@ -598,41 +631,59 @@ struct MobileStoreCollection:View{
     @State private var busy=false
     @State private var status=""
     @State private var generation=UUID()
-    private var matches:[Track]{
-        let index=StoreMatchIndex(catalog:model.visible)
-        var seen=Set<String>()
-        return rows.compactMap{index.match($0)}.filter{seen.insert($0.id).inserted}
-    }
     var body:some View{
-        List{
+        let index=model.storeMatchIndex
+        var seen=Set<String>()
+        let matches=rows.compactMap{index.match($0)}.filter{seen.insert($0.id).inserted}
+        let playable=matches.filter{model.playable($0)}
+        return List{
             if personal{Picker("Biblioteca",selection:$kind){Text("Playlists").tag(StoreKind.playlist);Text("Favoritas").tag(StoreKind.track)}.pickerStyle(.segmented)}
             if rows.contains(where:{$0.kind == .track}){
                 Section{
                     Text("\(matches.count) coincidencias en tu biblioteca de \(rows.count) resultados cargados").font(.caption)
-                    Button("Reproducir disponibles"){let tracks=matches.filter{model.playable($0)};if let song=tracks.first{model.play(song,in:tracks)}}.disabled(matches.filter{model.playable($0)}.isEmpty)
+                    Button("Reproducir disponibles"){if let song=playable.first{model.play(song,in:playable)}}.disabled(playable.isEmpty)
+                    Button("Descargar disponibles en Nøise"){model.enqueue(matches)}.disabled(matches.allSatisfy{model.localURL($0) != nil})
                     Button("Guardar coincidencias en playlist"){let count=model.importMatches(rows,name:item?.title ?? "Importación Spotify");status="\(count) canciones guardadas"}.disabled(matches.isEmpty)
                 }
             }
-            ForEach(rows){row in
-                HStack{
-                    AsyncImage(url:row.cover){image in image.resizable().scaledToFill()}placeholder:{Image(systemName:"music.note").frame(maxWidth:.infinity,maxHeight:.infinity)}.frame(width:44,height:44).clipShape(RoundedRectangle(cornerRadius:7))
-                    VStack(alignment:.leading){Text(row.title).lineLimit(2);Text(row.artist).font(.caption).foregroundStyle(.secondary)}
-                    Spacer()
-                    if row.kind != .track{NavigationLink{MobileStoreCollection(model:model,item:row)}label:{Image(systemName:"chevron.right")}}
-                    else if let track=row.match(in:model.visible),model.playable(track){Button{model.play(track,in:matches)}label:{Image(systemName:"play.circle")}.buttonStyle(.plain)}
-                    else{Image(systemName:"minus.circle").foregroundStyle(.secondary).accessibilityLabel("No disponible en la biblioteca")}
+            if item?.kind == .artist{
+                ForEach(ArtistReleaseKind.allCases,id:\.self){kind in
+                    let group=rows.filter{$0.releaseKind==kind}
+                    if !group.isEmpty{
+                        Section(kind == .album ? "Álbumes":kind == .ep ? "EP":kind == .single ? "Singles":"Otras publicaciones"){
+                            ForEach(group){row in storeRow(row,match:index.match(row),playable:playable)}
+                        }
+                    }
                 }
+            }else{
+                ForEach(rows){row in storeRow(row,match:index.match(row),playable:playable)}
             }
             if more{Button("Cargar más"){Task{await load()}}.disabled(busy)}
             if busy{ProgressView()}
             if !status.isEmpty{Text(status).font(.caption)}
         }.navigationTitle(item?.title ?? "Spotify")
-        .task(id:kind){
+        .task(id:kind.rawValue+"|"+(model.member?.id ?? "")+"|"+String(model.online)+"|"+String(model.offline)){
             generation=UUID();rows=[];next=0;more=true;busy=false;status="";await load()
+            if item?.kind == .artist{
+                for _ in 0..<29{guard more,status.isEmpty,!Task.isCancelled else{break};await load()}
+            }
+        }
+    }
+    private func storeRow(_ row:StoreItem,match:Track?,playable:[Track])->some View{
+        HStack{
+            AsyncImage(url:row.cover){image in image.resizable().scaledToFill()}placeholder:{Image(systemName:"music.note").frame(maxWidth:.infinity,maxHeight:.infinity)}.frame(width:44,height:44).clipShape(RoundedRectangle(cornerRadius:7))
+            VStack(alignment:.leading){Text(row.title).lineLimit(2);Text(row.artist).font(.caption).foregroundStyle(.secondary)}
+            Spacer()
+            if row.kind != .track{NavigationLink{MobileStoreCollection(model:model,item:row)}label:{Image(systemName:"chevron.right")}}
+            else if let match,model.playable(match){
+                Button{model.play(match,in:playable)}label:{Image(systemName:"play.circle")}.buttonStyle(.borderless)
+                if model.member != nil,model.localURL(match)==nil{Button{model.enqueue([match])}label:{Image(systemName:"icloud.and.arrow.down")}.buttonStyle(.borderless)}
+                else{Image(systemName:"checkmark.circle").foregroundStyle(.secondary)}
+            }else{Text("No disponible").font(.caption2).foregroundStyle(.secondary)}
         }
     }
     private func load()async{
-        guard !busy,more else{return};busy=true;let token=generation
+        guard !busy,more else{return};busy=true;status="";let token=generation
         defer{if token==generation{busy=false}}
         do{
             let page:StorePageResult
