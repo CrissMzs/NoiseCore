@@ -1,90 +1,9 @@
 import SwiftUI
 import NoiseCore
 
-/// Local, per-account queue. A failed genre lookup cannot block publication of
-/// the audio and never overwrites an existing shared index record.
-@MainActor
-final class ImportGenreCoordinator:ObservableObject{
-    @Published private(set) var jobs:[ImportGenreJob]=[]
-    @Published private(set) var active=false
-    private weak var model:AppModel?
-    private var disk:OfflineStore?
-    private var epoch=UUID()
-    private var task:Task<Void,Never>?
-    private var cache:[String:JSONValue]=[:]
-    func configure(_ model:AppModel){
-        stop();self.model=model;disk=model.store
-        jobs=(try? model.store.read([ImportGenreJob].self,name:"import-genres")) ?? []
-        pump()
-    }
-    func stop(){epoch=UUID();task?.cancel();task=nil;active=false;cache=[:]}
-    func suspend(){epoch=UUID();task?.cancel();task=nil;active=false}
-    private func save(_ next:[ImportGenreJob])->Bool{
-        do{try disk?.write(next,name:"import-genres");jobs=next;return true}catch{return false}
-    }
-    func add(_ job:ImportJob){
-        guard !jobs.contains(where:{$0.id==job.id}) else{return}
-        var track=Track(id:job.id,title:job.title,artist:job.artist,album:job.album,duration:job.duration)
-        track.artists=[job.artist]
-        _=save(jobs+[ImportGenreJob(track:track)]);pump()
-    }
-    func retry(){
-        var copy=jobs
-        for i in copy.indices{copy[i].failedAttempts=0;copy[i].retryAt=nil}
-        if save(copy){pump()}
-    }
-    func pump(){
-        guard task==nil,let model,model.account != nil,!model.isOffline,!model.catalogMutation,let client=model.socialClient,let uid=model.account?.id,
-              jobs.contains(where:{$0.failedAttempts<4}) else{return}
-        let key=epoch
-        task=Task{[weak self] in
-            guard let self else{return}
-            defer{if epoch==key{active=false;task=nil}}
-            while epoch==key,!Task.isCancelled,!model.isOffline,!model.catalogMutation{
-                guard let index=jobs.firstIndex(where:{$0.failedAttempts<4 && ($0.retryAt ?? .distantPast)<=Date()})else{
-                    active=false
-                    if let next=jobs.filter({$0.failedAttempts<4}).compactMap(\.retryAt).min(){
-                        do{try await Task.sleep(for:.seconds(max(1,next.timeIntervalSinceNow)))}catch{return}
-                        continue
-                    }
-                    return
-                }
-                let job=jobs[index]
-                active=true
-                do{
-                    if let group=GenreGroup.groups([job.track]).first{
-                        let album:JSONValue
-                        if let cached=cache[group.id]{album=cached}
-                        else{
-                            album=try await client.deezerGenreAlbum(group,expectedUID:uid)
-                            guard epoch==key,!Task.isCancelled else{return}
-                            if cache.count>=32,let first=cache.keys.first{cache.removeValue(forKey:first)}
-                            cache[group.id]=album
-                        }
-                        let rows=GenreMatch.deezer(group,album:album)
-                        if !rows.isEmpty{_=try await client.publishGenreRows(rows,upload:true,expectedUID:uid)}
-                    }
-                    guard epoch==key,!Task.isCancelled else{return}
-                    if !save(jobs.filter{$0.id != job.id}){return}
-                    if model.catalog.contains(where:{$0.id==job.id}){model.receiveCatalogApproval([job.id])}
-                }catch{
-                    guard epoch==key,!Task.isCancelled else{return}
-                    var copy=jobs
-                    guard let i=copy.firstIndex(where:{$0.id==job.id})else{continue}
-                    copy[i].failedAttempts+=1
-                    copy[i].retryAt=Date().addingTimeInterval(Double([60,180,600,3600][min(3,copy[i].failedAttempts-1)]))
-                    if !save(copy){return}
-                }
-                active=false
-                do{try await Task.sleep(for:.milliseconds(1250))}catch{return}
-            }
-        }
-    }
-}
-
 @MainActor
 struct ImportGenreStatus:View{
-    @ObservedObject var service:ImportGenreCoordinator
+    @ObservedObject var service:ImportGenreIndexer
     var body:some View{
         if !service.jobs.isEmpty{
             HStack{

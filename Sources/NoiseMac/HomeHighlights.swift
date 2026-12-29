@@ -10,7 +10,8 @@ struct MonthlyHighlight:View {
     @Environment(\.noiseVisualsActive) private var visualsActive
     @Environment(\.noiseWindowVisible) private var windowVisible
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body:some View {
+    private var refreshKey:String { [model.account?.id ?? "",String(windowVisible),String(visualsActive)].joined(separator:"|") }
+    private var highlight:some View {
         Group {
             if let month=current,month.available {
                 Button {
@@ -31,7 +32,9 @@ struct MonthlyHighlight:View {
                 }.buttonStyle(.plain).transition(.opacity)
             }
         }
-        .task(id:(model.account?.id ?? "")+"|"+String(windowVisible)+"|"+String(visualsActive)) {
+    }
+    var body:some View {
+        highlight.task(id:refreshKey) {
           guard windowVisible else{return}
           while !Task.isCancelled {
             let rows=model.listening.rows

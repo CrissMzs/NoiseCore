@@ -223,7 +223,7 @@ final class AppModel: ObservableObject {
     }
     let player = NativePlayer()
     let importer = NativeImporter()
-    let importGenres=ImportGenreCoordinator()
+    let importGenres=ImportGenreIndexer()
     let telegram = TelegramStoreCoordinator()
     let inbox = MacInbox()
     @Published var unreadChats:[String:String]=[:]
@@ -1090,7 +1090,14 @@ final class AppModel: ObservableObject {
         loadDisk(); syncStatus = isOffline ? "Modo sin conexión":"Biblioteca local";pumpDownloads();if !isOffline{startDeviceLoop();friendActivity.start();share.start();inbox.start();importer.check();importGenres.pump();telegram.reconnectIfNeeded();karaokeRelay.start();scheduleSocialRefresh()}
     }
     private func loadDisk() {
-        importer.configure(self);importGenres.configure(self)
+        importer.configure(self)
+        importGenres.configure(disk:store,context:{[weak self] in
+            guard let self,!self.isOffline,!self.catalogMutation,let client=self.socialClient,let uid=self.account?.id else{return nil}
+            return (client,uid)
+        },onIndexed:{[weak self] id in
+            guard let self,self.catalog.contains(where:{$0.id==id}) else{return}
+            self.receiveCatalogApproval([id])
+        })
         telegram.configure(self)
         inbox.configure(self)
         karaoke.configure(root:root,store:store)

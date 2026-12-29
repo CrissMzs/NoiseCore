@@ -15,6 +15,7 @@ final class NativeImporter:ObservableObject {
     private weak var model:AppModel?
     private var disk:OfflineStore?
     private var epoch=UUID()
+    private var recentSubmitted:[Track]=[]
     private var task:Task<Void,Never>?
     private var addingTask:Task<Void,Never>?
     private var permissionTask:Task<Void,Never>?
@@ -29,7 +30,7 @@ final class NativeImporter:ObservableObject {
         permission=(try? model.store.read(Bool.self,name:"manual-upload-permission")) ?? false
     }
     func stop() {
-        epoch=UUID()
+        epoch=UUID();recentSubmitted=[]
         task?.cancel();task=nil
         addingTask?.cancel();addingTask=nil;adding=false
         permissionTask?.cancel();permissionTask=nil
@@ -77,17 +78,17 @@ final class NativeImporter:ObservableObject {
                         try? FileManager.default.removeItem(at:disk.root.appendingPathComponent("imports").appendingPathComponent(entry.id));return
                     }
                     var updated=queue
-                    let key=entry.title.folded+"|"+entry.artist.folded+"|"+entry.album.folded
-                    let duplicate=updated.jobs.contains { $0.title.folded+"|"+$0.artist.folded+"|"+$0.album.folded == key }
-                        || model?.tracks.contains(where: { $0.title.folded==entry.title.folded && $0.artist.folded==entry.artist.folded && ($0.album ?? "").folded==entry.album.folded })==true
-                    if duplicate {
-                        try? FileManager.default.removeItem(at:try source(entry,"input").deletingLastPathComponent())
-                        status="Se omitió una coincidencia ya existente."
-                    } else {
-                        if updated.jobs.count>=500,let old=updated.jobs.firstIndex(where:{$0.phase == .published}) { updated.jobs.remove(at:old) }
-                        updated.jobs.append(entry);if !save(updated) {
+                    if updated.jobs.count>=500{
+                        guard let old=updated.jobs.firstIndex(where:{$0.phase == .published}) else {
+                            try? FileManager.default.removeItem(at:try source(entry,"input").deletingLastPathComponent())
+                            status="Retira tareas de la cola antes de añadir más archivos.";break
+                        }
+                        updated.jobs.remove(at:old)
+                    }
+                    updated.jobs.append(entry)
+                    if !save(updated) {
                         try? FileManager.default.removeItem(at:try source(entry,"input").deletingLastPathComponent());return
-                    } }
+                    }
                 } catch { if generation==epoch { status=error.localizedDescription } }
             }
         }
@@ -102,14 +103,8 @@ final class NativeImporter:ObservableObject {
         guard duration.isFinite,duration>=0.5,duration*16000<=89*1024*1024,
               try await asset.load(.isPlayable) else { throw NoiseError.invalidFile }
         let metadata=try await asset.load(.commonMetadata)
-        func field(_ id:AVMetadataIdentifier) async -> String? {
-            guard let value=AVMetadataItem.metadataItems(from:metadata,filteredByIdentifier:id).first else { return nil }
-            return try? await value.load(.stringValue)
-        }
-        let title=await field(.commonIdentifierTitle) ?? url.deletingPathExtension().lastPathComponent
-        let artist=await field(.commonIdentifierArtist) ?? "Desconocido"
-        let album=await field(.commonIdentifierAlbumName) ?? "Sencillos"
-        let entry=ImportJob(title:title,artist:artist,album:album,duration:duration,sourceExtension:url.pathExtension.lowercased())
+        guard !(try await asset.loadTracks(withMediaType:.audio)).isEmpty else{throw NoiseError.invalidFile}
+        let entry=try await NativeImportMetadata.read(asset,url:url,duration:duration)
         let root=disk.root.appendingPathComponent("imports")
         let space=(try? disk.root.resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? Int64.max
         guard space>Int64(bytes)+Int64(duration*16000)+256*1024*1024 else {
@@ -214,7 +209,7 @@ final class NativeImporter:ObservableObject {
             return job.valid ? "En cola":"Metadatos inválidos: edita el título, artista o álbum."
         case .failed:return job.error ?? "No se pudo completar"
         case .review:return "Pendiente de aprobación"
-        case .published:return "Publicada"
+        case .published:return job.duplicateOf != nil ? "Omitida · ya existe":"Publicada"
         }
     }
     // Show the stage that actually failed. Keep server/transport diagnostics
@@ -257,12 +252,32 @@ final class NativeImporter:ObservableObject {
         let job=queue.jobs[i],generation=epoch
         var copy=queue;copy.jobs[i].phase = .active;copy.jobs[i].error=nil
         guard save(copy) else { return }
-        workingID=job.id;progress=0;stage="Comprimiendo"
+        workingID=job.id;progress=0;stage="Comprobando catálogo"
         task=Task {
             var outcome=ImportJob.Phase.failed
             var failure:String?
             var retryable=false
+            var duplicateID:String?
             do {
+                if let visible=try await client.confirmedImport(job,expectedUID:uid) {
+                    guard epoch==generation,!Task.isCancelled else{throw CancellationError()}
+                    guard model.importGenres.add(job) else{throw NoiseError.remote(503)}
+                    recentSubmitted.append(job.track)
+                    outcome=visible ? .published:.review
+                    if visible{model.receiveCatalogApproval([job.id])}
+                }else{
+                let catalog=try await client.verifiedImportCatalog(known:model.catalog,expectedUID:uid)
+                guard epoch==generation,!Task.isCancelled else{throw CancellationError()}
+                let peers=catalog+recentSubmitted
+                let prepared=job.canonicalized(in:peers)
+                if let duplicate=prepared.duplicate(in:peers){
+                    duplicateID=duplicate.id;outcome = .published
+                }else{
+                guard prepared.valid,let index=queue.jobs.firstIndex(where:{$0.id==job.id}) else{throw NoiseError.invalidFile}
+                var updated=queue;updated.jobs[index]=prepared
+                guard save(updated) else{throw NoiseError.remote(503)}
+                stage="Comprimiendo"
+
                 let original=try source(job,"input"),encoded=try source(job,"encoded.mp3"),cover=try source(job,"cover.jpg")
                 if !FileManager.default.fileExists(atPath:encoded.path) {
                     try await NativeMP3.encode(original,to:encoded) { [weak self] value in
@@ -275,15 +290,19 @@ final class NativeImporter:ObservableObject {
                 try Task.checkCancellation()
                 guard epoch==generation else { return }
                 stage="Subiendo";progress=0
-                let visible=try await client.submitImport(job,file:encoded,cover:cover,expectedUID:uid) { [weak self] value in
+                let visible=try await client.submitImport(prepared,file:encoded,cover:cover,fallbackCoverKey:prepared.fallbackCover(in:catalog),expectedUID:uid) { [weak self] value in
                     Task { @MainActor in
                         guard let self,self.epoch==generation,self.workingID==job.id,self.stage=="Subiendo" else { return }
                         if abs(value-(self.progress ?? 0))>=0.01 { self.progress=value }
                     }
                 }
+                guard epoch==generation,!Task.isCancelled else{throw CancellationError()}
+                guard model.importGenres.add(prepared) else{throw NoiseError.remote(503)}
+                recentSubmitted.append(prepared.track)
                 outcome=visible ? .published:.review
-                model.importGenres.add(job)
                 if visible { model.receiveCatalogApproval([job.id]) }
+                }
+                }
             } catch {
                 if Task.isCancelled { outcome = .pending }
                 else { failure=Self.failureDescription(error,stage:stage);retryable=Self.transient(error) }
@@ -294,7 +313,7 @@ final class NativeImporter:ObservableObject {
                 if retryable,let failure {
                     _ = state.jobs[index].postpone(failure)
                 } else {
-                    state.jobs[index].phase=outcome;state.jobs[index].error=failure
+                    state.jobs[index].phase=outcome;state.jobs[index].error=failure;state.jobs[index].duplicateOf=duplicateID
                     state.jobs[index].retryAt=nil
                 }
                 if save(state),outcome == .published || outcome == .review,
@@ -368,7 +387,11 @@ struct NativeImportView:View {
 }
 private struct ImportMetadataEditor:View {
     @State var job:ImportJob
+    @State private var collaboratorInput:String
     var save:(ImportJob)->Void
+    init(job:ImportJob,save:@escaping (ImportJob)->Void){
+        _job=State(initialValue:job);_collaboratorInput=State(initialValue:job.collaboratorsText);self.save=save
+    }
     @Environment(\.dismiss) private var dismiss
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
@@ -376,6 +399,13 @@ private struct ImportMetadataEditor:View {
             TextField("Título",text:$job.title)
             TextField("Artista",text:$job.artist)
             TextField("Álbum",text:$job.album)
+            TextField("Artistas (separados por ;)",text:$collaboratorInput).onChange(of:collaboratorInput){_,value in job.collaboratorsText=value}
+                if job.suggestedCollaborators.count>1 && job.artists?.isEmpty != false {
+                    Button("Separar colaboradores"){collaboratorInput=job.suggestedCollaborators.joined(separator:"; ");job.artists=job.suggestedCollaborators}
+                }
+            TextField("Artista del álbum",text:$job.albumArtistText)
+            TextField("Número de pista",text:$job.trackText)
+            TextField("Número de disco",text:$job.discText)
             HStack {
                 Button("Cancelar") { dismiss() }
                 Spacer()

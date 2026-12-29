@@ -2,7 +2,7 @@ import Foundation
 
 /// Lossless JSON structure for the PWA's evolving library schema. Unknown keys
 /// survive native edits, especially mix pairs, cover references and visibility.
-public enum JSONValue: Codable, Equatable, Sendable {
+public enum JSONValue: Codable, Hashable, Sendable {
     case null, bool(Bool), number(Double), string(String), array([JSONValue]), object([String: JSONValue])
     public init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()

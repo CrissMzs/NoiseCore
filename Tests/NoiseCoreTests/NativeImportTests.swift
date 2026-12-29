@@ -59,4 +59,37 @@ final class NativeImportTests:XCTestCase {
         job.title=String(repeating:"a",count:121)
         XCTAssertFalse(job.valid)
     }
+    func testStructuredMetadataAndReceipt() throws {
+        var job=ImportJob(title:"Tema",artist:"A & B",album:"Álbum",duration:120)
+        job.artists=["A","B"];job.albumArtist="A";job.trackNumber=4;job.discNumber=2
+        let params=Dictionary(uniqueKeysWithValues:job.parameters.map{($0.name,$0.value ?? "")})
+        XCTAssertEqual(params["albumArtist"],"A")
+        XCTAssertEqual(params["trackNumber"],"4")
+        XCTAssertEqual(params["discNumber"],"2")
+        let artists=try JSONDecoder().decode([String].self,from:Data(try XCTUnwrap(params["artists"]).utf8))
+        XCTAssertEqual(artists,["A","B"])
+        var receipt:[String:JSONValue]=["id":.string(job.id),"title":.string("Tema"),"artist":.string("A & B"),"album":.string("Álbum"),"artists":.array([.string("A"),.string("B")]),"albumArtist":.string("A"),"trackNumber":.number(4),"discNumber":.number(2),"metadataVersion":.number(1),"duration":.number(120),"visible":.bool(false),"sources":.object(["128":.string("r2:music/test.mp3")])]
+        XCTAssertTrue(job.matchesReceipt(.object(receipt)))
+        receipt.removeValue(forKey:"artists")
+        XCTAssertFalse(job.matchesReceipt(.object(receipt)))
+        let roundtrip=try JSONDecoder().decode(ImportJob.self,from:JSONEncoder().encode(job))
+        XCTAssertEqual(roundtrip,job)
+    }
+    func testDuplicateUsesStructuredArtistsDurationAndAlbum() {
+        var job=ImportJob(title:"Canción",artist:"A & B",album:"Álbum",duration:120)
+        job.artists=["A","B"]
+        var row=Track(id:UUID().uuidString,title:"Cancion",artist:"B & A",album:"Album",duration:121)
+        row.artists=["B","A"]
+        XCTAssertEqual(job.duplicate(in:[row])?.id,row.id)
+        row.duration=124;XCTAssertNil(job.duplicate(in:[row]))
+        row.duration=120;row.album="Otra edición";XCTAssertNil(job.duplicate(in:[row]))
+        row.album="Album";row.artists=["A"];XCTAssertNil(job.duplicate(in:[row]))
+    }
+    func testRawIndexMetadataSurvivesRoundtrip() throws {
+        var metadata=TrackAudioMetadata()
+        metadata.merge(.object(["isrc":.string("TEST"),"extra":.object(["flag":.bool(true)])]),preserveRaw:true)
+        let decoded=try JSONDecoder().decode(TrackAudioMetadata.self,from:JSONEncoder().encode(metadata))
+        XCTAssertEqual(decoded.rawMetadata?["isrc"]?.string,"TEST")
+        XCTAssertEqual(decoded.rawMetadata?["extra"]?["flag"].bool,true)
+    }
 }

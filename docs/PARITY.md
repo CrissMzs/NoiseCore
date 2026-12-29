@@ -348,3 +348,10 @@ Sin cambios de servicios, datos ni flujo macOS/PWA. Pruebas unitarias de identid
 
 ## 0.84.0 · iOS 0.5.0 — Nøise Connect entre tres clientes
 Código implementado: presencia por instalación con caducidad de 45 s, control de cuenta, selección de equipo remoto, relevo en dos etapas (origen pausa antes de confirmar, destino restaura canción/posición/cola), recuperación de destino desconectado y acceso persistente al menú Transmitir. Las versiones previas conservan la transferencia local anterior; solo los clientes actualizados se anuncian como destinos. Migración común: `CrissMzs/sonora/cloud/noise-device-control.sql`. Pendientes: desplegar SQL, pruebas simultáneas en macOS/iOS/PWA, permisos de autoplay en Safari.
+
+## 0.84.1 · iOS 0.5.1 — Subida y metadatos
+
+- Ambos clientes usan las etiquetas AVFoundation, campos estructurados editables, catálogo remoto comprobado y deduplicación conservadora de la PWA antes del procesamiento.
+- El recibo R2 debe devolver los metadatos estructurados; una discrepancia no se anuncia como éxito. Las tareas duplicadas conservan el ID existente y no vuelven a subir.
+- Índice de géneros Deezer compartido, persistente por cuenta, con referencias verificadas, reintentos y preservación del objeto de metadatos del índice. No se inventan géneros cuando no hay coincidencia inequívoca.
+- Pendiente prueba integrada en dispositivos con archivos reales autorizados y verificación de almacenamiento remoto. No se cambia el Worker ni los esquemas.

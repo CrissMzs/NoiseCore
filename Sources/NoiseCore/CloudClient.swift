@@ -40,6 +40,8 @@ public actor CloudClient {
     private let vault: SessionVault
     private var session: AuthSession?
     private var generation = UUID()
+    private var importSnapshot:(epoch:UUID,uid:String,at:Date,rows:[Track])?
+    private var importHealth:(epoch:UUID,at:Date)?
     private var refreshFlight: (UUID, Task<AuthSession, Error>)?
     private var signedURLs: [String: (url: URL, expiry: Double)] = [:]
     private var signing: [String: Task<URL, Error>] = [:]
@@ -726,21 +728,45 @@ private final class UploadProgressDelegate:NSObject,URLSessionTaskDelegate,@unch
 }
 
 extension CloudClient {
-    private func submissionStatus(_ job:ImportJob) async throws -> Bool? {
+    public func verifiedImportCatalog(known:[Track],expectedUID:String) async throws -> [Track] {
+        let epoch=generation
+        guard session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        if importHealth?.epoch != epoch || Date().timeIntervalSince(importHealth?.at ?? .distantPast)>=60 {
+            let health=try await authorized(path:"/health",worker:true)
+            guard generation==epoch,health["ready"].bool==true,health["approvalVersion"].number==1,
+                  health["largeUploadVersion"].number==1,
+                  let version=health["version"].string,(6...11).contains(Int(version.replacingOccurrences(of:"sonora-upload-v",with:"")) ?? 0)
+            else{throw NoiseError.invalidConfiguration("Actualiza el Worker antes de subir música.")}
+            importHealth=(epoch,Date())
+        }
+        if let saved=importSnapshot,saved.epoch==epoch,saved.uid==expectedUID,Date().timeIntervalSince(saved.at)<120{return saved.rows}
+        let rows=try await catalog()
+        guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+        let previous=max(known.filter{!$0.isLocal}.count,importSnapshot?.epoch==epoch ? (importSnapshot?.rows.count ?? 0):0)
+        guard (previous==0 || !rows.isEmpty),previous<20 || Double(rows.count)>=Double(previous)*0.65 else{throw NoiseError.invalidConfiguration("El catálogo remoto parece incompleto. Reintenta antes de subir.")}
+        importSnapshot=(epoch,expectedUID,Date(),rows)
+        return rows
+    }
+    public func confirmedImport(_ job:ImportJob,expectedUID:String) async throws -> Bool? {
+        let epoch=generation
+        guard session?.user.id==expectedUID else{throw NoiseError.changedAccount}
         do {
             let result=try await authorized(path:"/submission",worker:true,query:[.init(name:"id",value:job.id)])
-            guard result["id"].string==job.id,result["sources"].object != nil,let visible=result["visible"].bool else { throw NoiseError.invalidResponse }
+            guard generation==epoch,session?.user.id==expectedUID else{throw NoiseError.changedAccount}
+            guard job.matchesReceipt(result),let visible=result["visible"].bool else {
+                throw NoiseError.invalidConfiguration("La subida existe, pero sus metadatos no coinciden. No se volverá a subir automáticamente.")
+            }
             return visible
         } catch NoiseError.remote(404) { return nil }
     }
-    public func submitImport(_ job:ImportJob,file:URL,cover:URL?=nil,expectedUID:String,progress:@escaping @Sendable(Double)->Void) async throws -> Bool {
+    public func submitImport(_ job:ImportJob,file:URL,cover:URL?=nil,fallbackCoverKey:String?=nil,expectedUID:String,progress:@escaping @Sendable(Double)->Void) async throws -> Bool {
         guard job.valid,session?.user.id==expectedUID else { throw NoiseError.changedAccount }
         let epoch=generation
         guard try await uploadPermission(),generation==epoch else { throw NoiseError.unauthorized }
-        if let prior=try await submissionStatus(job) { return prior }
+        if let prior=try await confirmedImport(job,expectedUID:expectedUID) { return prior }
         guard generation==epoch,session?.user.id==expectedUID else { throw NoiseError.changedAccount }
         guard file.isFileURL,let size=try file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
-              (12...90*1024*1024).contains(size) else { throw NoiseError.invalidFile }
+              (12...90*1024*1024).contains(size),Double(size)*8/job.duration/1000<=150 else { throw NoiseError.invalidFile }
         var parameters=job.parameters
         if let cover,let size=try? cover.resourceValues(forKeys:[.fileSizeKey]).fileSize,
            (3...256*1024).contains(size),let data=try? Data(contentsOf:cover),
@@ -765,6 +791,8 @@ extension CloudClient {
                       try JSONDecoder().decode(JSONValue.self,from:bytes)["key"].string==expected else { throw NoiseError.invalidResponse }
             }
             parameters.append(.init(name:"coverKey",value:expected))
+        } else if let fallbackCoverKey {
+            parameters.append(.init(name:"coverKey",value:fallbackCoverKey))
         }
         let credential=try await token()
         try Task.checkCancellation()
@@ -786,12 +814,13 @@ extension CloudClient {
             guard let status=(response as? HTTPURLResponse)?.statusCode else { throw NoiseError.invalidResponse }
             guard (200..<300).contains(status) else { throw NoiseError.remote(status) }
             let value=try JSONDecoder().decode(JSONValue.self,from:bytes)
-            guard value["id"].string==job.id,value["sources"].object != nil,let visible=value["visible"].bool else { throw NoiseError.invalidResponse }
-            return visible
+            guard job.matchesReceipt(value) else { throw NoiseError.invalidResponse }
+            guard let confirmed=try await confirmedImport(job,expectedUID:expectedUID) else{throw NoiseError.remote(503)}
+            return confirmed
         } catch {
             try Task.checkCancellation()
             guard generation==epoch,session?.user.id==expectedUID else { throw NoiseError.changedAccount }
-            if let resolved=try? await submissionStatus(job) { return resolved }
+            if let resolved=try await confirmedImport(job,expectedUID:expectedUID) { return resolved }
             throw error
         }
     }
@@ -1075,7 +1104,10 @@ public extension CloudClient{
         guard (try JSONEncoder().encode(value)).count<=8*1024*1024 else{throw NoiseError.invalidFile}
         let answer=try await authorized(path:"/genre-index",worker:true,method:"PUT",body:value)
         guard generation==epoch,session?.user.id==expectedUID,let value=answer["affected"].number,value.isFinite,value>=0,value<=50000 else{throw NoiseError.invalidResponse}
-        if upload,let skipped=answer["skipped"].array,!skipped.isEmpty{throw NoiseError.conflict}
+        if upload{
+            guard let accepted=answer["accepted"].array?.compactMap(\.string),let skipped=answer["skipped"].array?.compactMap(\.string),
+                  Set(accepted+skipped)==Set(rows.keys),Set(accepted).isDisjoint(with:Set(skipped)) else{throw NoiseError.invalidResponse}
+        }
         return Int(value)
     }
 }

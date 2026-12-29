@@ -1,4 +1,4 @@
-# NøiseCore iOS · 0.5.0 (desarrollo)
+# NøiseCore iOS · 0.5.1 (desarrollo)
 
 - Nøise Connect: botón Transmitir, presencia de dispositivos y relevo de playback y cola. Requiere la migración del backend PWA.
 

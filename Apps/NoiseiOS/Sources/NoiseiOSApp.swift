@@ -712,7 +712,7 @@ private struct MobileNowPlaying:View{
     private var muted:Color{lyricsOpen ? .white.opacity(0.70):surface.muted}
     private var buttonFill:Color{lyricsOpen ? .white.opacity(0.13):surface.soft}
     private var accent:Color{lyricsOpen ? .white:surface.accent}
-    var body:some View{
+    private var playerLayout:some View{
         GeometryReader{geo in
             let compact=geo.size.height<700
             let veryCompact=geo.size.height<500
@@ -744,7 +744,8 @@ private struct MobileNowPlaying:View{
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
         }
-        .background{
+    }
+    private var playerBackground:some View{
             ZStack{
                 surface.background
                 if lyricsOpen{
@@ -758,8 +759,11 @@ private struct MobileNowPlaying:View{
                 }
             }.clipped().ignoresSafeArea()
         }
+    private var artworkKey:String{[player.track?.id ?? "",model.member?.id ?? "",String(lyricsOpen),String(model.lowPower)].joined(separator:"|")}
+    var body:some View{
+        playerLayout.background{playerBackground}
         .foregroundStyle(ink).tint(accent).buttonStyle(.plain)
-        .task(id:(player.track?.id ?? "")+"|"+(model.member?.id ?? "")+"|"+String(lyricsOpen)+"|"+String(model.lowPower)){
+        .task(id:artworkKey){
             coverImage=nil
             if lyricsOpen,!model.lowPower,let track=player.track{let image=await model.artwork(track);if !Task.isCancelled{coverImage=image}}
         }
@@ -1097,7 +1101,7 @@ struct MobileSettings:View{
                     Picker("Proveedor",selection:Binding(get:{model.lyricPrefs.provider},set:{var prefs=model.lyricPrefs;prefs.provider=$0;model.lyricPrefs=prefs})){ForEach(LyricProvider.allCases){Text($0.label).tag($0)}}
                 }
                 if model.annualPreviewOwner && AnnualWindow.previewAllowed(){Section("Pruebas"){Toggle("Mostrar Wrapped anual",isOn:$model.annualPreview)}}
-                Section{Text("NøiseCore iOS · 0.5.0").foregroundStyle(.secondary)}
+                Section{Text("NøiseCore iOS · 0.5.1").foregroundStyle(.secondary)}
             }.navigationTitle("Ajustes").toolbar{ToolbarItem(placement:.confirmationAction){Button("Listo"){dismiss()}}}
             .onAppear{
                 if !didPopulate{didPopulate=true;if let c=model.config{populate(c)}}

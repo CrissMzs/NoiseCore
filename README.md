@@ -1,4 +1,4 @@
-# NøiseCore · 0.84.0
+# NøiseCore · 0.84.1
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,10 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.84.1 · iOS 0.5.1 — Paridad de subida
+
+Metadatos estructurados, comprobación de catálogo, duplicados por duración y colaboradores, portada compartida, comprobación de recibo R2 y cola persistente de indexación Deezer en ambos clientes nativos.
 
 ## 0.84.0 · iOS 0.5.0 — Nøise Connect
 - El menú Transmitir muestra las instalaciones conectadas de la cuenta y permite transferir a este equipo o a otro.

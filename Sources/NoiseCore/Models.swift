@@ -2,10 +2,14 @@ import Foundation
 
 public struct TrackAudioMetadata:Codable,Hashable,Sendable {
     public var credits:SongCredits?
+    public var rawMetadata:[String:JSONValue]?
     public var rank:Double?,energy:Double?,bpm:Double?,danceability:Double?,valence:Double?,acousticness:Double?,gain:Double?
     public var language:String?,label:String?
     public init(){}
-    public mutating func merge(_ raw:JSONValue){
+    public mutating func merge(_ raw:JSONValue,preserveRaw:Bool=false){
+        if let fields=preserveRaw ? raw.object:raw["musicMetadata"].object {
+            var stored=rawMetadata ?? [:];stored.merge(fields){_,new in new};rawMetadata=stored
+        }
         var roles=credits ?? SongCredits();roles.merge(raw);credits=roles
         func value(_ keys:[String],min lower:Double,max upper:Double)->Double?{
             for key in keys{for row in [raw,raw["audioFeatures"],raw["musicMetadata"]]{if let v=row[key].number,v.isFinite,(lower...upper).contains(v){return v}}};return nil
@@ -119,7 +123,7 @@ public struct CatalogAccumulator {
                 if let y = m["year"].number, y.isFinite, y >= 0, y < 10000 { track.year = Int(y) }
                 track.explicit_lyrics = m["explicit_lyrics"].bool ?? m["explicit_content_lyrics"].bool ?? track.explicit_lyrics
                 track.mergeReleaseMetadata(m)
-                var meta=track.audioMetadata ?? TrackAudioMetadata();meta.merge(m);track.audioMetadata=meta
+                var meta=track.audioMetadata ?? TrackAudioMetadata();meta.merge(m,preserveRaw:true);track.audioMetadata=meta
             }
             if byID[track.id]?.quality != "128" || track.quality == "128" { byID[track.id] = track }
         }

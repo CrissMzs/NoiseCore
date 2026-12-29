@@ -32,6 +32,7 @@ enum MobileTransferError{
 /// to the signed-in account. No external music downloader or bot is invoked.
 @MainActor
 final class MobileImporter:ObservableObject{
+    let genres=ImportGenreIndexer()
     @Published private(set) var queue=ImportQueue()
     @Published private(set) var permission=false
     @Published private(set) var checking=false
@@ -43,6 +44,7 @@ final class MobileImporter:ObservableObject{
     private var client:CloudClient?
     private var uid:String?
     private var epoch=UUID()
+    private var recentSubmitted:[Track]=[]
     private var available=false
     private var permissionTask:Task<Void,Never>?
     private var permissionRun=UUID()
@@ -63,17 +65,21 @@ final class MobileImporter:ObservableObject{
         var saved=(try? disk.read(ImportQueue.self,name:"ios-import-queue")) ?? ImportQueue()
         saved.restore();queue=saved
         _=save(saved)
+        genres.configure(disk:disk,context:{[weak self] in
+            guard let self,self.available,self.permission,let client=self.client,let uid=self.uid else{return nil}
+            return (client,uid)
+        },onIndexed:{[weak self] _ in self?.published?()})
     }
     func reset(){
-        epoch=UUID();permissionRun=UUID();available=false;permission=false;checking=false;adding=false
+        genres.stop();recentSubmitted=[];epoch=UUID();permissionRun=UUID();available=false;permission=false;checking=false;adding=false
         permissionTask?.cancel();permissionTask=nil;ingestTask?.cancel();ingestTask=nil;work?.cancel();work=nil;wake?.cancel();wake=nil
         queue=ImportQueue();disk=nil;client=nil;uid=nil;activeID=nil;progress=nil;stage="";status="";published=nil;knownTracks=nil
     }
     func setAvailable(_ value:Bool){
         guard available != value else{if value{pump()};return}
         available=value
-        if value{check()}
-        else{permissionRun=UUID();permissionTask?.cancel();permissionTask=nil;checking=false;permission=false;wake?.cancel();wake=nil;work?.cancel()}
+        if value{check();genres.pump()}
+        else{genres.suspend();permissionRun=UUID();permissionTask?.cancel();permissionTask=nil;checking=false;permission=false;wake?.cancel();wake=nil;work?.cancel()}
     }
     func check(){
         guard available,permissionTask==nil,let client,uid != nil else{return}
@@ -86,7 +92,7 @@ final class MobileImporter:ObservableObject{
                 guard self.epoch==token,self.permissionRun==run,self.available,!Task.isCancelled else{return}
                 self.permission=allowed
                 if !allowed{self.status="Tu cuenta no tiene permiso de subida.";self.work?.cancel()}
-                else{self.status=""}
+                else{self.status="";self.genres.pump()}
             }catch{if self.epoch==token,self.permissionRun==run,!Task.isCancelled{self.permission=false;self.status=MobileTransferError.description(error)}}
         }
     }
@@ -115,10 +121,6 @@ final class MobileImporter:ObservableObject{
                     let job=try await Self.ingest(file,disk:disk)
                     let folder=try Self.folder(disk,job)
                     guard self.epoch==token,!Task.isCancelled else{try? FileManager.default.removeItem(at:folder);return}
-                    let key=Self.identity(job.title,job.artist,job.album)
-                    let duplicate=self.queue.jobs.contains{Self.identity($0.title,$0.artist,$0.album)==key}
-                        || self.knownTracks?().contains(where:{Self.identity($0.title,$0.artist,$0.album ?? "Sencillos")==key})==true
-                    if duplicate{try? FileManager.default.removeItem(at:folder);self.status="Se omitió un archivo que ya existe.";continue}
                     var next=self.queue
                     if next.jobs.count>=500{
                         if let index=next.jobs.firstIndex(where:{$0.phase == .published}){next.jobs.remove(at:index)}
@@ -130,9 +132,6 @@ final class MobileImporter:ObservableObject{
             }
         }
     }
-    private static func identity(_ title:String,_ artist:String,_ album:String)->String{
-        [title.folded,artist.folded,album.folded].joined(separator:"|")
-    }
     private static func ingest(_ url:URL,disk:OfflineStore)async throws->ImportJob{
         let scoped=url.startAccessingSecurityScopedResource()
         defer{if scoped{url.stopAccessingSecurityScopedResource()}}
@@ -142,14 +141,7 @@ final class MobileImporter:ObservableObject{
         guard duration.isFinite,duration>=0.5,duration*16000<89*1024*1024,
               try await asset.load(.isPlayable),!(try await asset.loadTracks(withMediaType:.audio)).isEmpty else{throw NoiseError.invalidFile}
         let metadata=try await asset.load(.commonMetadata)
-        func field(_ id:AVMetadataIdentifier)async->String?{
-            guard let item=AVMetadataItem.metadataItems(from:metadata,filteredByIdentifier:id).first else{return nil}
-            return try? await item.load(.stringValue)
-        }
-        let title=await field(.commonIdentifierTitle) ?? url.deletingPathExtension().lastPathComponent
-        let artist=await field(.commonIdentifierArtist) ?? "Desconocido"
-        let album=await field(.commonIdentifierAlbumName) ?? "Sencillos"
-        let job=ImportJob(title:title,artist:artist,album:album,duration:duration,sourceExtension:url.pathExtension.lowercased())
+        let job=try await NativeImportMetadata.read(asset,url:url,duration:duration)
         guard job.valid else{throw NoiseError.invalidFile}
         let dir=try folder(disk,job),target=dir.appendingPathComponent(job.inputName)
         try Task.checkCancellation()
@@ -215,7 +207,7 @@ final class MobileImporter:ObservableObject{
     }
     func edit(_ job:ImportJob){
         guard job.valid,let index=queue.jobs.firstIndex(where:{$0.id==job.id && ($0.phase == .pending || $0.phase == .failed)}),activeID != job.id else{return}
-        var next=queue;next.jobs[index].title=job.title;next.jobs[index].artist=job.artist;next.jobs[index].album=job.album;_ = save(next)
+        var next=queue;next.jobs[index]=job;_ = save(next)
     }
     func remove(_ job:ImportJob){
         guard activeID != job.id,job.phase != .active,let disk else{return}
@@ -235,7 +227,7 @@ final class MobileImporter:ObservableObject{
             return "En cola"
         case .failed:return job.error ?? "No se pudo completar"
         case .review:return "Pendiente de revisión"
-        case .published:return "Publicada"
+        case .published:return job.duplicateOf != nil ? "Omitida · ya existe":"Publicada"
         }
     }
     private func pump(){
@@ -258,7 +250,26 @@ final class MobileImporter:ObservableObject{
             guard let self else{return}
             var result:ImportJob.Phase = .failed
             var failure:String?,retryable=false
+            var duplicateID:String?
             do{
+                if let visible=try await client.confirmedImport(job,expectedUID:uid){
+                    guard self.epoch==token,!Task.isCancelled else{throw CancellationError()}
+                    guard self.genres.add(job) else{throw NoiseError.remote(503)}
+                    self.recentSubmitted.append(job.track)
+                    result=visible ? .published:.review
+                }else{
+                self.stage="Comprobando catálogo"
+                let catalog=try await client.verifiedImportCatalog(known:self.knownTracks?() ?? [],expectedUID:uid)
+                guard self.epoch==token,!Task.isCancelled else{throw CancellationError()}
+                let peers=catalog+self.recentSubmitted
+                let prepared=job.canonicalized(in:peers)
+                if let duplicate=prepared.duplicate(in:peers){
+                    duplicateID=duplicate.id;result = .published
+                }else{
+                guard prepared.valid,let index=self.queue.jobs.firstIndex(where:{$0.id==job.id}) else{throw NoiseError.invalidFile}
+                var updated=self.queue;updated.jobs[index]=prepared
+                guard self.save(updated) else{throw NoiseError.remote(503)}
+
                 let dir=try Self.folder(disk,job),input=dir.appendingPathComponent(job.inputName),encoded=dir.appendingPathComponent("encoded.mp3")
                 var audio=encoded
                 if !FileManager.default.fileExists(atPath:encoded.path){
@@ -278,13 +289,18 @@ final class MobileImporter:ObservableObject{
                 try Task.checkCancellation()
                 guard self.epoch==token,self.available else{throw CancellationError()}
                 self.stage="Subiendo";self.progress=0
-                let visible=try await client.submitImport(job,file:audio,cover:dir.appendingPathComponent("cover.jpg"),expectedUID:uid){[weak self] value in
+                let visible=try await client.submitImport(prepared,file:audio,cover:dir.appendingPathComponent("cover.jpg"),fallbackCoverKey:prepared.fallbackCover(in:catalog),expectedUID:uid){[weak self] value in
                     Task{@MainActor in
                         guard let self,self.epoch==token,self.activeID==job.id,self.stage=="Subiendo" else{return}
                         if abs(value-(self.progress ?? 0))>=0.01{self.progress=value}
                     }
                 }
+                guard self.epoch==token,!Task.isCancelled else{throw CancellationError()}
+                guard self.genres.add(prepared) else{throw NoiseError.remote(503)}
+                self.recentSubmitted.append(prepared.track)
                 result=visible ? .published:.review
+                }
+                }
             }catch{
                 if Task.isCancelled || error is CancellationError{result = .pending}
                 else{failure=self.stage+": "+MobileTransferError.description(error);retryable=MobileTransferError.retryable(error)}
@@ -294,11 +310,11 @@ final class MobileImporter:ObservableObject{
             if let index=self.queue.jobs.firstIndex(where:{$0.id==job.id}){
                 var current=self.queue
                 if retryable,let failure{_ = current.jobs[index].postpone(failure)}
-                else{current.jobs[index].phase=result;current.jobs[index].error=failure;current.jobs[index].retryAt=nil}
+                else{current.jobs[index].phase=result;current.jobs[index].error=failure;current.jobs[index].duplicateOf=duplicateID;current.jobs[index].retryAt=nil}
                 if self.save(current){
                     if result == .published || result == .review{
                         if let dir=try? Self.folder(disk,job){try? FileManager.default.removeItem(at:dir)}
-                        if result == .published{self.published?()}
+                        if result == .published && duplicateID==nil{self.published?()}
                     }
                 }else{self.queue=current;self.available=false}
             }
@@ -422,6 +438,7 @@ struct MobileImportPage:View{
                     }
                 }
             }
+            MobileImportGenreStatus(service:importer.genres)
             if !importer.status.isEmpty{Section{Text(importer.status).font(.caption).foregroundStyle(.secondary)}}
         }.navigationTitle("Añadir música")
             .task{importer.check()}
@@ -434,14 +451,38 @@ struct MobileImportPage:View{
     }
 }
 
+private struct MobileImportGenreStatus:View{
+    @ObservedObject var service:ImportGenreIndexer
+    var body:some View{
+        if !service.jobs.isEmpty{
+            Section("Índice de géneros y metadatos"){
+                if service.active{ProgressView("Consultando Deezer…")}
+                Text("\(service.jobs.count) canciones por completar").font(.caption)
+                if service.jobs.contains(where:{$0.failedAttempts>=4}){Button("Reintentar"){service.retry()}}
+            }
+        }
+    }
+}
+
 private struct MobileImportEdit:View{
     @State var job:ImportJob
+    @State private var collaboratorInput:String
     var save:(ImportJob)->Void
+    init(job:ImportJob,save:@escaping (ImportJob)->Void){
+        _job=State(initialValue:job);_collaboratorInput=State(initialValue:job.collaboratorsText);self.save=save
+    }
     @Environment(\.dismiss) private var dismiss
     var body:some View{
         NavigationStack{
             Form{
                 TextField("Título",text:$job.title);TextField("Artista",text:$job.artist);TextField("Álbum",text:$job.album)
+                TextField("Artistas (separados por ;)",text:$collaboratorInput).onChange(of:collaboratorInput){_,value in job.collaboratorsText=value}
+                if job.suggestedCollaborators.count>1 && job.artists?.isEmpty != false {
+                    Button("Separar colaboradores"){collaboratorInput=job.suggestedCollaborators.joined(separator:"; ");job.artists=job.suggestedCollaborators}
+                }
+                TextField("Artista del álbum",text:$job.albumArtistText)
+                TextField("Número de pista",text:$job.trackText).keyboardType(.numberPad)
+                TextField("Número de disco",text:$job.discText).keyboardType(.numberPad)
             }.navigationTitle("Metadatos").toolbar{
                 ToolbarItem(placement:.cancellationAction){Button("Cancelar"){dismiss()}}
                 ToolbarItem(placement:.confirmationAction){Button("Guardar"){save(job)}.disabled(!job.valid)}
