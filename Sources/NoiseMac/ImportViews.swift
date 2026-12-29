@@ -254,7 +254,7 @@ final class NativeImporter:ObservableObject {
         var copy=queue;copy.jobs[i].phase = .active;copy.jobs[i].error=nil
         guard save(copy) else { return }
         workingID=job.id;progress=0;stage="Comprobando catálogo"
-        task=Task {
+        task=Task { [self] in
             var outcome=ImportJob.Phase.failed
             var failure:String?
             var retryable=false

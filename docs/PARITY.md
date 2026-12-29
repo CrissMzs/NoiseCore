@@ -355,3 +355,7 @@ Código implementado: presencia por instalación con caducidad de 45 s, control 
 - El recibo R2 debe devolver los metadatos estructurados; una discrepancia no se anuncia como éxito. Las tareas duplicadas conservan el ID existente y no vuelven a subir.
 - Índice de géneros Deezer compartido, persistente por cuenta, con referencias verificadas, reintentos y preservación del objeto de metadatos del índice. No se inventan géneros cuando no hay coincidencia inequívoca.
 - Pendiente prueba integrada en dispositivos con archivos reales autorizados y verificación de almacenamiento remoto. No se cambia el Worker ni los esquemas.
+
+## 0.84.2 — Compilación
+
+Centro de actividades: usa ImportGenreIndexer del núcleo compartido. Capturas explícitas para las tareas de letras y subida en Swift. Sin cambios en el flujo de descargas.

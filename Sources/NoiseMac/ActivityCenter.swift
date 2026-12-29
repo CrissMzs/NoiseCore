@@ -64,7 +64,7 @@ struct ActivityCloudButton: View {
     @ObservedObject private var telegram: TelegramStoreCoordinator
     @ObservedObject private var karaoke: KaraokeCoordinator
     @ObservedObject private var relay: KaraokeRelayCoordinator
-    @ObservedObject private var genres: ImportGenreCoordinator
+    @ObservedObject private var genres: ImportGenreIndexer
     let color: Color
     var anchorActive: Bool
     var onNavigate: (() -> Void)?

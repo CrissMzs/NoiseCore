@@ -1,4 +1,4 @@
-# NøiseCore · 0.84.1
+# NøiseCore · 0.84.2
 
 Cliente **nativo** de macOS para Nøise, migrado del repositorio de CrissMzs
 [sonora](https://github.com/CrissMzs/sonora). No utiliza Electron, Tauri, WebKit,
@@ -6,6 +6,10 @@ HTML, JavaScript ni una capa de navegación web.
 
 Estado: **checkpoint de desarrollo nativo**. No es todavía una versión 1:1
 terminada. La referencia auditada corresponde a Nøise **4.2.12**.
+
+## 0.84.2 — Corrección de compilación
+
+Centro de actividades compatible con el indexador de géneros compartido; capturas explícitas en las tareas de letras y subida.
 
 ## 0.84.1 · iOS 0.5.1 — Paridad de subida
 

@@ -2978,25 +2978,25 @@ final class AppModel: ObservableObject {
                     enriched.insert(id);group.addTask{await LyricsRemote.enrich(track:track,sourceID:id,preferences:prefs)}
                 }
                 while let candidate=await group.next(){
-                    guard generation==epoch,lyricEpoch==request,player.track?.id==track.id,!Task.isCancelled else{group.cancelAll();return}
+                    guard self.generation==epoch,self.lyricEpoch==request,self.player.track?.id==track.id,!Task.isCancelled else{group.cancelAll();return}
                     guard let candidate else{continue}
-                    let currentRank=lyrics?.rank(preferences:prefs) ?? 0,newRank=candidate.rank(preferences:prefs)
+                    let currentRank=self.lyrics?.rank(preferences:prefs) ?? 0,newRank=candidate.rank(preferences:prefs)
                     if newRank>currentRank || (newRank==currentRank && newRank>0 && candidate.source==prefs.effectiveProvider){
                         let prepare=Task.detached(priority:.utility){PreparedLyrics(candidate)}
                         let prepared=await withTaskCancellationHandler(operation:{await prepare.value},onCancel:{prepare.cancel()})
-                        guard generation==epoch,lyricEpoch==request,player.track?.id==track.id,!Task.isCancelled else{group.cancelAll();return}
-                        installLyrics(prepared);lyricsLoading=false
-                        if lyricsDownloaded,candidate.hasText{enqueueState(candidate,name:downloadKey,store:currentStore)}
+                        guard self.generation==epoch,self.lyricEpoch==request,self.player.track?.id==track.id,!Task.isCancelled else{group.cancelAll();return}
+                        self.installLyrics(prepared);self.lyricsLoading=false
+                        if self.lyricsDownloaded,candidate.hasText{self.enqueueState(candidate,name:downloadKey,store:currentStore)}
                     }
                     if prefs.wordSync,prefs.standard,candidate.source == .lrclib,!candidate.hasWords,
-                       let id=candidate.sourceID,enriched.insert(id).inserted,lyrics?.hasWords != true{
+                       let id=candidate.sourceID,enriched.insert(id).inserted,self.lyrics?.hasWords != true{
                         group.addTask{await LyricsRemote.enrich(track:track,sourceID:id,preferences:prefs)}
                     }
                 }
-                guard generation==epoch,lyricEpoch==request,!Task.isCancelled else{return}
-                if let doc=lyrics{
-                    if lyricsSession.count>=12{lyricsSession.removeAll(keepingCapacity:true)}
-                    lyricsSession[cacheKey]=doc
+                guard self.generation==epoch,self.lyricEpoch==request,!Task.isCancelled else{return}
+                if let doc=self.lyrics{
+                    if self.lyricsSession.count>=12{self.lyricsSession.removeAll(keepingCapacity:true)}
+                    self.lyricsSession[cacheKey]=doc
                     if doc.rank(preferences:prefs)>0 {
                         try? await LyricDiskCache.shared.write(doc,disk:currentStore,trackID:track.id,variant:cacheKey)
                     }
