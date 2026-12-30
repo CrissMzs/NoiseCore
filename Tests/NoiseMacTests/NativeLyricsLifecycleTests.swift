@@ -42,6 +42,46 @@ final class NativeLyricsLifecycleTests:XCTestCase{
         }
     }
     @MainActor
+    func testExpandedPlayerLoadsMetadataAndLyricsWithoutActiveAnimations()async throws{
+        _=NSApplication.shared
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        let model=AppModel(rootOverride:root),player=model.player
+        let window=NSWindow(contentRect:NSRect(x:0,y:0,width:1180,height:700),styleMask:[.titled],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false
+        defer{window.orderOut(nil);window.close();player.stop();model.finishPendingStateWrites();try? FileManager.default.removeItem(at:root)}
+        var prefs=OfflinePreferences();prefs.offlineOnly=true;model.setOfflinePreferences(prefs)
+        let a=Track(id:UUID().uuidString,title:"Expanded A",artist:"Artist A",duration:240)
+        let b=Track(id:UUID().uuidString,title:"Expanded B",artist:"Artist B",duration:240)
+        for track in [a,b]{
+            try model.store.write(LyricsDocument(lines:[LyricLine(id:0,time:0,text:track.title)]),name:"lyric-download-"+OfflineStore.digest(track.id))
+        }
+        func restore(_ track:Track){
+            player.restore(PlaybackSnapshot(trackIDs:[track.id],index:0,position:17,shuffle:false,repeatMode:"off",volume:0.5),tracks:[track.id:track])
+        }
+        restore(a);model.openExpandedPlayer()
+        let host=NSHostingView(rootView:FullPlayer(model:model,player:player)
+            .environment(\.noiseVisualsActive,false)
+            .environment(\.noiseWindowVisible,false)
+            .environment(\.noiseWindowContentActive,true))
+        window.contentView=host;window.orderFrontRegardless()
+        host.frame=NSRect(x:0,y:0,width:1180,height:700);host.layoutSubtreeIfNeeded()
+        func expanded(in view:NSView)->ExpandedNativePlayerView?{
+            if let found=view as? ExpandedNativePlayerView{return found}
+            for child in view.subviews{if let found=expanded(in:child){return found}}
+            return nil
+        }
+        for _ in 0..<80 where expanded(in:host)?.hasLyricPage != true{try await Task.sleep(for:.milliseconds(25))}
+        let view=try XCTUnwrap(expanded(in:host))
+        XCTAssertTrue(view.running);XCTAssertTrue(view.hasLyricPage)
+        XCTAssertEqual(view.displayedTrackTitle,a.title);XCTAssertEqual(view.displayedArtist,a.artistLabel)
+        view.setVisible(false);XCTAssertFalse(view.running)
+        restore(b);view.setVisible(true)
+        for _ in 0..<80 where view.displayedTrackTitle != b.title || !view.hasLyricPage{try await Task.sleep(for:.milliseconds(25))}
+        XCTAssertTrue(view.running);XCTAssertTrue(view.hasLyricPage)
+        XCTAssertEqual(view.displayedTrackTitle,b.title);XCTAssertEqual(view.displayedArtist,b.artistLabel)
+        view.stop()
+    }
+    @MainActor
     func testSidebarResumesWithNewTrackWhileOccluded()async throws{
         _=NSApplication.shared
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)

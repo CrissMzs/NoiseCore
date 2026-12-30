@@ -379,3 +379,8 @@ Centro de actividades: usa ImportGenreIndexer del núcleo compartido. Capturas e
 - Restauración del tray protegida contra eventos de oclusión transitorios; no desmonta la ventana hasta un cierre/ocultación real.
 - Letras de la mezcla conservadas durante el relevo; frecuencia de render adaptada, fondo estático y blur opcional.
 - Pendiente: comprobar el consumo con Instruments y la restauración con hardware macOS/iOS real.
+
+
+## 0.84.6 — Carga de pantalla completa (macOS)
+- La carga de metadatos, portadas y letras se activa con el contenido de ventana, sin depender de la oclusión que regula las animaciones. Muestreo inicial al montar/reanudar y temporizador en modos comunes del run loop; al suspender se mantiene la cancelación de solicitudes.
+- Botones de título y artista sin texto de marcador de AppKit. Regresión de montaje con animaciones desactivadas y cambio de canción durante la suspensión; pendiente ejecución en CI y comprobación real en macOS.

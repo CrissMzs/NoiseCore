@@ -12,13 +12,13 @@ struct FullPlayer:NSViewRepresentable {
     let model:AppModel
     let player:NativePlayer
     @Environment(\.noiseVisualsActive) private var visualsActive
-    @Environment(\.noiseWindowVisible) private var windowVisible
+    @Environment(\.noiseWindowContentActive) private var contentActive
     func makeNSView(context:Context)->ExpandedNativePlayerView{
         let view=ExpandedNativePlayerView(model:model,player:player)
-        view.setVisible(windowVisible);view.setAnimationsActive(visualsActive)
+        view.setAnimationsActive(visualsActive);view.setVisible(contentActive)
         return view
     }
-    func updateNSView(_ view:ExpandedNativePlayerView,context:Context){view.setVisible(windowVisible);view.setAnimationsActive(visualsActive)}
+    func updateNSView(_ view:ExpandedNativePlayerView,context:Context){view.setAnimationsActive(visualsActive);view.setVisible(contentActive)}
     static func dismantleNSView(_ view:ExpandedNativePlayerView,coordinator:()){view.stop()}
 }
 
@@ -60,7 +60,6 @@ final class ExpandedNativePlayerView:NSView {
     private var visible=true
     private var animationsActive=true
     private var stopped=false
-    private var didRenderInitialFrame=false
     private var lastPlaying:Bool?
     private var lastLiked:Bool?
     private var lastPosition:Double = -1
@@ -71,6 +70,10 @@ final class ExpandedNativePlayerView:NSView {
     private var previousIndex=0
     private var artAccount:String?
     private var themeKey:String?
+    var displayedTrackTitle:String{title.title}
+    var displayedArtist:String{artist.title}
+    var hasLyricPage:Bool{lyricPane.hasPage}
+    var running:Bool{timer != nil}
     override var isFlipped:Bool{true}
 
     init(model:AppModel,player:NativePlayer){
@@ -111,7 +114,7 @@ final class ExpandedNativePlayerView:NSView {
 
     private func configure(_ button:NSButton,_ symbol:String,_ label:String,_ action:Selector,size:CGFloat){
         button.target=self;button.action=action;button.isBordered=false
-        button.imagePosition = .imageOnly
+        button.title="";button.imagePosition = .imageOnly
         button.contentTintColor = .white
         button.image=NSImage(systemSymbolName:symbol,accessibilityDescription:label)?
             .withSymbolConfiguration(.init(pointSize:size,weight:.medium))
@@ -119,6 +122,7 @@ final class ExpandedNativePlayerView:NSView {
     }
     private func textButton(_ button:NSButton,action:Selector,size:CGFloat,weight:NSFont.Weight){
         button.target=self;button.action=action;button.isBordered=false
+        button.title="";button.imagePosition = .noImage
         button.alignment = .left;button.font=NSFont.systemFont(ofSize:size,weight:weight)
         button.cell?.lineBreakMode = .byTruncatingTail;button.contentTintColor = .white
     }
@@ -142,12 +146,13 @@ final class ExpandedNativePlayerView:NSView {
         else{startIfNeeded()}
     }
     func setVisible(_ active:Bool){
-        guard visible != active else{return}
+        guard !stopped else{return}
+        let changed=visible != active
         visible=active
-        if active{startIfNeeded()}else{pauseUpdates(clear:true)}
+        if active{startIfNeeded()}else if changed{pauseUpdates(clear:true)}
     }
     func setAnimationsActive(_ active:Bool){
-        guard animationsActive != active else{return}
+        guard !stopped,animationsActive != active else{return}
         animationsActive=active;timer?.invalidate();timer=nil
         if !active{atmosphere.setMotionEnabled(false)}
         startIfNeeded()
@@ -167,14 +172,17 @@ final class ExpandedNativePlayerView:NSView {
             MainActor.assumeIsolated{if let self{self.tick()}}
         }
         clock.tolerance=interval*0.12
-        timer=clock;RunLoop.main.add(clock,forMode:.default)
+        timer=clock;RunLoop.main.add(clock,forMode:.common)
+        // Occlusion controls animation cadence, not static content. Sample
+        // after mounting even if the window has not yet received an occlusion event.
+        DispatchQueue.main.async{[weak self] in self?.tick()}
     }
     private func pauseUpdates(clear:Bool){
         timer?.invalidate();timer=nil
         atmosphere.setMotionEnabled(false)
         artworkTask?.cancel();artworkTask=nil
         cancelLyrics();discardMixPreview()
-        if clear{artKey=nil;if !lyricPane.hasPage{lyricKey=nil};didRenderInitialFrame=false;lastControlClock=0}
+        if clear{artKey=nil;if !lyricPane.hasPage{lyricKey=nil};lastControlClock=0}
     }
     func stop(){
         stopped=true;pauseUpdates(clear:true)
@@ -185,7 +193,6 @@ final class ExpandedNativePlayerView:NSView {
     }
     private func tick(){
         guard visible,!stopped,window != nil,let model,model.expandedPlayer else{return}
-        if !didRenderInitialFrame{didRenderInitialFrame=true;log.debug("first native frame");return}
         let wantedInterval:TimeInterval=motionAllowed && player.playing ? 1.0/15:0.25
         if timerInterval != wantedInterval{timer?.invalidate();timer=nil;startIfNeeded()}
         let now=ProcessInfo.processInfo.systemUptime
@@ -223,6 +230,7 @@ final class ExpandedNativePlayerView:NSView {
             artKey=artworkKey;current=song
             lastLiked=nil;lastPosition = -1;lastLyricPosition = -1
             title.title=song?.title ?? "Sin canción";artist.title=song?.artistLabel ?? ""
+            title.isEnabled=song != nil;artist.isEnabled=song != nil
             artworkTask?.cancel()
             let back=player.index<previousIndex
             previousIndex=player.index
